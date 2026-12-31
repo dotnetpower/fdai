@@ -150,6 +150,18 @@ fn is_loopback_host(host: &str) -> bool {
     low == "127.0.0.1" || low == "localhost" || low == "::1"
 }
 
+/// A second act of a person under the same key replaces the record of the first one, so the first is
+/// kept beside it. A repeat within a minute is the same act, and FDAI's own records keep only the newest.
+fn keeps_earlier_record_sql(actor: &str, kind: &str) -> String {
+    let actor = actor.trim().to_ascii_lowercase();
+    // What a person sees or writes in the chat is saved over and over and has its own screens.
+    let own_view = kind.starts_with("chat_") || kind == "resources_view_choice";
+    if own_view || actor.is_empty() || actor.starts_with("fdai") || actor.starts_with("system") {
+        return String::from("false");
+    }
+    format!("(value->>'recorded_epoch_s')::bigint < {}", now_epoch_s().saturating_sub(60))
+}
+
 fn now_epoch_s() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -544,6 +556,34 @@ impl DbHandle {
         record_intervention(cfg, intervention, now_ms).await
     }
 
+    /// Records an act of a person that keeps no state of its own here, such as a request to another
+    /// service. The act already happened, so a record that cannot be written is only logged.
+    pub(crate) async fn note_person_action(&self, actor: &str, kind: &str, target: &str) {
+        static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let once = format!("{nanos}-{}", COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        let target: String = target.chars().filter(|c| !c.is_control()).take(300).collect();
+        let record = json!({
+            "schema_version": "1.0.0", "actor": actor, "action_kind": kind, "target": target,
+            "idempotency_key": once, "recorded_epoch_s": now_epoch_s()
+        });
+        let written = async {
+            let cfg = self.kv_write_config(kind.starts_with("settings."))?;
+            let _permit = self.sem.acquire().await.map_err(|_| String::from("db_semaphore_closed"))?;
+            let sql = format!(
+                "INSERT INTO state_kv (key, value, updated_at) VALUES ({}, {}::jsonb, NOW())",
+                pg_quote_literal(&format!("console-audit:{kind}:{once}")),
+                pg_quote_literal(&record.to_string())
+            );
+            tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, &sql))
+                .await
+                .map_err(|_| String::from("pg_mutation_timeout"))?
+        };
+        if let Err(err) = written.await {
+            eprintln!("fdai-console-v1: an act of a person could not be recorded ({kind}): {err}");
+        }
+    }
+
     async fn write_audited_kv(
         &self,
         key: &str,
@@ -586,11 +626,15 @@ impl DbHandle {
             }
             KvWrite::Replace => format!(
                 "BEGIN; \
+                 INSERT INTO state_kv (key, value, updated_at) \
+                 SELECT key || ':at:' || (value->>'recorded_epoch_s'), value, updated_at FROM state_kv \
+                 WHERE key = {q_audit_key} AND {} ON CONFLICT (key) DO NOTHING; \
                  INSERT INTO state_kv (key, value, updated_at) VALUES ({q_key}, {q_val}::jsonb, NOW()) \
                  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW(); \
                  INSERT INTO state_kv (key, value, updated_at) VALUES ({q_audit_key}, {q_audit_val}::jsonb, NOW()) \
                  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW(); \
-                 COMMIT;"
+                 COMMIT;",
+                keeps_earlier_record_sql(actor, action_kind)
             ),
         };
         let result = tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, &sql))

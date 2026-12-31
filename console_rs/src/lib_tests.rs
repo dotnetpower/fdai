@@ -845,8 +845,9 @@ async fn shared_deeplink_and_advisor_filter_contracts_preserve_queries(
     let adv_js = String::from_utf8(adv_resp.into_body().collect().await?.to_bytes().to_vec())?;
     // The operating rules screen opens a linked recommendation in its own list, every other screen in the drawer.
     assert!(adv_js.contains(r#"activePanelId() === "rules" ? "" :"#));
-    assert!(adv_js.contains("advSharedOpenInRulesBtn"));
-    assert!(adv_js.contains("closeDrawer: closeAdvisorDrawer"));
+    // Every decision about a recommendation is made there.
+    assert!(adv_js.contains("/governance/rules?tab=adv"));
+    assert!(adv_js.contains("window.FdaiParts.drawer.open({"));
     // An address with an area opens the new alert form with that area chosen.
     assert!(adv_js.contains(r#"sp.get("adv_alert_cat") || "all""#));
     assert!(adv_js.contains(r#"<select name="category">${options(categories, preCat)}</select>"#));
@@ -885,10 +886,6 @@ async fn shared_deeplink_and_advisor_filter_contracts_preserve_queries(
 
     assert!(shell_js.contains("window.fdaiCodeHighlight"));
     assert!(shell_js.contains("window.fdaiOpenChatWithPrompt"));
-    assert!(adv_js.contains("adv-drawer-title-block"));
-    assert!(adv_js.contains("adv-inline-confirm"));
-    assert!(adv_js.contains("사전 검증 · Fix PR 초안"));
-    assert!(adv_js.contains("window.fdaiCodeHighlight"));
 
     let cmp_resp = app
         .clone()

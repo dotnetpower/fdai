@@ -185,6 +185,8 @@
     /** Name of a rule in the page language. */
     function opsRuleText(ruleRef) {
       if (/^alert:/.test(String(ruleRef))) return aqKindName(String(ruleRef).slice(6));
+      const signal = fdaiSignalName(ruleRef);
+      if (signal) return opsTx(...signal);
       const ko = hRule(ruleRef);
       return opsTx(ko, opsEnOf(ko));
     }
@@ -631,9 +633,9 @@
       const cluster = blast.cluster ? String(blast.cluster) : "";
       const place = kindId === "rule"
         ? opsRuleText(r.rule_id)
-        : String(r.target_resource_ref || "").split("/").pop() || cluster || cur.targetHuman || "-";
+        : opsPlaceName(String(r.target_resource_ref || "").split("/").pop()) || cluster || cur.targetHuman || "-";
       const app = String(r.target_resource_ref || "").match(/\/managedclusters\/([^/]+)\/namespaces\/([^/]+)\/deployments\//i);
-      const type = app ? opsTx(`AKS 앱 · ${app[1]} 클러스터의 ${app[2]} 네임스페이스`, `AKS app · namespace ${app[2]} of cluster ${app[1]}`) : kindId === "rule" ? opsTx("판단 기준", "Decision rule") : cluster ? opsTx("AKS 클러스터", "AKS cluster") : (r.target_resource_ref ? opsTx(hRes(r.target_resource_ref), opsEnOf(hRes(r.target_resource_ref))) : "");
+      const type = app ? opsTx(`AKS 앱 · ${app[1]} 클러스터의 ${app[2]} 네임스페이스`, `AKS app · namespace ${app[2]} of cluster ${app[1]}`) : kindId === "rule" ? opsTx("판단 기준", "Decision rule") : cluster ? opsTx("AKS 클러스터", "AKS cluster") : /^scope-[0-9a-f]+$/i.test(r.target_resource_ref || "") ? opsTx("Azure 구독", "Azure subscription") : (r.target_resource_ref ? opsTx(hRes(r.target_resource_ref), opsEnOf(hRes(r.target_resource_ref))) : "");
       const status = String(r.status || "").toLowerCase();
       const ready = status === "approved_ready_to_execute";
       const approved = ready || status === "approve" || status === "approved";
@@ -661,7 +663,7 @@
           ? (kindId === "practice" ? opsTx("연습 질문이라 바뀐 리소스는 없습니다.", "It was a practice question, so no resource changed.") : opsTx("실행 결과는 실행 추적에서 확인하세요.", "Check the trace for the result of the run."))
           : opsTx("이 요청으로 바뀐 리소스는 없습니다.", "This request did not change any resource."),
         cur.pending ? cur.stillOpen || "" : "",
-        cur.pending && Array.isArray(r.freezes) && r.freezes.length ? opsTx("지금은 동결 기간입니다. 소유자가 승인해야 실행됩니다.", "A freeze is active now. It runs only when an owner approves it.") : "",
+        cur.pending && Array.isArray(r.freezes) && r.freezes.length ? (opsHeldByWork(r.freezes) ? opsTx("지금 다른 사람이 이 리소스에서 작업하고 있습니다. 소유자가 승인해야 실행됩니다.", "Somebody works on this resource now. It runs only when an owner approves it.") : opsTx("지금은 동결 기간입니다. 소유자가 승인해야 실행됩니다.", "A freeze is active now. It runs only when an owner approves it.")) : "",
         cur.pending && r.freezes === null ? opsTx("변경 캘린더를 읽지 못해 동결 기간인지 알 수 없습니다.", "The change calendar could not be read, so it is not known whether a freeze is active.") : "",
       ];
       const back = opsRollbackText(r.rollback_ref) || ((ctx.rollback_steps || []).length ? [`되돌리는 절차 ${ctx.rollback_steps.length}단계`, `${ctx.rollback_steps.length} steps to undo it`] : null);
@@ -706,12 +708,12 @@
       const quorum = Number(r.quorum_required) || 0;
       const names = (list) => (Array.isArray(list) ? list : []).map((f) => f.title || f.window_id).filter(Boolean).join(", ");
       const freezes = cur.pending && Array.isArray(r.freezes) ? r.freezes : [];
-      const freezeEnd = Math.max(0, ...freezes.map((f) => Number(f.until_ms) || 0));
+      const heldBy = opsWorkFacts(freezes, opsTx("진행 중인 작업", "Work in progress"));
       const letBy = names(r.during_freeze);
       const sev = r.severity ? opsTx(hCleanParens(hSev(r.severity)), opsEnOf(hCleanParens(hSev(r.severity)))) : "";
       const who = String(r.submitter_oid || "");
       return {
-        frozen: freezes.length > 0, checking: Boolean(checking), kindId, kind, action, place, type, summary: summary.filter(Boolean), rule, because, safeguards, choices, steps, resources,
+        frozen: freezes.length > 0, heldByWork: opsHeldByWork(freezes), checking: Boolean(checking), kindId, kind, action, place, type, summary: summary.filter(Boolean), rule, because, safeguards, choices, steps, resources,
         severity: sev,
         why: [
           rule ? (cur.askedBecause ? (kindId !== "asked" ? opsTx(`확인된 내용: ${rule}`, `What was found: ${rule}`) : opsTx(`요청한 사람이 적은 이유: ${rule}`, `Reason from the requester: ${rule}`)) : opsTx(`어긋난 기준: ${rule}`, `Rule that is not met: ${rule}`)) : "",
@@ -724,8 +726,8 @@
           [opsTx("심각도", "Severity"), sev, opsTx("요청에 심각도가 없습니다", "The request holds no severity")],
           [cur.pending ? opsTx("결정 기한", "Decide by") : cur.expired ? opsTx("만료 시각", "Expired at") : opsTx("원래 기한", "Original deadline"), cur.expiresAt ? formatEventClockWithDate(cur.expiresAt) : "", opsTx("요청에 기한이 없습니다", "The request holds no deadline")],
           [opsTx("필요한 승인", "Approvals needed"), quorum ? opsTx(`${quorum}명`, `${quorum} ${quorum === 1 ? "person" : "people"}`) + (freezes.length ? opsTx(quorum > 1 ? " (소유자 1명 포함)" : " (소유자)", quorum > 1 ? " (one of them an owner)" : " (an owner)") : "") : "", opsTx("요청에 인원이 없습니다", "The request does not say how many")],
-          ...(freezes.length ? [[opsTx("동결 기간", "Freeze"), [names(freezes), freezeEnd ? opsTx(`${formatEventClockWithDate(freezeEnd)}까지`, `until ${formatEventClockWithDate(freezeEnd)}`) : ""].filter(Boolean).join(" · ")]] : []),
-          ...(letBy ? [[opsTx("동결 중에 허용한 사람", "Let through the freeze by"), [r.administrator, letBy].filter(Boolean).join(" · ")]] : []),
+          ...heldBy,
+          ...(letBy ? [[opsHeldByWork(r.during_freeze) ? opsTx("작업 중에 허용한 사람", "Let through during the work by") : opsTx("동결 중에 허용한 사람", "Let through the freeze by"), [r.administrator, letBy].filter(Boolean).join(" · ")]] : []),
           [opsTx("요청한 쪽", "Asked by"), who === "system:control-loop" ? opsTx("자동 정책 점검", "Automatic policy check") : who ? r.submitter_oid_name || opsTx(hActor(who), opsEnOf(hActor(who))) : "", opsTx("요청에 이름이 없습니다", "The request holds no name")],
           ...(r.local_decision && r.local_decision.own_request ? [[opsTx("승인한 사람", "Approved by"), opsTx("요청한 본인 (소유자가 허용함)", "The person who asked (an owner allows it)")]] : []),
           [opsTx("요청 시각", "Requested at"), r.parked_at || r.updated_at ? opsWhen(Date.parse(r.parked_at || r.updated_at) || 0, r.parked_at || r.updated_at) : "", opsTx("시각이 기록되지 않았습니다", "No time was recorded")],
@@ -919,7 +921,7 @@
           facts: [["영향 대상", place], wholeSub ? null : sub, ["심각도", raw.severity ? hSev(raw.severity) : opsTx("기록 없음", "Not recorded")], t.eventAt ? ["발생 시각", time[1]] : null],
           summary: lead ? opsTx(lead[0], lead[1]) : done
             ? opsTx("이 장애는 해결되어 종료되었습니다.", "This incident is resolved and closed.")
-            : opsTx("아직 해결되지 않은 장애입니다. 장애 대응 화면에서 원인과 조치를 확인하세요.", "This incident is still open. See its cause and fix on the Incidents screen."),
+            : opsTx("아직 해결되지 않은 장애입니다.", "This incident is still open."),
         };
       }
       const opa = String(raw.reason || "").match(/t0_opa_eval:resources=(\d+),open=(\d+),\+(\d+),-(\d+),compliant=(\d+),abstained=(\d+)/i);

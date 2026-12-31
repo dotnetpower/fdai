@@ -46,7 +46,7 @@
           [scopeTx("환경", "Environment"), scopeEnvText(g) || null, scopeTx("환경 태그가 없습니다", "No environment tag")],
           [scopeTx("읽기", "Reading"), scopeReadText(g)],
           [scopeTx("변경", "Changes"), scopeChangeText(g)],
-          [scopeTx("마지막 확인", "Last seen"), g.last_observed_at ? hTimestamp(g.last_observed_at) : null, scopeTx("읽은 시각이 없습니다", "No time was recorded")],
+          [scopeTx("마지막 변경", "Last change"), g.last_observed_at ? hTimestamp(g.last_observed_at) : null, scopeTx("읽은 시각이 없습니다", "No time was recorded")],
         ],
         sections: types.length ? [{
           title: scopeTx("리소스 유형", "Resource types"),

@@ -649,7 +649,7 @@
     });
   }
 
-  document.addEventListener("fdai:i18n-ready", () => { if (st.loaded) mountIntoVisiblePanels(); });
+  window.addEventListener("fdai:i18n-ready", () => { if (st.loaded) mountIntoVisiblePanels(); });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init, { once: true });

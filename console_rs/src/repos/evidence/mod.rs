@@ -16,13 +16,15 @@ pub(crate) use audit_scope::adopt_upstream_audit_paging;
 mod entry_detail;
 use entry_detail::entry_detail_sql;
 mod incident_changes;
+mod incident_work;
 mod part1_auditchainfilter;
 #[allow(unused_imports)]
 use part1_auditchainfilter::{
-    audit_action_ko, check_head_integrity, entry_nested_str, fmt_ko_num, human_actor_meta, humanize_action_ko,
+    audit_action_ko, check_head_integrity, entry_nested_str, human_actor_meta, humanize_action_ko,
     humanize_reason_ko, humanize_target_ko, json_non_empty_str, json_set_if_empty,
     short_resource_name, target_display_or_empty, target_icon_for,
 };
+pub(crate) use part1_auditchainfilter::fmt_ko_num;
 #[allow(unused_imports)]
 pub(crate) use part1_auditchainfilter::{
     classify_audit_entry, enrich_upstream_audit_payload, normalize_and_humanize_audit_item,
@@ -53,6 +55,7 @@ mod part4_reports_detailed;
 mod code_findings;
 pub(crate) use code_findings::left_out_note;
 mod report_risks;
+pub(crate) mod person_actions;
 pub use part4_reports_detailed::fetch_reports_detailed;
 pub mod acs_email_activator;
 pub mod email_attachment_sender;

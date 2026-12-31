@@ -60,6 +60,7 @@ JSON 직렬화에 실패했습니다. | The JSON could not be created.
 JSON 복사에 실패했습니다. | The JSON could not be copied.
 계산 결과 원문 | Full result
 확인 실패 | Check failed
+새 기록을 읽었습니다 | New records were read
 기록 저장소에서 새 기록을 읽었습니다. | New records were read from the record store.
 운영 API 미연결 | The API is not connected
 운영 API 응답 시간 초과 | The API took too long to answer

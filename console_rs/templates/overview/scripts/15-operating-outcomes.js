@@ -81,7 +81,7 @@
         cost: { ko: "비용", en: "Cost", tone: "live" },
       };
       const OV_OUT_WAYS = {
-        observe: { ko: "감시 전용", en: "Monitors", tone: "neutral", text: ["이 규칙은 알리기만 하고 직접 바꾸지 않습니다.", "This rule only reports. It changes nothing by itself."] },
+        observe: { ko: "관찰 전용", en: "Monitors", tone: "neutral", text: ["이 규칙은 알리기만 하고 직접 바꾸지 않습니다.", "This rule only reports. It changes nothing by itself."] },
         approval: { ko: "승인 후 조치", en: "Acts after approval", tone: "human", text: ["승인하면 FDAI가 조치합니다.", "FDAI acts after someone approves."] },
         auto: { ko: "자동 조치", en: "Acts by itself", tone: "live", text: ["FDAI가 스스로 조치합니다.", "FDAI acts by itself."] },
       };
@@ -296,7 +296,7 @@
             : ovOutTx(`규칙 ${fmtNum(t.rules)}개가 모두 알리기만 합니다. FDAI가 직접 바꾼 것은 없습니다.`, `All ${fmtNum(t.rules)} rules only report. FDAI changed nothing by itself.`),
           facts: [
             [ovOutTx("조치하는 규칙", "Rules that act"), ovOutCount(acting.length, "개", "")],
-            [ovOutTx("감시 전용 규칙", "Rules that only report"), ovOutCount(t.rules - acting.length, "개", "")],
+            [ovOutTx("관찰 전용 규칙", "Rules that only report"), ovOutCount(t.rules - acting.length, "개", "")],
             [ovOutTx("감시로만 처리한 기록", "Records without a change"), typeof data.shadow_share === "number" ? ovPctText(data.shadow_share * 100) : null],
           ],
           sections: acting.length ? [{ title: ovOutTx("조치하는 규칙", "Rules that act"), count: ovOutCount(acting.length, "개", ""), list: acting.map(ovOutRuleRow) }] : [],
@@ -333,7 +333,7 @@
           { key: "compliant", cls: "ov-num-cell", value: (r) => Number(r.compliant || 0), cell: (r) => fmtNum(r.compliant) },
           { key: "evaluated", cls: "ov-num-cell", value: (r) => Number(r.evaluated || 0), cell: (r) => fmtNum(r.evaluated) },
           { key: "pass", cls: "ov-num-cell", value: (r) => (ovRuleResult(r) === "record" ? null : ovRulePass(r)), cell: (r) => (ovRuleResult(r) === "record" ? ovOutTx("해당 없음", "Does not apply") : ovPctText(ovRulePass(r)) || ovOutTx("판단 못 함", "Undecided")) },
-          { key: "auth", value: (r) => ovOutTx(ovOutWay(r).ko, ovOutWay(r).en), cell: (r) => (ovOutWay(r) === OV_OUT_WAYS.observe ? ovOutTx("감시 전용", "Monitors") : window.FdaiParts.badge(ovOutTx(ovOutWay(r).ko, ovOutWay(r).en), ovOutWay(r).tone)) },
+          { key: "auth", value: (r) => ovOutTx(ovOutWay(r).ko, ovOutWay(r).en), cell: (r) => (ovOutWay(r) === OV_OUT_WAYS.observe ? ovOutTx("관찰 전용", "Monitors") : window.FdaiParts.badge(ovOutTx(ovOutWay(r).ko, ovOutWay(r).en), ovOutWay(r).tone)) },
         ],
       });
 
@@ -447,7 +447,7 @@
         const auto = data.autonomy || {};
         const judged = [data.compliant_count, data.hil_requested, data.abstained_count].reduce((sum, v) => sum + (Number(v) || 0), 0);
         const none = ovOutTx("기록 없음", "No record");
-        const settle = createEl("a", "fp-link", ovOutTx("원가 귀속 설정", "Set up cost attribution"));
+        const settle = createEl("a", "fp-link", ovOutTx("비용 연결 설정", "Set up the cost connection"));
         settle.href = "/settings/integrations";
         settle.setAttribute("data-action-surface", "navigate");
         document.getElementById("ovOutEffect").replaceChildren(
@@ -509,7 +509,7 @@
             label: ovOutTx("조치하는 규칙", "Rules that act"),
             value: measured ? acting : null,
             unit: ovOutTx("개", ""),
-            note: measured ? ovOutTx(`감시 전용 ${fmtNum(t.rules - acting)}개`, `${fmtNum(t.rules - acting)} monitor`) : "",
+            note: measured ? ovOutTx(`관찰 전용 ${fmtNum(t.rules - acting)}개`, `${fmtNum(t.rules - acting)} monitor`) : "",
             onOpen: (node) => ovOutOpenFigure("auto", node),
           },
         ].map(window.FdaiParts.figure));

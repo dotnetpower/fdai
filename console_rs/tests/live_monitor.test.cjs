@@ -25,7 +25,7 @@ const NAMES = [
   "liveScopeTotals", "liveMergeBuckets", "liveHeatCuts", "liveHeatLevel", "liveFillFrame", "liveRises", "isOpenLiveIncident", "liveConnectionText",
 ];
 const ruleText = between(read("../../shared/rule-text.js"), "// <fdai-rule-text>", "// </fdai-rule-text>");
-const live = vm.runInNewContext(`(() => {${ruleText}\n${logic}\nreturn { ${NAMES.join(", ")} };})()`);
+const live = vm.runInNewContext(`(() => {${read("../../shared/signal-text.js")}\n${ruleText}\n${logic}\nreturn { ${NAMES.join(", ")} };})()`);
 
 const SUB_A = "11111111-2222-3333-4444-555555555555";
 const SUB_B = "66666666-7777-8888-9999-aaaaaaaaaaaa";
@@ -86,6 +86,7 @@ test("a reason that an agent wrote reads in both languages", () => {
   assert.deepEqual(plain(live.liveSignalRule("azure-policy.00000000-1111-2222-3333-444444444444")), ["Azure Policy 점검", "Azure Policy check"]);
   assert.deepEqual(plain(live.liveSignalReason("10 configuration changes within one hour")), ["1시간 안에 설정이 10번 바뀜", "10 configuration changes within one hour"]);
   assert.equal(live.liveSignalReason("delay is 95.2 s, usually 40.0 s")[0], "지연 시간 95.2초, 평소 40.0초");
+  assert.deepEqual(plain(live.liveSignalReason("servererrors doubles in about 5 hours")), ["약 5시간 뒤 서버 오류 두 배 예상", "Server errors expected to double in about 5 hours"]);
   assert.doesNotMatch(live.liveSignalReason("anomaly on scope-aaaa/resource-group/rg-example/providers/x/y/z").join(" "), /scope-/);
   assert.equal(live.liveSignalReason("no_rule_denied"), null);
   assert.equal(live.liveSignalRule("signal.drift")[0], "짧은 시간에 반복된 변경");
@@ -355,6 +356,27 @@ test("an attack chain names the account, each act and what it touched", () => {
   assert.equal(detail.liveAttackChain("Resource reported Unavailable"), null);
   assert.equal(detail.liveAttackChain("[actor=x; unknown_stage: a on b]"), null, "an unknown stage is not guessed");
   assert.match(detail.liveIncidentLead({ summary: CHAIN }, false)[0], /관리자의 정상 작업일 수도/);
+});
+
+test("an incident whose live record has no summary gets its acts and its steps from the full record", async () => {
+  const source = read("20-live-detail.js");
+  const make = new Function("CHAIN", `
+    ${ruleText}
+    const opsTx = (ko) => ko, liveSay = (x) => x, liveTr = (p) => p[0], hMode = (x) => x, hRes = (x) => x, hSev = (x) => x;
+    const opsFixStep = () => "", opsIncidentReason = () => "", isOpenLiveIncident = () => true, personName = () => "";
+    const domEl = (tag, opts, ...kids) => ({ text: [opts?.text, ...kids.map((k) => k?.text)].filter(Boolean).join(" ") });
+    ${source.slice(source.indexOf("// <fdai-ops-live-detail-logic>"))}
+    const full = { correlation_id: "c1", rule_id: "fdai.alert.attack_stage_chain", summary: CHAIN, history: [] };
+    liveReadJson = async () => ({ items: [full] });
+    return (raw) => liveDetailLoader({ raw }, "incident")();`)(CHAIN);
+  const late = await make({ correlation_id: "c1" });
+  assert.equal(late.next.steps.length, 3);
+  assert.match(late.summary, /관리자의 정상 작업일 수도/);
+  assert.deepEqual(late.sections.map((s) => s.title), ["확인된 작업"]);
+  assert.equal(late.facts[0][0], "작업한 계정");
+  const early = await make({ correlation_id: "c1", summary: CHAIN });
+  assert.equal(early.sections, undefined, "the panel shows the acts of the live record already");
+  assert.equal(early.next.steps.length, 3);
 });
 
 test("an incident says only what its record proves", () => {

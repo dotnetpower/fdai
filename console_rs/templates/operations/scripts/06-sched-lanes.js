@@ -388,7 +388,7 @@
       if (opsSel) {
         const prev = opsSel.value || "all";
         const opts = effectiveSubs.length
-          ? [{ value: "all", label: opsSubNames.get("all") && effectiveSubs.every((x) => opsSubNames.has(x.toLowerCase())) ? opsSubNames.get("all") : `구독: 전체 연결 구독 (${effectiveSubs.length})` }, ...effectiveSubs.map((s) => fmtSubOpt(s, true))]
+          ? [{ value: "all", label: opsSubNames.get("all") && effectiveSubs.every((x) => opsSubNames.has(x.toLowerCase())) ? opsSubNames.get("all") : `구독: 전체 (${effectiveSubs.length})` }, ...effectiveSubs.map((s) => fmtSubOpt(s, true))]
           : [{ value: "all", label: "구독: 연결된 구독 없음 (미등록)" }];
         setSelectOptions(opsSel, opts);
         if (opts.some((o) => o.value === prev)) opsSel.value = prev;
@@ -626,7 +626,7 @@
       opsKeepSubNames(opsSel);
       if (opsSel) {
         const opts = liveKnownSubs.length
-          ? [{ value: "all", label: `구독: 전체 연결 구독 (${liveKnownSubs.length})` }, ...liveKnownSubs.map((s) => fmtSubShort(s, true))]
+          ? [{ value: "all", label: `구독: 전체 (${liveKnownSubs.length})` }, ...liveKnownSubs.map((s) => fmtSubShort(s, true))]
           : [{ value: "all", label: "구독: 연결 구독 확인 중" }];
         setSelectOptions(opsSel, opts);
         opsSel.value = "all";

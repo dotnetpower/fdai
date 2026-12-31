@@ -211,8 +211,11 @@
       function ovVertDrawSide() {
         const parts = window.FdaiParts;
         const incidents = [...OV_VERT_KEYS, "unattributed"].flatMap(ovVertIncidents);
+        // Without the list of incidents their number is still known. An unread list must not look like "none open".
+        const open = liveVertData?.incidents ? 0 : [...OV_VERT_KEYS, "unattributed"].reduce((n, key) => n + (Number(ovVertArea(key)?.open_risks) || 0), 0);
+        const unread = open ? [{ title: ovVertTx(`열린 장애 ${fmtNum(open)}건`, `Open incidents: ${fmtNum(open)}`), sub: ovVertTx("장애 목록을 불러오지 못했습니다. 장애 대응 화면에서 확인하세요.", "The incident list could not be loaded. See the Incidents screen."), href: "/operations/incidents" }] : [];
         const worst = ovOutWorst(OV_VERT_KEYS.flatMap((key) => ovVertArea(key)?.rules || []));
-        document.getElementById("ovVertFirst").replaceChildren(parts.list([...incidents.slice(0, 3).map(ovVertIncidentRow), ...worst.slice(0, 5).map((r) => ({ ...ovOutRuleRow(r), title: ovOutRuleName(r) }))], { empty: ovVertTx("먼저 확인할 일이 없습니다", "Nothing to check first") }));
+        document.getElementById("ovVertFirst").replaceChildren(parts.list([...incidents.slice(0, 3).map(ovVertIncidentRow), ...unread, ...worst.slice(0, 5).map((r) => ({ ...ovOutRuleRow(r), title: ovOutRuleName(r) }))], { empty: ovVertTx("먼저 확인할 일이 없습니다", "Nothing to check first") }));
         document.getElementById("ovVertAgents").replaceChildren(...OV_VERT_KEYS.map(ovVertArea).filter(Boolean).map((v) => {
           const row = ovKvRow("", OV_VERT_AGENTS[v.key][1]);
           row.firstChild.append(parts.resource({ name: ovVertName(v), icon: `/agent-icons/${OV_VERT_AGENTS[v.key][0]}.svg` }));

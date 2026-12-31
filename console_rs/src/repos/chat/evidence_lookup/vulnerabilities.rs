@@ -314,6 +314,7 @@ fn record(data: &Value, services: &[Value], lookup: &EvidenceLookup) -> LookupRe
         result.lines.push(String::from("Nothing has been checked for vulnerabilities yet, so their number is unknown and not zero. The repositories and images to check are chosen on the screen Code security."));
         return result;
     }
+    result.lines.push(String::from("The time of this record is when the vulnerabilities were counted. It is not when the vulnerability list was received: that is not in this record."));
     let all: BTreeSet<&str> = found.iter().flat_map(|c| c.cves.iter().copied()).collect();
     result.total = Some(i64::try_from(all.len()).unwrap_or(0));
     if !unknown.is_empty() {

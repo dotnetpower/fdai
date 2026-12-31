@@ -1,8 +1,8 @@
 ---
 title: 관측성과 감지(Observability and Detection)
 translation_of: observability-and-detection.md
-translation_source_sha: 03370f5bc42344c6adccf0a4e95e62201a17beb8
-translation_revised: 2026-12-29
+translation_source_sha: 228f6a14b24695e31dc8ecac5c48d479399eca38
+translation_revised: 2026-12-31
 ---
 # 관측성 및 탐지(Observability and Detection)
 
@@ -119,6 +119,9 @@ Heimdall은 한 시간에 한 번 모든 메트릭의 마지막으로 끝난 한
 - **사용할 수 없는 리소스:** Azure Resource Health가 사용 가능하다고 보고했을 때입니다. 사람이나 자동화가 리소스를 중지했다고 Azure가
   알려 주면 경보의 심각도는 낮음이고, 그 밖의 원인은 모두 높음입니다.
 - **삭제된 리소스:** 위험 수준의 메트릭이나 가용성에 대한 경보는 인벤토리에서 하루 동안 보이지 않으면 끝납니다.
+- **에이전트가 신호에 도움을 요청한 경보:** 신호가 끝났다는 것을 다른 기록이 증명하면 끝납니다. Azure가 리소스 삭제를 알렸거나,
+  신호를 측정한 수집기가 그 리소스에 대한 자신의 경보를 끝냈거나, 서비스 비용이 평소 수준으로 돌아온 경우입니다. 경보에는 이
+  이유가 남습니다. 이런 증거가 없으면 열어 둡니다. 경보가 열려 있는 동안 같은 문제를 다시 알리지 않습니다.
 
 사람이 인시던트로 올린 경보는 그대로 둡니다. 인시던트는 자체 근거에 따라 끝나기 때문입니다. Azure Activity Log의 작업처럼 한 순간에
 대한 경보는 이후 상태가 없으므로 사람이 처리할 때까지 열려 있습니다.

@@ -765,9 +765,6 @@
           if (blk) {
             blk.type = bt.key;
             blk.text = String(blk.text || "").replace(/\/[a-z0-9가-힣_-]*$/i, "").trim();
-            if (bt.key === "causal_rule" && !blk.text) {
-              blk.text = "@aks-prod-02 CPU 포화 -> 5xx 급증 unless HPA 노드 확장";
-            }
           }
           closeDocSlashMenu();
           renderDocBlockList(blockIdx);
@@ -985,10 +982,11 @@
         if (colSel) colSel.value = ["all", "rules"].includes(activeDocCol) ? "sre-runbooks" : activeDocCol;
         if (badge) badge.textContent = docT("새 운영 문서", "New document");
         if (commitInp) commitInp.value = "";
+        // Empty, with an example as the hint: a text that is filled in here would be saved as knowledge.
         docEditorState.blocks = [
           { id: "blk-1", type: "heading1", text: "" },
           { id: "blk-2", type: "paragraph", text: "" },
-          { id: "blk-3", type: "causal_rule", text: docT("CPU 포화 -> 응답 지연 unless 노드 확장", "CPU saturation -> slow responses unless nodes are added") }
+          { id: "blk-3", type: "causal_rule", text: "" }
         ];
       }
 
@@ -1027,7 +1025,12 @@
         const mdVal = document.getElementById("govDocMdTextarea")?.value || "";
         docEditorState.blocks = docLocalMdToBlocks(mdVal);
       }
-      const mdText = docBlocksToMd(docEditorState.blocks);
+      const blocks = docEditorState.blocks.filter((b) => b.type === "divider" || String(b.text || "").trim());
+      if (!blocks.some((b) => b.type !== "divider")) {
+        if (fb) fb.textContent = docT("문서 내용을 입력하세요.", "Please enter the text of the document.");
+        return;
+      }
+      const mdText = docBlocksToMd(blocks);
       const commitBtn = document.getElementById("govDocCommitBtn");
       if (commitBtn) commitBtn.disabled = true;
       if (fb) fb.textContent = docT("저장하는 중입니다.", "Saving.");
@@ -1037,7 +1040,7 @@
           doc_id: docEditorState.docId,
           title,
           collection,
-          blocks: docEditorState.blocks,
+          blocks,
           markdown: mdText,
           commit_message: commitMessage,
           forked_from: docEditorState.forkedFrom
@@ -1330,7 +1333,7 @@
       docEditorState.blocks.push({
         id: `blk-${Date.now()}`,
         type: kind,
-        text: kind === "causal_rule" ? docT("@리소스이름 상태 변화 -> 증상 unless 예외 조건", "@resource-name state change -> symptom unless exception") : ""
+        text: ""
       });
       renderDocBlockList(docEditorState.blocks.length - 1);
     });
@@ -1339,7 +1342,7 @@
       docEditorState.blocks.push(
         { id: `blk-loop-h-${Date.now()}`, type: "heading2", text: docT("되돌리기 점검표", "Rollback checklist") },
         { id: `blk-loop-1-${Date.now()}`, type: "todo", checked: false, text: docT("중지 조건, 되돌리는 절차, 사전 점검 결과 확인", "Check the stop condition, the way back, and the dry run") },
-        { id: `blk-loop-2-${Date.now()}`, type: "causal_rule", text: docT("배포 변경 -> 5xx 오류 unless 검증된 되돌리기", "deployment change -> 5xx errors unless a tested rollback") }
+        { id: `blk-loop-2-${Date.now()}`, type: "causal_rule", text: "" }
       );
       renderDocBlockList(docEditorState.blocks.length - 1);
     });

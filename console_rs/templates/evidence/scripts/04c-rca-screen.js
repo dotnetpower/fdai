@@ -57,6 +57,19 @@
       };
     }
 
+    /** Registered work or a maintenance period on the resource when the incident began. */
+    function rcaWorkOf(w, i, ref, target) {
+      var upkeep = w.kind === "maintenance";
+      return {
+        id: "work-" + i, before: true, name: target, change: upkeep ? evTx("점검 기간", "Maintenance period") : evTx("진행 중이던 작업", "Work in progress"),
+        title: (upkeep ? evTx("점검 기간", "Maintenance period") : evTx("진행 중이던 작업", "Work in progress")) + " · " + (w.title || w.window_id),
+        verdict: evTx("확인할 후보", "To be checked"), tone: "human", at: "", target: target, ref: ref, by: "", account: "",
+        source: evTx("변경 캘린더 (" + w.window_id + ")", "Change calendar (" + w.window_id + ")"),
+        basis: upkeep ? evTx("장애가 시작될 때 이 리소스는 등록된 점검 기간이었습니다.", "This resource was in a registered maintenance period when the incident began.")
+          : evTx("장애가 시작될 때 이 리소스에서 등록된 작업이 진행 중이었습니다.", "Registered work was in progress on this resource when the incident began."),
+        missing: evTx("이 작업이 원인이라는 증거는 아직 없습니다. 작업한 사람에게 먼저 확인하세요.", "Nothing proves yet that this work was the cause. Ask the person who did it first.")
+      };
+    }
     /** One case of the answer, in the words of the screen. */
     function rcaCaseOf(c, lastChangeAt) {
       var byRule = c.case_kind === "hypothesis";
@@ -86,10 +99,12 @@
       });
       var opened = c.opened_at || "";
       var before = known || byRule ? [] : (c.changes_before || []).map(rcaChangeBeforeOf);
+      var work = known || byRule ? [] : (c.planned_work || []).map(function (w, i) { return rcaWorkOf(w, i, ref, target); });
       // Changes stopped arriving when the newest one of all resources is more than a day older than the incident.
       var stale = !!(lastChangeAt && opened && parseIsoDateSafe(opened) - parseIsoDateSafe(lastChangeAt) > 86400000);
       var why = known ? ""
         : before.length ? evTx("장애 전 1시간 안에 이 리소스가 바뀐 기록이 " + fmtNum(before.length) + "건 있습니다. 원인인지는 아직 확인되지 않았습니다.", evCount(before.length, "change") + " of this resource in the hour before the incident. It is not known yet whether this was the cause.")
+        : work.length ? evTx("장애가 시작될 때 이 리소스에 등록된 작업이나 점검이 있었습니다. 원인인지는 아직 확인되지 않았습니다.", "Work or maintenance was registered for this resource when the incident began. It is not known yet whether this was the cause.")
         : lastChangeAt === null ? evTx("리소스 변경 기록을 읽지 못해 원인을 정하지 못했습니다.", "The cause is open, because the resource changes could not be read.")
         : !lastChangeAt ? evTx("리소스가 바뀐 기록이 없어 원인을 정하지 못했습니다.", "The cause is open, because no resource change was recorded.")
         : stale ? evTx("리소스 변경 기록이 " + evShortTime(lastChangeAt) + "까지만 있어 원인을 정하지 못했습니다.", "The cause is open, because the last recorded resource change is from " + evShortTime(lastChangeAt) + ".")
@@ -107,7 +122,7 @@
         };
       }));
       // Azure names its own side when it reports an outage. Any other incident has no candidate yet.
-      candidates = candidates.concat(before);
+      candidates = candidates.concat(before, work);
       if (!known && words && words.cause) candidates.push({
         id: "open-0", title: evTx(words.cause[0], words.cause[1]), verdict: evTx("근거 부족", "Not enough evidence"), tone: "human", at: "", target: target, ref: ref,
         basis: evTx("Azure가 계획된 작업이 아니라고 알렸습니다.", "Azure said that it was not planned maintenance."), missing: evTx("더 자세한 이유는 알리지 않았습니다.", "It gave no further reason.")
@@ -116,7 +131,9 @@
       var events = changes.slice(0, 4).map(function (x) { return { at: x.at, title: x.name, text: x.change, node: x.id }; });
       before.forEach(function (x) { events.push({ at: x.at, title: evTx("장애 전 변경", "Change before the incident"), text: x.title, node: x.id }); });
       if (opened) events.push({ at: opened, title: byRule ? evTx("규칙 점검에서 문제 확인", "Problem found by a rule check") : evTx("장애 등록", "Incident opened"), text: problem, node: "fail" });
-      if (c.state_at && c.state_at !== opened && !byRule) events.push({ at: c.state_at, title: done ? evTx("장애 종료", "Incident closed") : evTx("마지막 상태 기록", "Last state record"), text: evTx(st[0], st[1]), node: "fail" });
+      // A state that was written together with the incident says nothing new.
+      var sameMinute = Math.abs((parseIsoDateSafe(c.state_at) || 0) - (parseIsoDateSafe(opened) || 0)) < 60000;
+      if (c.state_at && !(sameMinute && !done) && c.state_at !== opened && !byRule) events.push({ at: c.state_at, title: done ? evTx("장애 종료", "Incident closed") : evTx("마지막 상태 기록", "Last state record"), text: evTx(st[0], st[1]), node: "fail" });
       events.sort(function (a, b) { return (parseIsoDateSafe(a.at) || 0) - (parseIsoDateSafe(b.at) || 0); });
 
       var gate = {};

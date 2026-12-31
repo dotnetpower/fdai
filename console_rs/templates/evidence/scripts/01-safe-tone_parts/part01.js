@@ -647,14 +647,14 @@
       "system": "플랫폼 시스템"
     };
     var LOCAL_ACTOR_KO = {
-      "fdai.core.rca": "원인 분석 엔진 (Mimir)",
-      "fdai.measurement": "관측 수집기 (Heimdall)",
-      "fdai.core.hil_resume": "승인 워크플로 (Var)",
-      "fdai.core.control_loop": "제어 루프 엔진 (Odin)",
+      "fdai.core.rca": "규칙 관리 (Mimir)",
+      "fdai.measurement": "이상 감지 (Heimdall)",
+      "fdai.core.hil_resume": "승인 중재 (Var)",
+      "fdai.core.control_loop": "총괄 조정 (Odin)",
       "saga": "운영 이력 (Saga)"
     };
     var LOCAL_ACTION_KO = {
-      "remediate.tag-add": "필수 태그 자동 추가",
+      "remediate.tag-add": "태그 추가",
       "process.created": "워크플로 실행 시작",
       "process.completed": "워크플로 실행 완료",
       "process.failed": "워크플로 실행 실패",
@@ -728,19 +728,19 @@
     }
     var PANTHEON_ACTOR_TABLE = [
       { key: "saga", label: "Saga", role: "운영 이력 (Saga)", icon: "/agent-icons/saga.svg", subs: ["auditor"] },
-      { key: "forseti", label: "Forseti", role: "정책 심의 엔진 (Forseti)", icon: "/agent-icons/forseti.svg", subs: ["policy"] },
-      { key: "heimdall", label: "Heimdall", role: "관측 수집기 (Heimdall)", icon: "/agent-icons/heimdall.svg", subs: ["measurement", "observation", "azure_log_observer"] },
-      { key: "huginn", label: "Huginn", role: "이벤트 수집기 (Huginn)", icon: "/agent-icons/huginn.svg", subs: ["event_collector", "inventory_observer", "inventory_delta"] },
-      { key: "mimir", label: "Mimir", role: "원인 분석 엔진 (Mimir)", icon: "/agent-icons/mimir.svg", subs: [".rca", "fdai.core.rca", "rule_evaluator"] },
-      { key: "var", label: "Var", role: "승인 워크플로 (Var)", icon: "/agent-icons/var.svg", subs: ["risk", "hil_resume"] },
-      { key: "thor", label: "Thor", role: "격리 실행기 (Thor)", icon: "/agent-icons/thor.svg", subs: ["executor"] },
-      { key: "vidar", label: "Vidar", role: "독립 효과 검증 (Vidar)", icon: "/agent-icons/vidar.svg", subs: ["effect_verif"] },
-      { key: "odin", label: "Odin", role: "제어 루프 엔진 (Odin)", icon: "/agent-icons/odin.svg", subs: ["control_loop"] },
-      { key: "bragi", label: "Bragi", role: "알림 · 내레이터 (Bragi)", icon: "/agent-icons/bragi.svg", subs: ["handover", "narrator"] },
-      { key: "muninn", label: "Muninn", role: "온톨로지 · 메모리 (Muninn)", icon: "/agent-icons/muninn.svg", subs: ["ontology"] },
-      { key: "norns", label: "Norns", role: "학습 엔진 (Norns)", icon: "/agent-icons/norns.svg", subs: ["learner"] },
-      { key: "njord", label: "Njord", role: "비용 거버넌스 (Njord)", icon: "/agent-icons/njord.svg", subs: ["finops"] },
-      { key: "freyr", label: "Freyr", role: "용량 · 예측 (Freyr)", icon: "/agent-icons/freyr.svg", subs: ["capacity", "forecast"] },
+      { key: "forseti", label: "Forseti", role: "정책 판정 (Forseti)", icon: "/agent-icons/forseti.svg", subs: ["policy"] },
+      { key: "heimdall", label: "Heimdall", role: "이상 감지 (Heimdall)", icon: "/agent-icons/heimdall.svg", subs: ["measurement", "observation", "azure_log_observer"] },
+      { key: "huginn", label: "Huginn", role: "원천 수집 (Huginn)", icon: "/agent-icons/huginn.svg", subs: ["event_collector", "inventory_observer", "inventory_delta"] },
+      { key: "mimir", label: "Mimir", role: "규칙 관리 (Mimir)", icon: "/agent-icons/mimir.svg", subs: [".rca", "fdai.core.rca", "rule_evaluator"] },
+      { key: "var", label: "Var", role: "승인 중재 (Var)", icon: "/agent-icons/var.svg", subs: ["risk", "hil_resume"] },
+      { key: "thor", label: "Thor", role: "격리 실행 (Thor)", icon: "/agent-icons/thor.svg", subs: ["executor"] },
+      { key: "vidar", label: "Vidar", role: "복구 검증 (Vidar)", icon: "/agent-icons/vidar.svg", subs: ["effect_verif"] },
+      { key: "odin", label: "Odin", role: "총괄 조정 (Odin)", icon: "/agent-icons/odin.svg", subs: ["control_loop"] },
+      { key: "bragi", label: "Bragi", role: "대화 서술 (Bragi)", icon: "/agent-icons/bragi.svg", subs: ["handover", "narrator"] },
+      { key: "muninn", label: "Muninn", role: "기억 저장 (Muninn)", icon: "/agent-icons/muninn.svg", subs: ["ontology"] },
+      { key: "norns", label: "Norns", role: "회고 학습 (Norns)", icon: "/agent-icons/norns.svg", subs: ["learner"] },
+      { key: "njord", label: "Njord", role: "비용 자문 (Njord)", icon: "/agent-icons/njord.svg", subs: ["finops"] },
+      { key: "freyr", label: "Freyr", role: "용량 예측 (Freyr)", icon: "/agent-icons/freyr.svg", subs: ["capacity", "forecast"] },
       { key: "loki", label: "Loki", role: "카오스 검증 (Loki)", icon: "/agent-icons/loki.svg", subs: ["chaos"] }
     ];
     function resolvePantheonActorMeta(raw, entry) {
@@ -1154,7 +1154,7 @@
     }
     function auditModeToUrlParam(modeKo) {
       if (!modeKo || modeKo === "all") return null;
-      if (modeKo === "감시 전용") return "shadow";
+      if (modeKo === "관찰 전용") return "shadow";
       if (modeKo === "승인 후 조치") return "enforce";
       if (modeKo === "자동 조치") return "auto";
       return modeKo;
@@ -1345,7 +1345,7 @@
           var aw = document.getElementById("evAuditWindow");
           if (aw) aw.value = p.auditWin;
         }
-        if (["all", "승인 후 조치", "자동 조치", "감시 전용"].indexOf(p.auditMode) !== -1) {
+        if (["all", "승인 후 조치", "자동 조치", "관찰 전용"].indexOf(p.auditMode) !== -1) {
           auditState.mode = p.auditMode;
           var am = document.getElementById("evAuditMode");
           if (am) am.value = p.auditMode;

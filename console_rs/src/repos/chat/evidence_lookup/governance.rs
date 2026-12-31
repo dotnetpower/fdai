@@ -116,7 +116,24 @@ pub(super) async fn findings(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRe
             result.observed_at = at;
         }
     }
+    result.lines.extend(left_out(db).await);
     result
+}
+
+/// The resource groups that people left out of the recommendations.
+async fn left_out(db: &DbHandle) -> Option<String> {
+    let sql = format!(
+        "SELECT COALESCE((SELECT string_agg(g, ', ' ORDER BY g) FROM state_kv, \
+         jsonb_array_elements_text(value->'config'->'excluded_resource_groups') g WHERE key = {}), '')",
+        pg_quote_literal(crate::repos::advisor::CONFIG_KV_KEY)
+    );
+    let read = db.query_single_readonly(&sql).await.ok()?;
+    let groups = cell_str(read.rows.first()?, 0);
+    Some(if groups.is_empty() {
+        String::from("Resource groups that people left out of the recommendations: none.")
+    } else {
+        format!("Resource groups that people left out of the recommendations: {groups}. Only the recommendations skip them: their rule violations are still in the counts above.")
+    })
 }
 
 /// Only days that the collector stored per service and day are amounts. Rows without such a day come
@@ -294,6 +311,21 @@ mod tests {
     fn a_section_names_the_searched_words_it_lacks() {
         assert_eq!(missing_words(&["failover", "runbook"], "01"), " | does NOT mention: failover");
         assert!(missing_words(&["runbook"], "1").is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn the_groups_that_are_left_out_of_the_recommendations_are_named() {
+        let graph = TestGraph::create("chat_left_out", &[], &[]).await;
+        graph.run("CREATE TABLE IF NOT EXISTS state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz)").await;
+        let none = left_out(&graph.db).await.unwrap_or_default();
+        graph
+            .run("INSERT INTO state_kv (key, value) VALUES ('settings:advisor:config:v1', '{\"config\": {\"excluded_resource_groups\": [\"rg-lab\", \"rg-demo\"]}}')")
+            .await;
+        let two = left_out(&graph.db).await.unwrap_or_default();
+        graph.remove().await;
+        assert!(none.ends_with(": none."), "{none}");
+        assert!(two.contains(": rg-demo, rg-lab. Only"), "{two}");
     }
 
     #[tokio::test]

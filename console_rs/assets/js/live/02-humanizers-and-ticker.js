@@ -9,6 +9,7 @@
     for (let i = 0; i < PLAIN_KO_RULES.length; i += 1) {
       out = out.replace(PLAIN_KO_RULES[i][0], PLAIN_KO_RULES[i][1]);
     }
+    if (/=(?:true|false)/.test(out)) out = seenSigns(out);
     if (out.includes("—")) {
       out = out.replace(/—/g, ": ");
     }
@@ -146,6 +147,7 @@
     linkType: humanizeLinkType,
     workflowName: humanizeWorkflowName,
     plainKo: plainKoreanUiText,
+    seenSigns,
     applyPlainKoDom: applyPlainKoreanDom,
   };
 

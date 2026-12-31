@@ -923,6 +923,7 @@ pub(super) async fn api_settings_slack_oauth_callback(
 
     let state_param = query.state.as_deref().map(str::trim).unwrap_or("");
     let viewer = private_data_viewer(&state, &headers).await;
+    let actor = if viewer.owner_id().is_empty() { "console-v1-operator" } else { viewer.owner_id() };
     let begun = oauth_state_key().and_then(|key| read_oauth_state(&key, viewer.owner_id(), state_param, unix_seconds()));
     let Some(pending) = begun else {
         return Redirect::to(
@@ -994,12 +995,12 @@ pub(super) async fn api_settings_slack_oauth_callback(
             // The operator service stored the address. Without this row, services ignore it.
             let store = payload.get("secret_store").and_then(Value::as_str);
             let recorded = match store {
-                Some(store) => record_stored_secret(&state, "FDAI_SLACK_OPS_WEBHOOK_URL", store, &headers).await,
+                Some(store) => record_stored_secret(&state, "FDAI_SLACK_OPS_WEBHOOK_URL", store, actor, &headers).await,
                 None => Err(String::from("secret_store_not_reported")),
             };
             if recorded.is_err()
                 || !matches!(
-                    upsert_webhook_metadata_record(&state, &headers, record).await,
+                    upsert_webhook_metadata_record(&state, &headers, actor, record).await,
                     Ok(Some(_))
                 )
             {
@@ -1027,6 +1028,7 @@ async fn record_stored_secret(
     state: &AppState,
     name: &str,
     store: &str,
+    actor: &str,
     headers: &HeaderMap,
 ) -> Result<Value, String> {
     let idem = extract_idempotency_key(headers, "settings-integrations-slack-oauth-address");
@@ -1035,7 +1037,7 @@ async fn record_stored_secret(
         .execute_audited_kv_mutation(
             &format!("{}{name}", fdai_contracts::runtime_settings::SETTING_KEY_PREFIX),
             &json!({"configured": true, "store": sanitize_kv_segment(store)}).to_string(),
-            "console-v1-operator",
+            actor,
             "settings.environment.set",
             &idem,
         )
@@ -1047,6 +1049,7 @@ async fn record_stored_secret(
 async fn upsert_webhook_metadata_record(
     state: &AppState,
     headers: &HeaderMap,
+    actor: &str,
     record: Value,
 ) -> Result<Option<Value>, String> {
     if !state.db.settings_mutations_allowed() {
@@ -1085,7 +1088,7 @@ async fn upsert_webhook_metadata_record(
         .execute_audited_kv_mutation(
             WEBHOOKS_KV_KEY,
             &payload.to_string(),
-            "console-v1-operator",
+            actor,
             "settings.integrations.webhooks.upsert",
             &idem,
         )
@@ -1231,7 +1234,7 @@ pub(super) async fn api_settings_integrations_webhook_register(
         }
     }
 
-    match upsert_webhook_metadata_record(&state, &headers, record.clone()).await {
+    match upsert_webhook_metadata_record(&state, &headers, &verified_actor, record.clone()).await {
         Ok(Some(receipt)) => settings_json_response(
             StatusCode::OK,
             json!({

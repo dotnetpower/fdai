@@ -1288,8 +1288,8 @@
           kubernetes_dependency_evaluation_provider: "쿠버네티스 의존성 평가",
           reasoning_model_completion_compatibility: "추론 모델 호환성 검증",
           kubernetes_webhook_failure_source_candidate: "웹훅 장애 원인 후보 분석",
-          kubernetes_direct_admission_condition_evidence: "직접 어드미션 조건 근거",
-          kubernetes_bounded_evidence_budgeting: "제한 근거 예산 제어"
+          kubernetes_direct_admission_condition_evidence: "배포가 거부된 조건 확인",
+          kubernetes_bounded_evidence_budgeting: "확인할 자료 양 조절"
         };
         return map[raw] || String(raw || "보정 구간").replace(/_/g, " ");
       },

@@ -23,7 +23,7 @@ const NAMES = [
   "opsStillOpenNote", "opsChecksNote", "opsDecisionRefused", "OPS_ROLLBACK_WAYS", "OPS_OTHER_ACTION_NAMES", "OPS_ACTION_NAMES", "opsStopText", "opsRollbackText", "opsImpactText", "OPS_INCIDENT_ENDINGS", "opsStateSetByPerson", "opsIncidentEnding", "opsIncidentPhases", "opsClosedChecklist",
 ];
 const code = [block("fdai-rule-text", shared), ...["fdai-ops-readable-text", "fdai-ops-list-logic", "fdai-ops-incident-plan"].map((n) => block(n))].join("\n");
-const ops = vm.runInNewContext(`(() => {${code}\nreturn { ${NAMES.join(", ")} };})()`);
+const ops = vm.runInNewContext(`(() => {${fs.readFileSync(path.join(__dirname, "../templates/shared/signal-text.js"), "utf8")}\n${code}\nreturn { ${NAMES.join(", ")} };})()`);
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const SUB = "11111111-2222-3333-4444-555555555555";
 
@@ -33,7 +33,7 @@ test("an approval request shows what the agent saw and what the change does", ()
     summary: "Shadow mode: no resource changes. Changes instance count from 2 to 3. Costs about 86 USD more each month at list price.",
   }, () => "CPU 사용률");
   assert.equal(notes.reason[0], "CPU 사용률 값이 95.0입니다. 평소에는 40.0입니다.");
-  assert.equal(notes.reason[1], "percentage_cpu is 95.0, usually 40.0");
+  assert.equal(notes.reason[1], "CPU usage 95%, usually 40%");
   assert.deepEqual(plain(notes.effect), ["인스턴스 수: 2 → 3 · 정가 기준 월 약 86 USD 증가", "instance count: 2 → 3 · about 86 USD more each month at list price"]);
   assert.deepEqual(plain(ops.opsAgentNotes({ reason: "log_error_rate_syslog is 0.0015, usually 0.0" }).reason),
     ["syslog 로그의 오류 비율 0.15%, 평소 0%", "Error rate in the log syslog 0.15%, usually 0%"]);
@@ -362,6 +362,17 @@ test("a failed backup names its item, and a slow resource is not called stopped"
   assert.match(read("resource_health_degraded", "Azure Resource Health: degraded").summary[0], /멈춘 것은 아닙니다/);
 });
 
+test("a certificate, secret or key that ends names its vault, its end and what to do", () => {
+  const read = (title, observation) => detail.opsReadAlert({ category: "credential_expiring", title, observation, resource: `/subscriptions/${SUB}/resourceGroups/rg-a/providers/Microsoft.KeyVault/vaults/kv-a` });
+  const soon = read("The secret ends soon: api-key", "The secret api-key (kv-a) ends at 2027-01-03T09:00:00Z.");
+  assert.deepEqual([...soon.title], ["비밀 만료 예정: api-key", "The secret ends soon: api-key"]);
+  assert.match(soon.summary[0], /kv-a에 있는 비밀 api-key.*저절로 끝납니다/);
+  assert.deepEqual([...soon.facts].map(([label]) => label[0]), ["만료 대상", "보관 위치", "끝나는 시각"]);
+  const over = read("The certificate has ended: shop", "The certificate shop (rg-web) ended at 2026-12-30T09:00:00Z.");
+  assert.equal(over.title[0], "인증서 만료됨: shop");
+  assert.match(over.summary[1], /can fail/);
+});
+
 test("an open network rule names the rule, its ports and what to do", () => {
   const read = (rule, summary) => detail.opsReadAlert({
     category: "nsg_risky_port", title: `Risky port open to the internet: rule ${rule}`, observation: summary,
@@ -500,4 +511,13 @@ test("the stop condition of the Core is read without internal codes", () => {
   const [ko, en] = ops.opsStopText("FDAI stops and restores the resource after: 3 provider errors in a row, no result after 600 seconds. Nothing measures: slo_burn_pct, error_rate_above");
   assert.equal(ko, "멈추고 원래대로 되돌림: Azure 오류가 3번 이어짐, 600초 안에 결과가 없음. 측정하지 않는 조건: 서비스 목표 소진 속도, 오류율");
   assert.doesNotMatch(en, /_/);
+});
+
+test("a change line names the Azure setting and its value in words", () => {
+  const effect = (text) => plain(ops.opsAgentNotes({ summary: `Shadow mode: no resource changes. Changes ${text}. The monthly cost stays the same.` }).effect);
+  assert.deepEqual(effect("supportsHttpsTrafficOnly from false to true"),
+    ["HTTPS 연결만 허용: 꺼짐 → 켜짐 · 월 비용은 그대로", "HTTPS connections only: off → on · the monthly cost stays the same"]);
+  assert.equal(effect('deleteRetentionPolicy from {"days":7,"enabled":true} to {"days":14,"enabled":true}')[0], "삭제한 데이터 보관: 7일 → 14일 · 월 비용은 그대로");
+  assert.equal(effect('deleteRetentionPolicy from {"enabled":false} to {"days":14,"enabled":true}')[0], "삭제한 데이터 보관: 하지 않음 → 14일 · 월 비용은 그대로");
+  assert.equal(effect("publicNetworkAccess from nothing to Disabled")[0], "공용 네트워크 접근: 없음 → 꺼짐 · 월 비용은 그대로");
 });

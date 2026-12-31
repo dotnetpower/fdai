@@ -81,11 +81,11 @@ pub(super) fn humanize_mechanism_ko(raw: &str) -> String {
         "kubernetes_missing_webhook_exact_namespace_scope" => {
             String::from("웹훅 네임스페이스 범위 누락 점검")
         }
-        "kubernetes_custom_owner_evidence" => String::from("쿠버네티스 커스텀 소유자 근거 검증"),
+        "kubernetes_custom_owner_evidence" => String::from("쿠버네티스 사용자 지정 소유자 확인"),
         "reasoning_model_completion_compatibility" => String::from("추론 모델 호환성 검증"),
         "kubernetes_webhook_failure_source_candidate" => String::from("웹훅 장애 원인 후보 분석"),
-        "kubernetes_direct_admission_condition_evidence" => String::from("직접 어드미션 조건 근거"),
-        "kubernetes_bounded_evidence_budgeting" => String::from("제한 근거 예산 제어"),
+        "kubernetes_direct_admission_condition_evidence" => String::from("배포가 거부된 조건 확인"),
+        "kubernetes_bounded_evidence_budgeting" => String::from("확인할 자료 양 조절"),
         other => other.replace('_', " "),
     }
 }
@@ -109,7 +109,7 @@ pub(super) fn humanize_remediation_ko(raw: &str) -> String {
         return String::from("수동 검토 (자동 조치 없음)");
     }
     match trimmed.to_ascii_lowercase().as_str() {
-        "remediate.tag-add" => String::from("필수 태그 자동 추가"),
+        "remediate.tag-add" => String::from("태그 추가"),
         "remediate.tag-update" => String::from("리소스 태그 보정"),
         "remediate.scale-out" => String::from("노드 풀 확장"),
         "remediate.restart" => String::from("워크로드 재시작"),
@@ -875,20 +875,20 @@ pub async fn fetch_aks_commerce(db: &DbHandle, service_id: &str) -> Value {
     let latest_lb_state = latest_of("loadbalancers", edge_count);
 
     let has_aks_data = total_resources > 0 || total_batches > 0 || total_transitions > 0;
+    let batches_fmt = format_int_commas(total_batches);
     let scenario_label = if !has_aks_data {
         String::from("수집된 리소스와 상태 변경 기록이 없습니다 (미측정)")
     } else if service_id == "catalog-browse" {
         format!(
-            "카탈로그 조회 시나리오 · 구독 전체 리소스 {total_resources}개 · 상태 변경 집계 {total_batches}건"
+            "카탈로그 조회 시나리오 · 구독 전체 리소스 {total_resources}개 · 상태 변경 집계 {batches_fmt}건"
         )
     } else {
         format!(
-            "주문 처리 시나리오 · 구독 전체 리소스 {total_resources}개 · 상태 변경 집계 {total_batches}건"
+            "주문 처리 시나리오 · 구독 전체 리소스 {total_resources}개 · 상태 변경 집계 {batches_fmt}건"
         )
     };
 
     let cov_fmt = format_int_commas(coverage_total);
-    let batches_fmt = format_int_commas(total_batches);
     let trans_fmt = format_int_commas(total_transitions);
     let res_fmt = format_int_commas(total_resources);
     let signals = if has_aks_data {
@@ -899,7 +899,7 @@ pub async fn fetch_aks_commerce(db: &DbHandle, service_id: &str) -> Value {
                 "current": format!("{batches_fmt}건"),
                 "baseline": format!("관측 항목 {cov_fmt}건"),
                 "source": "postgres:operational_state_transition_batch",
-                "display_source": "로컬 상태 기록"
+                "display_source": "상태 변경 기록"
             }),
             json!({
                 "name": "state_transitions_recent",
@@ -1008,7 +1008,9 @@ pub async fn fetch_aks_commerce(db: &DbHandle, service_id: &str) -> Value {
             "slo2_label": "데이터 없음 (미수집)",
             "unmeasured_gap": if coverage_total > 0 {
                 format!(
-                    "재고 복제 지연 미수집 · 변경 기록의 한계: 수집 시점 사이의 변화만 아는 항목 {snapshot_only}건, 처음 상태만 아는 항목 {initial_only}건"
+                    "재고 복제 지연 미수집 · 변경 기록의 한계: 수집 시점 사이의 변화만 아는 항목 {}건, 처음 상태만 아는 항목 {}건",
+                    format_int_commas(snapshot_only),
+                    format_int_commas(initial_only)
                 )
             } else {
                 String::from("재고 복제 지연과 상태 변경의 관측 범위를 아직 수집하지 않습니다")

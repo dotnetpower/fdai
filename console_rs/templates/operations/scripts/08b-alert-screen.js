@@ -158,8 +158,10 @@
           [opsTx("발생 시각", "Detected"), a.atMs ? formatEventClockWithDate(a.at) : ""],
           source ? [opsTx("감지한 곳", "Detected by"), opsTx(source, opsEnOf(source))] : null,
           [opsTx("종류", "Kind"), a.kindName],
+          ...opsWorkFacts(al.planned_work, opsTx("그때 진행 중이던 작업", "Work in progress then"), false),
           ...reading.facts.map(([label, value]) => [opsPair(label), opsPair(value)]),
           al.fdai_installed ? [opsTx("설치 기록 확인", "Installation record"), opsTx(`FDAI를 설치하면서 FDAI의 앱에 준 ${al.fdai_installed} 권한입니다. 활동 로그에서 확인했습니다.`, `FDAI gave this ${al.fdai_installed} role to its own app while it was installed. The activity log confirms it.`)] : null,
+          opsEndedBecause(al.resolved_reason) ? [opsTx("끝난 이유", "Why it ended"), opsEndedBecause(al.resolved_reason)] : null,
           al.acknowledged_by ? [tidied ? opsTx("정리를 결정한 사람", "Closing decided by") : opsTx("확인한 사람", "Acknowledged by"), personName(al, "acknowledged_by")] : null,
           al.earlier_decision && a.state === "open" ? [opsTx("다시 열린 이유", "Why it is open again"), opsTx(
             `${al.earlier_decision.by ? `${personName(al.earlier_decision, "by")} 확인` : "해결"} 뒤에 새로운 내용이 더해졌습니다.`,
@@ -597,7 +599,7 @@
         domEl("td", { ...label("이유", "Reason"), text: r.reason }),
         domEl("td", { ...label("건수", "Count"), text: r.kind === "core" ? r.count : opsTx(`신호 ${n}건`, `${n} ${n === 1 ? "signal" : "signals"}`) }),
         domEl("td", { ...label("검토할 조건", "To review"), text: r.rec }),
-        domEl("td", label("선택", "Choose"), domEl("button", { type: "button", className: "cs-btn cs-btn-sm", text: opsTx("제안에 반영", "Use in draft"), attrs: { "data-aq-pick": r.pick, "data-no-float-open": "true" } })));
+        domEl("td", label("선택", "Choose"), domEl("button", { type: "button", className: "cs-btn cs-btn-sm", text: opsTx("초안에 넣기", "Use in draft"), attrs: { "data-aq-pick": r.pick, "data-no-float-open": "true" } })));
       return window.FdaiParts.drawer.bindRow(row, (node) => openAlertRuleEntry(entry, node));
     }
 

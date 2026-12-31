@@ -462,7 +462,7 @@
       const frag = document.createDocumentFragment();
       const allOpt = document.createElement("option");
       allOpt.value = "all";
-      allOpt.textContent = tSub("구독: 전체 연결 구독 (" + subs.length + " · 실DB)");
+      allOpt.textContent = tSub("구독: 전체 (" + subs.length + ")");
       frag.appendChild(allOpt);
       for (const s of subs) {
         const opt = document.createElement("option");
@@ -1223,41 +1223,41 @@
   };
 
   const ACTOR_KO = {
-    "fdai.measurement": "상태 모니터링 (Heimdall)",
-    "fdai.core.hil_resume": "승인 관리 (Var)",
-    "fdai.core.control_loop": "운영 제어 (Odin)",
-    "fdai.core.rca": "원인 분석 (Mimir)",
+    "fdai.measurement": "이상 감지 (Heimdall)",
+    "fdai.core.hil_resume": "승인 중재 (Var)",
+    "fdai.core.control_loop": "총괄 조정 (Odin)",
+    "fdai.core.rca": "규칙 관리 (Mimir)",
     "fdai.scope-draft.v1": "관리 범위 초안",
-    "fdai.policy": "정책·보안 점검 (Forseti)",
-    "fdai.forseti": "정책·보안 점검 (Forseti)",
+    "fdai.policy": "정책 판정 (Forseti)",
+    "fdai.forseti": "정책 판정 (Forseti)",
     "fdai.executor": "작업 실행 (Thor)",
-    "fdai.inventory": "자산 수집 (Huginn)",
-    "fdai.huginn": "자산 수집 (Huginn)",
-    "fdai.ontology": "자산 관계 저장소 (Muninn)",
-    "fdai.muninn": "자산 관계 저장소 (Muninn)",
-    "fdai.audit": "운영 이력 관리 (Saga)",
-    "fdai.saga": "운영 이력 관리 (Saga)",
+    "fdai.inventory": "원천 수집 (Huginn)",
+    "fdai.huginn": "원천 수집 (Huginn)",
+    "fdai.ontology": "기억 저장 (Muninn)",
+    "fdai.muninn": "기억 저장 (Muninn)",
+    "fdai.audit": "운영 이력 (Saga)",
+    "fdai.saga": "운영 이력 (Saga)",
     "fdai.operator": "운영자 서비스",
-    "fdai.pantheon.odin": "운영 제어 (Odin)",
+    "fdai.pantheon.odin": "총괄 조정 (Odin)",
     "fdai.pantheon.thor": "작업 실행 (Thor)",
-    "fdai.pantheon.forseti": "정책·보안 점검 (Forseti)",
-    "fdai.pantheon.huginn": "자산 수집 (Huginn)",
-    "fdai.pantheon.heimdall": "상태 모니터링 (Heimdall)",
-    "fdai.pantheon.var": "승인 관리 (Var)",
-    "fdai.pantheon.vidar": "독립 효과 검증 (Vidar)",
-    "fdai.pantheon.bragi": "알림·대화 안내 (Bragi)",
-    "fdai.pantheon.saga": "운영 이력 관리 (Saga)",
-    "fdai.pantheon.mimir": "원인 분석 (Mimir)",
-    "fdai.pantheon.norns": "학습·예측 분석 (Norns)",
-    "fdai.pantheon.muninn": "자산 관계 저장소 (Muninn)",
-    "fdai.pantheon.njord": "비용 거버넌스 (Njord)",
-    "fdai.pantheon.freyr": "용량·예측 관리 (Freyr)",
-    "fdai.pantheon.loki": "카오스 복원력 검증 (Loki)",
-    "fdai.delivery.azure_inventory_observer": "자산 수집 (Huginn)",
-    "fdai.delivery.azure_log_observer": "상태 모니터링 (Heimdall)",
-    "fdai.delivery.rule_evaluator": "원인 분석 (Mimir)",
-    "fdai.delivery.ontology_projection": "자산 관계 저장소 (Muninn)",
-    "fdai.delivery.observation_campaign": "상태 모니터링 (Heimdall)",
+    "fdai.pantheon.forseti": "정책 판정 (Forseti)",
+    "fdai.pantheon.huginn": "원천 수집 (Huginn)",
+    "fdai.pantheon.heimdall": "이상 감지 (Heimdall)",
+    "fdai.pantheon.var": "승인 중재 (Var)",
+    "fdai.pantheon.vidar": "복구 검증 (Vidar)",
+    "fdai.pantheon.bragi": "대화 서술 (Bragi)",
+    "fdai.pantheon.saga": "운영 이력 (Saga)",
+    "fdai.pantheon.mimir": "규칙 관리 (Mimir)",
+    "fdai.pantheon.norns": "회고 학습 (Norns)",
+    "fdai.pantheon.muninn": "기억 저장 (Muninn)",
+    "fdai.pantheon.njord": "비용 자문 (Njord)",
+    "fdai.pantheon.freyr": "용량 예측 (Freyr)",
+    "fdai.pantheon.loki": "카오스 검증 (Loki)",
+    "fdai.delivery.azure_inventory_observer": "원천 수집 (Huginn)",
+    "fdai.delivery.azure_log_observer": "이상 감지 (Heimdall)",
+    "fdai.delivery.rule_evaluator": "규칙 관리 (Mimir)",
+    "fdai.delivery.ontology_projection": "기억 저장 (Muninn)",
+    "fdai.delivery.observation_campaign": "이상 감지 (Heimdall)",
     "policy bundle": "정책 번들",
     "policy-bundle": "정책 번들",
     "policy_bundle": "정책 번들",
@@ -1355,15 +1355,17 @@
     const product = window.fdaiProducts?.label(s);
     if (product) return product;
     const inferredFromRef = extractResourceTypeFromScopeRef(s);
-    if (inferredFromRef && RESOURCE_TYPE_KO[inferredFromRef]) {
-      return RESOURCE_TYPE_KO[inferredFromRef];
-    }
+    const inferredName = inferredFromRef && (window.fdaiResourceKindName?.(inferredFromRef, "ko") || RESOURCE_TYPE_KO[inferredFromRef]);
+    if (inferredName) return inferredName;
     const key = s.replace(/^resource:/i, "").toLowerCase();
     if (key === "policies/**/*.rego" || key.endsWith(".rego")) return "전체 정책 규칙 (OPA Rego)";
+    const known = window.fdaiResourceKindName?.(key, "ko");
+    if (known) return known;
     if (RESOURCE_TYPE_KO[key]) return RESOURCE_TYPE_KO[key];
     for (const [k, label] of Object.entries(RESOURCE_TYPE_KO)) {
       if (key.endsWith("." + k) || key.includes(k)) return label;
     }
+    if (/^microsoft\.[\w.]+\//i.test(s)) return "기타 Azure 리소스";
     if (/^[a-z0-9_.-]+$/i.test(s) && (s.includes(".") || s.includes("-") || s.includes("_"))) {
       const tail = s.split("/").pop().split(".").pop();
       return tail.replace(/[-_]+/g, " ");
@@ -1427,9 +1429,9 @@
     if (ACTOR_KO[key]) return ACTOR_KO[key];
     const tokens = key.split(/[^a-z0-9]+/).filter(Boolean);
     const hasTok = (tok) => tokens.includes(tok);
-    if (hasTok("odin") || key.includes("control_loop")) return "운영 제어 (Odin)";
+    if (hasTok("odin") || key.includes("control_loop")) return "총괄 조정 (Odin)";
     if (hasTok("thor") || hasTok("executor")) return "작업 실행 (Thor)";
-    if (hasTok("forseti") || hasTok("policy")) return "정책·보안 점검 (Forseti)";
+    if (hasTok("forseti") || hasTok("policy")) return "정책 판정 (Forseti)";
     if (
       hasTok("huginn")
       || key.includes("azure_inventory_observer")
@@ -1437,30 +1439,30 @@
       || key.includes("inventory_delta")
       || key.includes("event_collector")
       || hasTok("inventory")
-    ) return "자산 수집 (Huginn)";
+    ) return "원천 수집 (Huginn)";
     if (
       hasTok("heimdall")
       || key.includes("observation_campaign")
       || key.includes("azure_log_observer")
       || hasTok("measurement")
       || hasTok("observation")
-    ) return "상태 모니터링 (Heimdall)";
-    if (hasTok("var") || hasTok("hil") || key.includes("hil_resume") || key.includes("risk_gate")) return "승인 관리 (Var)";
-    if (hasTok("vidar") || key.includes("effect_verif")) return "독립 효과 검증 (Vidar)";
-    if (hasTok("bragi") || hasTok("narrator") || hasTok("handover")) return "알림·대화 안내 (Bragi)";
-    if (hasTok("saga") || hasTok("audit") || hasTok("auditor")) return "운영 이력 관리 (Saga)";
-    if (hasTok("mimir") || hasTok("rca") || key.includes("rule_evaluator")) return "원인 분석 (Mimir)";
-    if (hasTok("norns") || hasTok("learner")) return "학습·예측 분석 (Norns)";
-    if (hasTok("muninn") || hasTok("ontology") || key.includes("ontology_projection")) return "자산 관계 저장소 (Muninn)";
-    if (hasTok("njord") || hasTok("finops")) return "비용 거버넌스 (Njord)";
-    if (hasTok("freyr") || hasTok("capacity") || hasTok("forecast")) return "용량·예측 관리 (Freyr)";
-    if (hasTok("loki") || hasTok("chaos")) return "카오스 복원력 검증 (Loki)";
+    ) return "이상 감지 (Heimdall)";
+    if (hasTok("var") || hasTok("hil") || key.includes("hil_resume") || key.includes("risk_gate")) return "승인 중재 (Var)";
+    if (hasTok("vidar") || key.includes("effect_verif")) return "복구 검증 (Vidar)";
+    if (hasTok("bragi") || hasTok("narrator") || hasTok("handover")) return "대화 서술 (Bragi)";
+    if (hasTok("saga") || hasTok("audit") || hasTok("auditor")) return "운영 이력 (Saga)";
+    if (hasTok("mimir") || hasTok("rca") || key.includes("rule_evaluator")) return "규칙 관리 (Mimir)";
+    if (hasTok("norns") || hasTok("learner")) return "회고 학습 (Norns)";
+    if (hasTok("muninn") || hasTok("ontology") || key.includes("ontology_projection")) return "기억 저장 (Muninn)";
+    if (hasTok("njord") || hasTok("finops")) return "비용 자문 (Njord)";
+    if (hasTok("freyr") || hasTok("capacity") || hasTok("forecast")) return "용량 예측 (Freyr)";
+    if (hasTok("loki") || hasTok("chaos")) return "카오스 검증 (Loki)";
     if (key.includes("console-operator") || key.includes("console-v1-operator")) return "운영자 (Console)";
     return s;
   }
 
   function humanizeMode(raw) {
-    const s = String(raw || "").trim();
+    const s = String(raw || "").trim().replace(/^PowerState\//i, "");
     if (!s) return "미측정";
     const key = s.toLowerCase();
     if (MODE_STATE_KO[key]) return MODE_STATE_KO[key];
@@ -1523,7 +1525,7 @@
   };
 
   const REMEDIATION_ACTION_KO = {
-    "remediate.tag-add": "필수 태그 자동 추가",
+    "remediate.tag-add": "태그 추가",
     "remediate.tag-update": "리소스 태그 보정",
     "remediate.scale-out": "노드 풀 확장",
     "remediate.restart": "워크로드 재시작",
@@ -1533,22 +1535,22 @@
     "remediate.enable-diagnostic-settings": "진단 로그 켜기",
     "remediate.enable-backup-protection": "백업 보호 켜기",
     "remediate.right-size-role": "과도한 역할 권한 줄이기",
-    "remediate.enable-zone-redundancy": "가용성 영역 이중화",
+    "remediate.enable-zone-redundancy": "가용성 영역 이중화 켜기",
     "remediate.enable-rbac": "역할 기반 접근 켜기",
     "remediate.enable-encryption": "암호화 켜기",
     "remediate.set-tls-policy": "HTTPS와 TLS 보안 연결만 허용",
     "remediate.rotate-secret": "비밀 값 교체",
     "remediate.enable-tde": "데이터베이스 암호화 켜기",
-    "remediate.enable-purge-protection": "영구 삭제 보호 켜기",
+    "remediate.enable-purge-protection": "영구 삭제 방지 켜기",
     "remediate.disable-public-access": "공개 접근 끄기",
     "remediate.apply-patch": "보안 패치 적용",
     "remediate.upgrade-package": "패키지 버전 업그레이드",
-    "ops.restart-service": "서비스 재시작 (패치 적용 후 반영)",
+    "ops.restart-service": "서비스 재시작",
     "ops.apply-patch": "보안 패치 적용",
     "ops.upgrade-version": "고정 버전 업그레이드",
     "ops.isolate-workload": "워크로드 네트워크 격리",
-    "ops.scale-out": "인스턴스 늘리기",
-    "tool.run-chaos-experiment": "장애 시험 실행",
+    "ops.scale-out": "처리 용량 늘리기",
+    "tool.run-chaos-experiment": "장애 대응 실험 실행",
   };
 
   function humanizeRuleId(raw) {
@@ -1776,19 +1778,81 @@
     if (!s) return "자동화 작업";
     const key = s.toLowerCase().replace(/\.v\d[\w.-]*\.ya?ml$/i, "").replace(/\.ya?ml$/i, "");
     const map = {
-      "blast-radius-gated-service-restart": "영향 범위 제한 서비스 재시작",
-      "change-risk-gated-scale-in": "변경 위험 심사 축소",
-      "alert-routing-change": "알림 라우팅 변경",
+      "blast-radius-gated-service-restart": "영향 범위를 확인한 서비스 재시작",
+      "change-risk-gated-scale-in": "변경 위험을 확인한 규모 축소",
+      "alert-routing-change": "알림 받는 곳 변경",
       "alert-evaluation-change": "알림 평가 기준 변경",
       "architecture-review": "아키텍처 검토",
-      "chaos-detection-validation": "카오스 탐지 검증",
+      "chaos-detection-validation": "장애 실험으로 탐지 확인",
       "inventory-snapshot": "인벤토리 스냅샷 수집",
       "cost-governance-analytics": "비용 거버넌스 분석",
       "configuration-remediation": "설정 이탈 시정",
       "certificate-rotation": "인증서 교체",
       "rollback-rehearsal": "롤백 사전 리허설",
+      "deployment-release-request": "배포 요청",
+      "dr-failover-drill": "재해 복구 전환 훈련",
+      "operational-planning": "운영 계획",
+      "planned-vm-start-change": "가상 머신 시작 예약",
+      "predictive-scale": "예측 확장",
+      "scheduled-error-triage": "정기 오류 분류",
+      "scheduled-gpu-python-task": "정기 GPU Python 작업",
+      "security-kpi-followup": "보안 지표 후속 조치",
+      "sre4sre-self-debug": "FDAI 자체 점검",
+      "alert-notification-window-change": "알림 보내는 시간 변경",
+      "cost-rightsizing-review": "비용 적정화 검토",
+      "configuration-baseline-reconcile": "기준과 달라진 설정 정합화",
+      "incident-escalation-triage": "장애 에스컬레이션 분류",
+      "inventory-reconciliation": "인벤토리 정합성 대사",
+      "key-rotation-approval": "비밀 키 회전 승인 절차",
+      "network-policy-hardening": "네트워크 보안 정책 강화",
+      "pod-oom-recovery": "파드 메모리 초과 복구",
+      "rollback-verification": "롤백 효과 독립 검증",
+      "security-patch-triage": "보안 패치 우선순위 분류",
+      "cve-feed-sync": "CVE 피드 실시간 동기화 (MSRC · KEV)",
+      "tag-compliance-remediation": "필수 태그 기준 준수 보완",
+      "blast-radius-gated-service-change": "영향 범위를 확인한 서비스 변경",
+      "draft-pg-pool-advisory": "PostgreSQL 연결 풀 증설 초안",
+      "aks-nodepool-autoscale": "AKS 노드 풀 예측 확장",
+      "kv-firewall-temp-revoke": "Key Vault 임시 예외 회수",
     };
     return map[key] || s.replace(/[-_]+/g, " ");
+  }
+
+  /* A rule records which of its signs it saw as `name=true`. Readers need only the signs that were seen. */
+  const SEEN_SIGNS = [
+    [/^(?:토큰급증|token spike|token_spike)=true$/, "토큰 급증", "token spike"],
+    [/^(?:요청급증|request spike|req_spike)=true$/, "요청 급증", "request spike"],
+    [/^(?:새IP|new IP|new_ip)=true$/, "처음 보는 IP", "new IP"],
+    [/^(?:새호출자|new caller|new_caller)=true$/, "처음 보는 호출자", "new caller"],
+    [/^(?:비허용(?:호출자)?|not allowed|caller not allowed)=true$/, "허용하지 않은 호출자", "caller not allowed"],
+    [/^MI=true$/, "관리 ID", "managed identity"],
+    [/^(?:직전역할할당|role assigned just before)=true$/, "직전에 역할 할당", "role assigned just before"],
+    [/^(?:Stopped앱|app was stopped)=true$/, "중지된 앱", "app was stopped"],
+    [/^(?:심야00~06KST|night 00-06 KST)=true$/, "심야 0~6시", "night 00-06 KST"],
+    [/^(?:특권역할|privileged role)=true$/, "강한 권한의 역할", "privileged role"],
+    [/^(?:허용호출자|allowed caller)=false$/, "허용하지 않은 호출자", "caller not allowed"],
+    [/^(?:주간KST|daytime KST)=false$/, "근무 시간 밖", "outside working hours"],
+    [/^(?:구독승인|subscription approved)=false$/, "승인되지 않은 구독", "subscription not approved"],
+    [/^(?:리전승인|region approved)=false$/, "승인되지 않은 리전", "region not approved"],
+    [/^(?:VNet강제해제|VNet routing turned off)=true$/, "VNet 경로 해제", "VNet routing turned off"],
+  ];
+  function seenSigns(text) {
+    const en = !/[가-힣]/.test(text);
+    return String(text).replace(/\s*\(((?:[^()]|\([^()]*\))*=(?:true|false)(?:[^()]|\([^()]*\))*)\)/g, (whole, inner) => {
+      const kept = [];
+      for (const part of inner.split(/,\s*/)) {
+        const sign = SEEN_SIGNS.find(([form]) => form.test(part));
+        const failed = part.match(/^401\/429=(\d+)\/(\d+)$/);
+        const count = part.match(/^(?:10분내(?:호출|반복)?|(?:calls |repeats )?in 10 minutes)=(\d+)회?$/);
+        if (sign) kept.push(sign[en ? 2 : 1]);
+        else if (failed) {
+          if (failed[1] !== "0") kept.push(en ? `${failed[1]} sign-in errors (401)` : `인증 오류 ${failed[1]}건`);
+          if (failed[2] !== "0") kept.push(en ? `${failed[2]} rate limit errors (429)` : `사용량 한도 초과 ${failed[2]}건`);
+        } else if (count) kept.push(en ? `${count[1]} in 10 minutes` : `10분 안에 ${count[1]}회`);
+        else if (!/=(?:true|false)$|^(?:가중점수|weighted score)=/.test(part)) kept.push(part);
+      }
+      return kept.length ? ` (${kept.join(", ")})` : "";
+    });
   }
 
   const PLAIN_KO_RULES = [

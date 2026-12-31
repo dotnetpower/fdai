@@ -439,7 +439,7 @@ pub(super) fn build_honest_lifecycle_summary(
             .filter(|s| s.get("lifecycle_stage").and_then(Value::as_str) == Some("execute"))
             .all(|s| {
                 s.pointer("/entry/state").and_then(Value::as_str) == Some("prepared")
-                    || s.get("mode_label_ko").and_then(Value::as_str) == Some("감시 전용")
+                    || s.get("mode_label_ko").and_then(Value::as_str) == Some("관찰 전용")
             });
     let has_blocked = spans.iter().any(|s| {
         let st = s.get("status").and_then(Value::as_str).unwrap_or("");
@@ -451,8 +451,8 @@ pub(super) fn build_honest_lifecycle_summary(
             let m = s
                 .get("mode_label_ko")
                 .and_then(Value::as_str)
-                .unwrap_or("감시 전용");
-            m == "감시 전용"
+                .unwrap_or("관찰 전용");
+            m == "관찰 전용"
         });
     let audit_state = match integrity_status {
         "verified" => "검증 완료",
@@ -490,7 +490,7 @@ pub(super) fn build_honest_lifecycle_summary(
             } else if app_cnt > 0 {
                 "승인 완료"
             } else if all_shadow {
-                "해당 없음 (감시 전용)"
+                "해당 없음 (관찰 전용)"
             } else {
                 "미요청"
             },
@@ -506,7 +506,7 @@ pub(super) fn build_honest_lifecycle_summary(
             } else if exe_cnt > 0 {
                 "실행 기록됨"
             } else if all_shadow {
-                "해당 없음 (감시 전용)"
+                "해당 없음 (관찰 전용)"
             } else {
                 "미실행"
             },
@@ -640,7 +640,7 @@ pub(crate) fn build_trace_from_audit_items(
                 let mode_ko = it
                     .get("mode_label_ko")
                     .and_then(Value::as_str)
-                    .unwrap_or("감시 전용");
+                    .unwrap_or("관찰 전용");
                 let recorded_at = it
                     .get("recorded_at")
                     .or_else(|| it.get("timestamp"))
@@ -704,7 +704,7 @@ pub(crate) fn build_trace_from_audit_items(
                     "mode_label_ko": mode_ko,
                     "lifecycle_stage": stage,
                     "decision_tier": tier,
-                    "authority_boundary": if mode_ko == "감시 전용" { "읽기 전용 · 감시" } else { "승인 경계 적용" },
+                    "authority_boundary": if mode_ko == "관찰 전용" { "읽기 전용 · 감시" } else { "승인 경계 적용" },
                     "status": status,
                     "recorded_at": recorded_at,
                     "timestamp": recorded_at,
@@ -1054,9 +1054,9 @@ pub async fn fetch_trace(
                         "kind_ko": kind_ko,
                         "step_id": step,
                         "step_label_ko": step_ko,
-                        "actor": "운영 제어 (Odin)",
+                        "actor": "총괄 조정 (Odin)",
                         "agent_icon": "/agent-icons/odin.svg",
-                        "mode_label_ko": "감시 전용",
+                        "mode_label_ko": "관찰 전용",
                         "lifecycle_stage": stage,
                         "decision_tier": tier,
                         "authority_boundary": if status == "승인 대기" { "담당자 승인 필요" } else { "읽기 전용 · 감시" },
@@ -1135,7 +1135,7 @@ pub async fn fetch_trace(
                         "mode_label_ko": mode_ko,
                         "lifecycle_stage": lifecycle_stage,
                         "decision_tier": decision_tier,
-                        "authority_boundary": if mode_ko == "감시 전용" { "읽기 전용 · 감시" } else { "승인 경계 적용" },
+                        "authority_boundary": if mode_ko == "관찰 전용" { "읽기 전용 · 감시" } else { "승인 경계 적용" },
                         "status": if action_kind.contains("abstain") {
                             "보류"
                         } else if action_kind.contains("timeout") || action_kind.contains("denied") {

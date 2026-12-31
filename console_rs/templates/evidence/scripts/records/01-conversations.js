@@ -18,7 +18,8 @@
       const text = String(raw || "").replace(/\s*·?\s*\[focus:[^\]]*\]?/g, "").replace(/\s*\([^)]*=[^)]*\)?/g, "").trim();
       // The server fills in this second value when a conversation did not start on a screen.
       if (/^(온톨로지|Ontology) · 활성 스코프$/.test(text)) return gcTx("AI 채팅", "AI Chat");
-      return text === "overview" ? gcTx("전체 현황", "Overview") : text;
+      // Older conversations kept a shortened subscription code instead of a name.
+      return text === "overview" ? gcTx("전체 현황", "Overview") : text.replace(/scope-[0-9a-f]+…?/gi, (code) => (code.length === 22 ? window.FdaiParts.where.wholeName(code) : gcTx("구독 하나", "one subscription")));
     }
     function cvAsked(s) {
       const id = String(s.session_id || s.id);

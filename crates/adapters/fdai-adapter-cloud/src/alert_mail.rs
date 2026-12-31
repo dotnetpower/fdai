@@ -69,6 +69,8 @@ pub struct AlertMail<'a> {
     pub resource_id: &'a str,
     pub rule: Option<&'a str>,
     pub observed_at: &'a str,
+    /// Maintenance periods and the work of people on this resource, as `change_freeze` lists them.
+    pub planned_work: Option<&'a Value>,
     /// The button appears only for an absolute address; a bare path opens nothing from a mailbox.
     pub console_url: &'a str,
 }
@@ -89,6 +91,7 @@ impl<'a> AlertMail<'a> {
             resource_id: text("resource"),
             rule: record["recommended_guard"].as_str(),
             observed_at: text("detected_at"),
+            planned_work: record.get("planned_work"),
             console_url,
         }
     }
@@ -445,6 +448,18 @@ fn headline<'a>(alert: &AlertMail<'a>) -> (String, &'a str) {
     }
 }
 
+/// The planned work that this alert may come from, with its end: `New disk (until 14:00) +1`.
+fn planned_work(alert: &AlertMail<'_>) -> String {
+    let lang = alert.lang;
+    let all = alert.planned_work.and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let Some(first) = all.first() else { return String::new() };
+    let title = one_line(first["title"].as_str().unwrap_or_default());
+    let end = first["until_ms"].as_i64().map(|ms| epoch_text(ms / 1000, lang));
+    let end = end.map(|at| lang.pick(" (예정된 끝 {})", " (planned end {})").replace("{}", &at)).unwrap_or_default();
+    let more = if all.len() > 1 { format!(" +{}", all.len() - 1) } else { String::new() };
+    format!("{title}{end}{more}")
+}
+
 /// Renders one alert. The same alert always gives the same mail.
 #[must_use]
 pub fn render_alert_mail(alert: &AlertMail<'_>) -> RenderedMail {
@@ -497,6 +512,7 @@ pub fn render_alert_mail(alert: &AlertMail<'_>) -> RenderedMail {
     let rows: Vec<(&str, String)> = affected.into_iter().chain([
         (lang.pick("판단 근거", "Reported by"), source_label(source, lang).to_string()),
         (rule_label, rule.to_string()),
+        (lang.pick("진행 중인 작업", "Work in progress"), planned_work(alert)),
         (lang.pick("발견 시각", "Found at"), time_text(alert.observed_at, lang)),
         (lang.pick("알림 번호", "Alert ID"), alert.alert_id.to_string()),
     ])
@@ -601,6 +617,7 @@ pub const fn example_alert(lang: MailLang) -> AlertMail<'static> {
         resource_id: "/subscriptions/example/resourceGroups/rg-example/providers/Microsoft.Storage/storageAccounts/stexample",
         rule: Some("azure-policy.secure-transfer"),
         observed_at: "2026-01-01T00:00:00Z",
+        planned_work: None,
         console_url: "",
     }
 }
@@ -623,6 +640,7 @@ mod tests {
             resource_id: REF,
             rule: Some("azure-policy.1"),
             observed_at: "2026-12-25T15:43:10Z",
+            planned_work: None,
             console_url: "https://console.example.com/operations/vulnerability-risk?alert=abc123",
         }
     }
@@ -642,6 +660,22 @@ mod tests {
         let hangul = |s: &str| s.chars().any(|c| ('가'..='힣').contains(&c));
         assert!(!hangul(&en.html) && !hangul(&en.text) && !hangul(&en.subject));
         assert_eq!(en, render_alert_mail(&alert(MailLang::En)));
+    }
+
+    #[test]
+    fn work_in_progress_is_named_with_its_end() {
+        let work = serde_json::json!([
+            {"window_id": "chg-1", "title": "New disk", "kind": "work", "until_ms": 1_700_000_000_000_i64},
+            {"window_id": "win-1", "title": "Patch day", "kind": "maintenance", "until_ms": null}]);
+        let of = |lang| AlertMail { planned_work: Some(&work), ..alert(lang) };
+        let mail = render_alert_mail(&of(MailLang::Ko));
+        assert!(mail.text.contains("진행 중인 작업: New disk (예정된 끝 2023-11-15 07:13 KST) +1"), "{}", mail.text);
+        assert!(render_alert_mail(&of(MailLang::En)).html.contains("Work in progress"));
+        let none = serde_json::json!([]);
+        let quiet = render_alert_mail(&AlertMail { planned_work: Some(&none), ..alert(MailLang::En) });
+        assert_eq!(quiet, render_alert_mail(&alert(MailLang::En)));
+        let card = chat::teams_card(&chat::ChatAlert::of_alert(&of(MailLang::En), None, chat::Reach::Unknown)).to_string();
+        assert!(card.contains("New disk (planned end 2023-11-14 22:13 UTC) +1"), "{card}");
     }
 
     #[test]

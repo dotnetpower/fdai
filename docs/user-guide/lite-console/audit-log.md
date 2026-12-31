@@ -36,6 +36,25 @@ Select a record to see who decided what, and by which rule.
 - **Related records**: other records of the same event.
 - **Show all steps**: opens the Execution Trace screen.
 
+## See what people did
+
+The **What people did** tab collects the actions of people in the Console, such as checking and muting alerts,
+approvals, changed settings, granted access, and confirmed installations of FDAI.
+
+1. Select **What people did** at the top of the screen. Your search and period stay the same.
+2. Search by action, person, or target, or filter by period, person, and area.
+3. Select a row to see who did what, when, and on what. The same action done several times in a row is one
+   line, and the detail panel lists each one.
+4. Download a file from the **⋯** menu. It lists each action on its own.
+
+| Protection | Meaning |
+|------------|---------|
+| Tamper evident | The entry is part of the audit log, so a later change shows. |
+| Ordinary record | The record is in the database of the Console. It holds no value that would show a change. |
+
+The values of settings and secrets are never shown. An older record without a name is listed as
+**Console user (name not recorded)**.
+
 ## Export evidence
 
 1. Set the period and the filters so that only the records you need remain.

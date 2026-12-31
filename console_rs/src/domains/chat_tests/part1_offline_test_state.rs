@@ -953,7 +953,7 @@ pub(super) fn chat_kst_formatter_and_rule_remediation_humanizers_handle_edge_cas
     );
     assert_eq!(
         human_remediation_ko("remediate.tag-add"),
-        "필수 태그 자동 추가"
+        "태그 추가"
     );
     assert_eq!(
         extract_incident_target_resource(
@@ -991,7 +991,7 @@ pub(super) fn chat_kst_formatter_and_rule_remediation_humanizers_handle_edge_cas
     );
     assert!(sent.contains("vm-prod-01"));
     assert!(sent.contains("가상 머신 필수 environment 태그 기준"));
-    assert!(sent.contains("필수 태그 자동 추가"));
+    assert!(sent.contains("태그 추가"));
     assert!(sent.contains("심각도 높음"));
     assert!(!sent.contains("구독 전체"));
 }

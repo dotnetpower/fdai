@@ -118,6 +118,7 @@
       if (!s) return "";
       const parts = s.split("/").filter(Boolean);
       const leaf = parts.length ? parts[parts.length - 1] : s;
+      if (/^scope-[0-9a-f]{16}$/i.test(leaf)) return window.FdaiParts?.where.wholeName(leaf) || leaf;
       return leaf.length > 36 ? `${leaf.slice(0, 32)}…` : leaf;
     }
 
@@ -245,6 +246,7 @@
         "inventory.resource_changed": "인벤토리 리소스 변경 감지",
         "approval_expired": "승인 유효 시간 만료",
         "current_evidence": "최신 근거 기준 반영",
+        "pantheon.t0_rego_evaluation": "운영 규칙으로 정기 점검",
       };
       const hit = map[k];
       const rawReasonStr = String(reason || "").trim();
@@ -306,6 +308,8 @@
           ? ` · 신규 +${opaMatch[3]}/해소 -${opaMatch[4]}`
           : "";
         titleText = `정책·보안 일괄 점검 · ${opaMatch[1]}개 리소스 (위반 ${opaMatch[2]}${deltaTxt})`;
+      } else if (isPolicyBundle) {
+        titleText = resTypeKo;
       } else if (resLeaf && ruleKo) {
         titleText = `${resLeaf} · ${ruleKo}`;
       } else if (actInfo.reasonKo && actInfo.reasonKo !== subjectLabel) {
@@ -605,8 +609,8 @@
       "cost": "비용 거버넌스 수집기",
       "metrics": "메트릭 수집기",
       "inventory": "인벤토리 수집기",
-      "ai-agent-telemetry-delta": "AI 에이전트 텔레메트리 수집기",
-      "ai_agent_telemetry_delta": "AI 에이전트 텔레메트리 수집기",
+      "ai-agent-telemetry-delta": "AI 에이전트 지표 수집기",
+      "ai_agent_telemetry_delta": "AI 에이전트 지표 수집기",
       "collector_degraded": "수집기 점검 필요",
       "inventory-provider": "인벤토리 수집기",
       "azure-resource-health": "Azure 리소스 헬스",
@@ -664,7 +668,7 @@
       "failed": "실패",
       "waiting": "승인 대기",
       "running": "실행 중",
-      "shadow": "감시 전용 (Shadow)",
+      "shadow": "관찰 전용 (Shadow)",
       "enforce": "실제 적용 (Enforce)",
       "draft": "초안",
     };
@@ -692,14 +696,15 @@
       const s = String(raw || "").trim();
       if (!s) return "운영 이벤트";
       const low = s.toLowerCase();
+      const known = typeof OPS_ACTION_NAMES === "object" && (OPS_ACTION_NAMES[low] || OPS_OTHER_ACTION_NAMES[low]);
+      if (known) return known[0];
       if (low === "provision.aks-outbound-observer") return "비공개 AKS 관측 커넥터 배포";
-      if (low.includes("assign") && low.includes("identity")) return "관리 ID 자동 할당";
+      if (low.includes("assign") && low.includes("identity")) return "관리 ID 부여";
       if (low.startsWith("remediate.") && window.fdaiV1Humanize && typeof window.fdaiV1Humanize.remediationAction === "function") {
         const rem = window.fdaiV1Humanize.remediationAction(s);
         if (rem && rem !== s) return rem;
       }
       if (OPS_ACTION_KO[low]) return OPS_ACTION_KO[low];
-      if (low.startsWith("ops.") && typeof OPS_ACTION_NAMES === "object" && OPS_ACTION_NAMES[low]) return OPS_ACTION_NAMES[low][0];
       if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.action === "function") {
         const mapped = window.fdaiV1Humanize.action(s);
         if (mapped && mapped !== s) return mapped;
@@ -717,21 +722,21 @@
     }
 
     const PANTHEON_ACTOR_KO = {
-      odin: "제어 루프 엔진 (Odin)",
-      thor: "격리 실행기 (Thor)",
-      forseti: "보안 감사 (Forseti)",
-      huginn: "인벤토리 수집기 (Huginn)",
-      heimdall: "관측 수집기 (Heimdall)",
-      vidar: "효과 검증기 (Vidar)",
+      odin: "총괄 조정 (Odin)",
+      thor: "격리 실행 (Thor)",
+      forseti: "정책 판정 (Forseti)",
+      huginn: "원천 수집 (Huginn)",
+      heimdall: "이상 감지 (Heimdall)",
+      vidar: "복구 검증 (Vidar)",
       var: "승인 중재 (Var)",
-      bragi: "대화·보고 서술 (Bragi)",
+      bragi: "대화 서술 (Bragi)",
       saga: "운영 이력 (Saga)",
-      mimir: "원인 분석 (Mimir)",
-      muninn: "자산 관계 저장소 (Muninn)",
-      norns: "예측·선제 경보 (Norns)",
-      njord: "비용 거버넌스 (Njord)",
-      freyr: "변경 안전·영향 분석 (Freyr)",
-      loki: "카오스 복원력 검증 (Loki)",
+      mimir: "규칙 관리 (Mimir)",
+      muninn: "기억 저장 (Muninn)",
+      norns: "회고 학습 (Norns)",
+      njord: "비용 자문 (Njord)",
+      freyr: "용량 예측 (Freyr)",
+      loki: "카오스 검증 (Loki)",
     };
 
     function hActor(raw) {
@@ -844,41 +849,13 @@
       return s;
     }
 
-    const OPS_WORKFLOW_SLUG_KO = {
-      "blast-radius-gated-service-restart": "영향 범위 제한 서비스 재시작",
-      "change-risk-gated-scale-in": "변경 위험 심사 축소",
-      "alert-routing-change": "알림 라우팅 경로 변경",
-      "architecture-review": "아키텍처 변경 안전 검토",
-      "chaos-detection-validation": "카오스 탐지 정확도 검증",
-      "deployment-release-request": "배포 릴리스 승인 요청",
-      "dr-failover-drill": "재해 복구(DR) 페일오버 훈련",
-      "operational-planning": "운영 계획 수립",
-      "planned-vm-start-change": "계획된 가상 머신 시작 변경",
-      "predictive-scale": "예측 기반 자동 확장",
-      "scheduled-error-triage": "정기 오류 분류 점검",
-      "scheduled-gpu-python-task": "정기 GPU Python 분석 작업",
-      "security-kpi-followup": "보안 핵심 지표 후속 점검",
-      "alert-evaluation-change": "알림 평가 기준 변경",
-      "sre4sre-self-debug": "운영 제어 평면 자가 진단",
-      "alert-notification-window-change": "알림 발송 시간 창 변경",
-      "cost-rightsizing-review": "비용 적정화 검토",
-      "configuration-baseline-reconcile": "기준과 달라진 설정 정합화",
-      "incident-escalation-triage": "장애 에스컬레이션 분류",
-      "inventory-reconciliation": "인벤토리 정합성 대사",
-      "key-rotation-approval": "비밀 키 회전 승인 절차",
-      "network-policy-hardening": "네트워크 보안 정책 강화",
-      "pod-oom-recovery": "파드 메모리 초과 복구",
-      "rollback-verification": "롤백 효과 독립 검증",
-      "security-patch-triage": "보안 패치 우선순위 분류",
-      "cve-feed-sync": "CVE 피드 실시간 동기화 (MSRC · KEV)",
-      "tag-compliance-remediation": "필수 태그 기준 준수 보완",
-    };
 
     function humanizeWorkflowSlug(slug) {
       const s = String(slug || "").trim();
       if (!s) return "자동화 워크플로";
       const low = s.toLowerCase();
-      if (OPS_WORKFLOW_SLUG_KO[low]) return OPS_WORKFLOW_SLUG_KO[low];
+      const named = window.fdaiV1Humanize?.workflowName?.(s);
+      if (named && /[가-힣]/.test(named)) return named;
       const tokenMap = {
         blast: "영향", radius: "반경", gated: "게이트", service: "서비스", restart: "재시작",
         change: "변경", risk: "위험", scale: "확장·축소", in: "축소", out: "확장",

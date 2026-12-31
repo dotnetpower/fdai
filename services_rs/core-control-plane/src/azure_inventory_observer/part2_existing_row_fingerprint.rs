@@ -651,9 +651,10 @@ impl AzureInventoryObserverState {
                 let (def_rows, def_complete) = defender_assessments
                     .map(|r| (r.rows, r.complete))
                     .unwrap_or_else(|| (Vec::new(), false));
-                let (pol_rows, pol_complete) = policy_noncompliant
+                let (mut pol_rows, pol_complete) = policy_noncompliant
                     .map(|r| (r.rows, r.complete))
                     .unwrap_or_else(|| (Vec::new(), false));
+                super::policy_names::name_policies(&arm_base, token, &mut pol_rows).await;
                 if !def_rows.is_empty() || !pol_rows.is_empty() || def_complete || pol_complete {
                     // A scope that lost most of its resources was not read, whatever Azure returned.
                     let read_scopes = read_scopes.difference(&report.frozen_scopes).cloned().collect();

@@ -495,7 +495,7 @@ test("what a new installation shows has an English text", () => {
     ["operations", "위험 경로/탈출 심볼릭 링크 탐지 (usr/lib/a -> ../../usr/bin/b)", "Unsafe path or symbolic link that leaves the image (usr/lib/a -> ../../usr/bin/b)"],
     ["operations", "위험 경로/탈출 심볼릭 링크 탐지 (usr/lib/a -> ../../usr/bi", "Unsafe path or symbolic link that leaves the image (usr/lib/a -> ../../usr/bi"],
     ["operations", "컨테이너 이미지 기본 실행 사용자가 root(UID 0)로 설정됨", "The container image runs as root (UID 0) by default"],
-    ["evidence", "대상 리소스 미지정 상태의 'enable diagnostic settings 조치' 조치를 감시 전용으로 기록했습니다. 실제로 실행하지 않았습니다.",
+    ["evidence", "대상 리소스 미지정 상태의 'enable diagnostic settings 조치' 조치를 관찰 전용으로 기록했습니다. 실제로 실행하지 않았습니다.",
       "Recorded 'enable diagnostic settings' in observe-only mode (target resource unspecified). Nothing was executed."],
   ]) assert.equal(loadEngine(page).translate(ko), en);
 });

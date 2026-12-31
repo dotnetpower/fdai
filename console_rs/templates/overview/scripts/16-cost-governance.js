@@ -205,7 +205,7 @@
           title: ovCostUnusualTitle(a),
           sub: a.budget
             ? ovCostTx(a.last.state === "used_up" ? "예산을 다 썼습니다" : "이 속도면 예산을 넘습니다", a.last.state === "used_up" ? "The budget is used up" : "On course to exceed the budget")
-            : ovCostTx(`${when} ${ovCostText(a.now)} · 평소 ${ovCostText(a.usual)}`, `${when}: ${ovCostText(a.now)} · usually ${ovCostText(a.usual)}`) + (a.scope_name ? ` · ${a.scope_name}` : ""),
+            : (a.usual < 0.005 ? ovCostTx(`${when} ${ovCostText(a.now)} · 평소에는 비용 없음`, `${when}: ${ovCostText(a.now)} · usually no cost`) : ovCostTx(`${when} ${ovCostText(a.now)} · 평소 ${ovCostText(a.usual)}`, `${when}: ${ovCostText(a.now)} · usually ${ovCostText(a.usual)}`)) + (a.scope_name ? ` · ${a.scope_name}` : ""),
           end: `${a.rise >= 0 ? "+" : "-"}${ovCostText(Math.abs(a.rise))}`,
           onOpen: (node) => ovCostOpenUnusual(a, node),
         };
@@ -671,7 +671,7 @@
         const idle = data.idle?.items || [];
         document.getElementById("ovCostIdleCount").textContent = data.idle ? ovCostTx(`${fmtNum(data.idle.total)}개 · 사용률 5% 미만`, `${fmtNum(data.idle.total)} · use below 5%`) : "";
         document.getElementById("ovCostIdle").replaceChildren(!data.idle ? parts.state("unavailable", {}) : parts.list(idle.map((r) => ({
-          title: r.name || String(r.id).split("/").pop(), sub: `${ovHumanize.resourceType(r.type || r.id)} · ${ovCostMetric(r.measure) || ""}`, end: ovCostTx("절감액 미측정", "Saving not measured"), onOpen: (n) => ovCostOpenIdle(r, n),
+          title: parts.resource({ name: r.name || String(r.id).split("/").pop(), icon: window.fdaiResolveAzureIcon?.(r.type || "", r.name || "") }), sub: [parts.where.subscription(r.id), ovHumanize.resourceType(r.type || r.id), ovCostMetric(r.measure)].filter(Boolean).join(" · "), end: ovCostTx("절감액 미측정", "Saving not measured"), onOpen: (n) => ovCostOpenIdle(r, n),
         })), { empty: ovCostTx("사용량이 적은 리소스가 없습니다", "No resource has low use") }));
 
         const cases = Array.isArray(data.cases) ? data.cases : null;

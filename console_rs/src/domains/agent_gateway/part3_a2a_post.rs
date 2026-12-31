@@ -734,6 +734,7 @@ pub(super) async fn api_labs_agent_gateway_config_patch(
         "lab_config_updated",
         false,
     );
+    state.db.note_person_action(&caller, "labs.agent_gateway.config", "").await;
 
     json_gateway_response(
         StatusCode::OK,

@@ -420,7 +420,7 @@ async function noState(browser, origin) {
     && (await p.getAttribute("[data-promo-id]", "data-promo-state")) === "unknown", await p.innerText("#actStopCard"));
   check("without Core no number is shown", !/\d+\/\d+/.test(await p.innerText("#govPromoList")), await p.innerText("#govPromoList"));
   const history = await p.locator("#promoAuditHistory").textContent();
-  check("the history says what changed, by whom and why", /최소 TLS 버전 설정.*실제 변경 켬 · Kim · enough.*모든 변경 중지.*Lee · outage/.test(history), history);
+  check("the history says what changed, by whom and why", /HTTPS와 TLS 보안 연결만 허용.*실제 변경 켬 · Kim · enough.*모든 변경 중지.*Lee · outage/.test(history), history);
   check("without Core no schedule and no button is shown", (await p.locator("#actPythonStore, #actPythonList li").count()) === 0
     && (await p.innerText("#actPythonNote")).includes("연결할 수 없거나"), await p.innerText("#actPython"));
   fx.python = python();
@@ -439,7 +439,7 @@ async function storedState(browser, origin) {
   const row = (action_type_name, extra) => ({ action_type_name, current_mode: "shadow", ready: false, executable: true, sample_count: 12, agreed_count: 9, accuracy: 0.75, shadow_days: 3, min_shadow_samples: 50, min_accuracy: 0.95, min_shadow_days: 14, ...extra });
   const fx = { down: "core_unreachable", stored: { measurement_state: "measured", data: { rows: [row(TLS), row("ops.start-vm", { current_mode: "enforce" })], audit_history: [] } } };
   const p = await open(browser, origin, fx, { query: `?item=${TLS}` });
-  await says(p, "#fdaiDrawerTitle", "최소 TLS 버전 설정");
+  await says(p, "#fdaiDrawerTitle", "HTTPS와 TLS 보안 연결만 허용");
   check("a link opens its details without Core", /12건 \/ 최소 50건/.test(await p.innerText("#fdaiDrawerPanel")), await p.innerText("#fdaiDrawerPanel"));
   check("without Core the details say why nothing can be changed", (await p.innerText("#promoModeNote")).includes("바꿀 수 없습니다") && (await p.locator("#promoModeBtn").count()) === 0);
   await p.click("#fdaiDrawerClose");

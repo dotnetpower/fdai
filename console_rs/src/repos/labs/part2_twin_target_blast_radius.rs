@@ -531,7 +531,7 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
         cases.push(json!({
             "case_id": format!("sem_{short_id}"),
             "display_label": format!("{req_kind_ko} #{num} · {status_ko}", num = idx + 1),
-            "score_text": format!("{latency_ms} ms"),
+            "score_text": format!("{} ms", format_int_commas(latency_ms)),
             "hallucination_text": hallucination_label,
             "boundary_text": "미측정",
             "verdict": verdict,
@@ -541,7 +541,10 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
             "recorded_at": ts.clone(),
             "question": format!("{req_kind_ko} #{num} 처리 결과 ({status_ko})입니다.", num = idx + 1),
             "answer": format!(
-                "{model} 모델이 {latency_ms}ms 만에 응답했고 {total_tok}토큰(캐시 {cached_tok}토큰)을 썼습니다."
+                "{model} 모델이 {}초 만에 응답했고 {} 토큰(캐시 {} 토큰)을 썼습니다.",
+                latency_ms as f64 / 1000.0,
+                format_int_commas(total_tok),
+                format_int_commas(cached_tok)
             ),
             "rubric_labels": ["모델 호출", "응답 상태", "평가 기록", "캐시 적중률"],
             "rubric": [
@@ -598,7 +601,7 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
             cases.push(json!({
                 "case_id": format!("llm_{inv_id}"),
                 "display_label": format!("{cap_ko} #{inv_id} · {scope_ko}"),
-                "score_text": format!("{total_call_tok} 토큰"),
+                "score_text": format!("{} 토큰", format_int_commas(total_call_tok)),
                 "hallucination_text": hallucination_label,
                 "boundary_text": "미측정",
                 "verdict": verdict,
@@ -612,7 +615,7 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
                 "rubric": [
                     tier_ko.to_string(),
                     mode_ko.to_string(),
-                    format!("입력 {p_tok} / 출력 {c_tok}"),
+                    format!("입력 {} / 출력 {}", format_int_commas(p_tok), format_int_commas(c_tok)),
                     String::from("아직 없음")
                 ],
                 "tech_details": [
@@ -754,7 +757,7 @@ pub async fn fetch_context_comparisons(db: &DbHandle) -> Value {
         }
     };
     let tokens = |calls: i64, average: f64| {
-        if calls > 0 { format!("{average:.1} 토큰") } else { String::from("미측정") }
+        if calls > 0 { format!("{} 토큰", format_int_commas(average.round() as i64)) } else { String::from("미측정") }
     };
 
     // Comparison 1: the reasoning model against the embedding model (only when real llm_invocation rows exist)
@@ -843,20 +846,20 @@ pub async fn fetch_context_comparisons(db: &DbHandle) -> Value {
             "policy_pair": format!("{base_sem_model} → {model}"),
             "calls_delta": format!("{} → {}", recorded("건", base_sem_cnt), recorded("건", cnt)),
             "acc_delta": "미측정",
-            "tok_delta": format!("{base_sem_tok:.0} → {tok:.0} 토큰"),
+            "tok_delta": format!("{} → {} 토큰", format_int_commas(base_sem_tok.round() as i64), format_int_commas(tok.round() as i64)),
             "lat_delta": format!("{base_sem_lat:.0}ms → {lat:.0}ms"),
             "miss_delta": "미측정",
             "note": "서로 다른 질문에 대한 기록의 평균이라, 같은 질문을 두 번 시험한 결과는 아닙니다.",
             "base_name": base_sem_model.clone(),
             "base_calls": recorded("건", base_sem_cnt),
             "base_acc": "미측정",
-            "base_tok": format!("{base_sem_tok:.0} 토큰"),
+            "base_tok": format!("{} 토큰", format_int_commas(base_sem_tok.round() as i64)),
             "base_lat": format!("{base_sem_lat:.0} ms"),
             "base_miss": "미측정",
             "cand_name": model.clone(),
             "cand_calls": recorded("건", cnt),
             "cand_acc": "미측정",
-            "cand_tok": format!("{tok:.0} 토큰"),
+            "cand_tok": format!("{} 토큰", format_int_commas(tok.round() as i64)),
             "cand_pct": format!("{tok_pct}%"),
             "cand_lat": format!("{lat:.0} ms"),
             "cand_miss": "미측정",

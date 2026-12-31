@@ -60,18 +60,18 @@ test("integrity wording names the checked range when it is smaller than the log"
 });
 
 test("the shadow chip selects every observation-only record", () => {
-  const measured = { cat: "observe", mode: "감시 전용" };
+  const measured = { cat: "observe", mode: "관찰 전용" };
   assert.ok(c.auditRowInCategory(measured, "shadow"));
   assert.ok(c.auditRowInCategory(measured, "observe"));
   assert.ok(!c.auditRowInCategory({ cat: "action", mode: "자동 조치" }, "shadow"));
-  assert.ok(!c.auditRowInCategory({ cat: "approval", mode: "감시 전용" }, "observe"));
+  assert.ok(!c.auditRowInCategory({ cat: "approval", mode: "관찰 전용" }, "observe"));
 });
 
 test("an observation-only record never shows execution or independent observation as done", () => {
-  const texts = c.auditPhaseStates({ cat: "observe", mode: "감시 전용", recordedPhase: "close" });
+  const texts = c.auditPhaseStates({ cat: "observe", mode: "관찰 전용", recordedPhase: "close" });
   assert.deepEqual(texts.map((t) => t.state), ["none", "none", "none", "current"]);
-  assert.equal(texts[1].text, "실행 안 함 (감시 전용)");
-  const shadowAction = c.auditPhaseStates({ cat: "action", mode: "감시 전용", recordedPhase: "close" });
+  assert.equal(texts[1].text, "실행 안 함 (관찰 전용)");
+  const shadowAction = c.auditPhaseStates({ cat: "action", mode: "관찰 전용", recordedPhase: "close" });
   assert.ok(!shadowAction.some((t) => t.state === "done"));
   const executed = c.auditPhaseStates({ cat: "action", mode: "승인 후 조치", recordedPhase: "observe" });
   assert.deepEqual(executed.map((t) => t.state), ["done", "done", "current", "next"]);
@@ -115,7 +115,7 @@ test("new audit and trace strings have an English form", () => {
     "최신 500건 결손 0건": "Newest 500 · 0 gaps",
     "필터링된 감사 로그 최신 5000건 (조건 일치 7,200건 중 일부)(SHA-256 증적 포함)을 CSV로 내보냈습니다.": "Exported the newest 5000 of 7,200 matching audit records as CSV.",
     "필터링된 감사 증적 번들(최신 5000건 (조건 일치 건수 미측정 중 일부) · SHA-256 포함)을 JSON으로 내보냈습니다.": "Exported the newest 5000 of an unmeasured number of matching audit records as JSON.",
-    "실행 안 함 (감시 전용)": "Not executed (monitor-only)",
+    "실행 안 함 (관찰 전용)": "Not executed (monitor-only)",
   };
   for (const [ko, en] of Object.entries(samples)) assert.equal(translate(ko), en, ko);
 });

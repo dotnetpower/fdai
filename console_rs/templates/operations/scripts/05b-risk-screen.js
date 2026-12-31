@@ -159,6 +159,9 @@
       return String(it.humanTitle || it.title || "").replace(/\s*\([^()]*\)\s*$/, "") || it.id;
     }
 
+    /** Container images and running services share one entry each, and that entry is no repository. */
+    const vrSource = (repo) => ({ "container-image": opsTx("컨테이너 이미지", "Container images"), "running-service": opsTx("실행 중인 서비스", "Running services") }[repo] || repo);
+
     /** One entry per problem, with every resource that has it. */
     function vrGroups(rows) {
       const groups = new Map();
@@ -297,7 +300,7 @@
         onOpen: ready && measured && value ? onOpen : undefined,
       });
       host.replaceChildren(...window.FdaiParts.figures([
-        figure(opsTx("공격에 쓰이는 취약점", "Used in real attacks"), kev, scanned ? (kev ? opsTx("먼저 고치세요", "Fix these first") : opsTx("KEV 목록에 있는 것 없음", "None on the KEV list")) : noScan, () => vrShowOnly({ kev: true }), kev > 0, scanned),
+        figure(opsTx("공격에 쓰이는 취약점", "Used in real attacks"), kev, scanned ? (kev ? opsTx("먼저 고치세요", "Fix these first") : opsTx("실제 공격에 쓰인 것 없음", "None used in real attacks")) : noScan, () => vrShowOnly({ kev: true }), kev > 0, scanned),
         ready && outside.measured ? figure(opsTx("인터넷에서 닿는 주소", "Reachable from the internet"), outside.act.length, opsTx(`밖에서 보이는 주소 ${outside.total.toLocaleString()}개 중`, `Of ${outside.total.toLocaleString()} visible addresses`), openVrOutside, outside.act.length > 0) : null,
         figure(opsTx("외부 접근이 열린 곳", "Places open to the outside"), open, open ? opsTx("공용 접근이 켜진 리소스나 배포된 코드", "Resources with public access, or deployed code") : opsTx("찾은 곳 없음", "None found"), () => vrShowOnly({ exp: "exposed" }), false),
         figure(opsTx("확인된 취약점", "Confirmed vulnerabilities"), totals.confirmed, scanned ? (live ? opsTx(`배포된 것 ${live.toLocaleString()}건`, `${live.toLocaleString()} deployed`) : totals.confirmed ? opsTx("모두 아직 배포되지 않은 코드", "All in code that is not deployed") : opsTx("찾은 것 없음", "None found")) : noScan, () => vrShowOnly({ tier: "confirmed" }), live > 0, scanned),
@@ -389,7 +392,7 @@
           : [first.evidence, opsTx(`같은 문제가 ${n.toLocaleString()}곳에 있습니다.`, `The same problem is in ${n.toLocaleString()} places.`)],
         facts: [
           [opsTx("외부 노출", "Exposed"), open ? opsTx(`${open.toLocaleString()}곳`, open.toLocaleString()) : group.items.every((x) => x.exposure === "unknown") ? opsTx("확인하지 않음", "Not checked") : opsTx("확인된 곳 없음", "None found")],
-          first.finding?.repo ? [opsTx("저장소", "Repository"), first.finding.repo] : null,
+          first.finding?.repo ? [opsTx("찾은 곳", "Found in"), vrSource(first.finding.repo)] : null,
           fixed.length ? [opsTx("고친 버전", "Fixed version"), fixed.slice(0, 3).join(", ")] : null,
           [opsTx("확인 수준", "Confidence"), first.confLabel],
           [opsTx("최근 확인", "Last checked"), vrWhen(group.items.reduce((a, b) => ((b.timeMs || 0) > (a.timeMs || 0) ? b : a)))],
@@ -415,7 +418,7 @@
       const many = n > 1;
       const code = String(it.id || "").replace(/#\d+$/, "");
       const title = many ? entry.name : /^(?:CVE-|GHSA-|CWE-)/i.test(code) && !String(it.humanTitle || it.title).includes(code) ? `${code} · ${it.humanTitle || it.title}` : it.humanTitle || it.title;
-      const places = Array.from(new Set(entry.items.map((x) => (x.finding ? x.finding.repo || x.resource : x.resource))));
+      const places = Array.from(new Set(entry.items.map((x) => (x.finding ? vrSource(x.finding.repo) || x.resource : x.resource))));
       const sub = many
         ? opsTx(`${n.toLocaleString()}건 · ${places.slice(0, 2).join(", ")}${places.length > 2 ? ` 외 ${(places.length - 2).toLocaleString()}곳` : ""}`, `${n.toLocaleString()} items · ${places.slice(0, 2).join(", ")}${places.length > 2 ? ` and ${(places.length - 2).toLocaleString()} more` : ""}`)
         : it.resource;

@@ -1250,11 +1250,10 @@ pub(super) async fn api_settings_general_patch(
     headers: HeaderMap,
     Json(req): Json<GeneralPatchRequest>,
 ) -> Response {
-    if let Err((status, code)) =
-        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
-    {
-        return settings_auth_error_response("general", status, code);
-    }
+    let actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, code)) => return settings_auth_error_response("general", status, code),
+    };
     let any_field = req.locale.is_some()
         || req.answer_detail.is_some()
         || req.answer_format.is_some()
@@ -1359,7 +1358,7 @@ pub(super) async fn api_settings_general_patch(
             .execute_audited_kv_mutation(
                 "settings:general:v1",
                 &normalized.to_string(),
-                "console-v1-operator",
+                &actor,
                 "settings.general.patch",
                 &idem,
             )
@@ -1687,7 +1686,7 @@ pub(super) async fn api_settings_models_patch(
             .execute_audited_kv_mutation(
                 "settings:models:prefs:v1",
                 &payload.to_string(),
-                "console-v1-operator",
+                &actor,
                 "settings.models.patch",
                 &idem,
             )

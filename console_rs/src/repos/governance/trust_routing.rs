@@ -15,9 +15,13 @@ const JUDGED: &str = "action_kind IN ('control_loop.t0_evaluate', 'control_loop.
 const TIER: &str = "substr(action_kind, 14, 2)";
 const ROUTE: &str =
     "COALESCE(NULLIF(entry->>'gate_route', ''), NULLIF(entry->>'t1_outcome', ''), 'unknown')";
-/// Older records name no kind, but the resource id holds the kind in the words of Azure.
-const KIND: &str = "COALESCE(NULLIF(entry->>'resource_type', ''), \
-                    lower(substring(entry->>'resource_ref' from '(?i)/providers/([^/]+/[^/]+)')))";
+/// Older records name no kind, and a signal names what reported it (`inventory.*`, `observability.*`)
+/// instead. The resource id holds the kind in the words of Azure.
+const KIND: &str = "COALESCE(CASE WHEN entry->>'resource_type' ~ '^(inventory|observability)[.]' THEN NULL \
+                                  ELSE NULLIF(entry->>'resource_type', '') END, \
+                    lower(substring(entry->>'resource_ref' from '(?i)/providers/([^/]+/[^/]+)')), \
+                    CASE WHEN entry->>'resource_ref' ~* '/resource-?groups?/[^/]+/?$' THEN 'resource-group' END, \
+                    NULLIF(entry->>'resource_type', ''))";
 const ROUTES: [&str; 4] = ["auto", "hil", "abstain", "deny"];
 /// How many records the list holds for each way of judging and each outcome. A rare outcome, such
 /// as a judgment with AI, would otherwise never appear between thousands of rule judgments.
@@ -268,7 +272,7 @@ mod pg_tests {
                    (100, 'c', 'Forseti', 'shadow', 'control_loop.t2_evaluate', \
                     '{\"gate_route\": \"hil\", \"tier\": \"t2\", \"resource_type\": \"llm-endpoint\", \"resource_ref\": \"a/ai\", \"resource_name\": \"My AI\"}'), \
                    (101, 'c', 'x', 'shadow', 'control_loop.t1_evaluate', \
-                    '{\"t1_outcome\": \"abstain\", \"resource_ref\": \"scope-1/providers/Microsoft.Compute/virtualMachines/vm-2\"}'), \
+                    '{\"t1_outcome\": \"abstain\", \"resource_type\": \"inventory.arg-deep\", \"resource_ref\": \"scope-1/providers/Microsoft.Compute/virtualMachines/vm-2\"}'), \
                    (102, 'c', 'x', 'shadow', 'measurement.control_loop.v1', '{\"tier\": \"t0\", \"gate_route\": \"hil\"}'), \
                    (103, 'c', 'x', 'shadow', 'measurement.control_loop.v1', '{\"tier\": \"t0\", \"gate_route\": \"compliant\"}'), \
                    (104, 'c', 'x', 'shadow', 'control_loop.compliant', '{}'); \

@@ -89,10 +89,10 @@
         }
         if (modeParam) {
           var mLow = modeParam.toLowerCase();
-          var mappedMode = mLow === "shadow" ? "감시 전용"
+          var mappedMode = mLow === "shadow" ? "관찰 전용"
             : (mLow === "enforce" ? "승인 후 조치"
             : (mLow === "auto" ? "자동 조치" : modeParam));
-          if (["all", "승인 후 조치", "자동 조치", "감시 전용"].indexOf(mappedMode) !== -1) {
+          if (["all", "승인 후 조치", "자동 조치", "관찰 전용"].indexOf(mappedMode) !== -1) {
             if (auditState.mode !== mappedMode) changed = true;
             auditState.mode = mappedMode;
             var am = document.getElementById("evAuditMode");
@@ -107,10 +107,10 @@
         if (statusParam) {
           var stLow = statusParam.toLowerCase();
           if (stLow === "shadow" || stLow === "observe") {
-            if (auditState.mode !== "감시 전용") changed = true;
-            auditState.mode = "감시 전용";
+            if (auditState.mode !== "관찰 전용") changed = true;
+            auditState.mode = "관찰 전용";
             var ams = document.getElementById("evAuditMode");
-            if (ams) ams.value = "감시 전용";
+            if (ams) ams.value = "관찰 전용";
           } else if (stLow === "approval" || stLow === "pending") {
             if (auditState.cat !== "approval") changed = true;
             auditState.cat = "approval";
@@ -738,6 +738,7 @@
       var badge = document.getElementById("evLiveBridgeBadge");
       if (!badge) return;
       var targetPanel = panelId || "audit";
+      if (targetPanel === "audit") paFollow(Boolean(opts.fromPulse));
       liveBridgeState.panel = targetPanel;
       if (!livePanelsCleared) {
         livePanelsCleared = true;

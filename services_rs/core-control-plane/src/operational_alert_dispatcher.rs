@@ -5,7 +5,7 @@
 //!
 //! Converges high-signal events from all FDAI observation, distillation, and analysis layers
 //! (`two_layer_rca`, `preventive_guard_gap`, `unauthorized_change`, `service_health_outage`,
-//! `cost_anomaly_spike`, `backup_job_failure`, `nsg_risky_port`, `log_error_burst`,
+//! `cost_anomaly_spike`, `backup_job_failure`, `credential_expiring`, `nsg_risky_port`, `log_error_burst`,
 //! `k8s_workload_anomaly`, `realtime_ingress`) into one fail-safe pipeline:
 //! 1. State-delta & escalation gate (0s first/escalation emit, 300s identical-repeat coalescing).
 //! 2. Durable PostgreSQL feed (`state_kv` `runtime:operational-alert:*`) + `pg_notify('fdai_operational_alerts', ...)`.
@@ -509,25 +509,9 @@ pub fn build_console_alert_deep_link(
     }
 }
 
-fn render_event(
-    alert_id: &str,
-    ev: &OperationalAlertEvent,
-    console_url: &str,
-    lang: MailLang,
-) -> RenderedMail {
-    render_alert_mail(&AlertMail {
-        lang,
-        alert_id,
-        severity: ev.severity.as_str(),
-        kind: &ev.alert_kind,
-        source: &ev.source,
-        title: &ev.title,
-        summary: &ev.summary,
-        resource_id: &ev.resource_id,
-        rule: ev.recommended_guard.as_deref(),
-        observed_at: &ev.observed_at,
-        console_url,
-    })
+fn render_event(alert_id: &str, ev: &OperationalAlertEvent, console_url: &str, settings: &MailSettings) -> RenderedMail {
+    let work = settings.planned_work(&ev.resource_id);
+    render_alert_mail(&alert_text(alert_id, ev, console_url, settings.lang, &work))
 }
 
 fn email_payload(
@@ -789,11 +773,11 @@ mod chat_channels;
 mod stored_alert;
 mod graph_mail;
 pub(crate) use chat_channels::{chat_signal, split_fallbacks, takes_slack_blocks, telegram_request};
-use chat_channels::chat_alert;
+use chat_channels::{alert_text, chat_alert};
 use fdai_adapter_cloud::alert_mail::chat::{slack_message, teams_card};
 use fdai_contracts::telegram;
 use fdai_adapter_cloud::alert_mail::{
-    render_alert_mail, AlertMail, MailLang, MailTiming, RenderedMail,
+    render_alert_mail, MailTiming, RenderedMail,
 };
 use graph_mail::{
     email_target, load_mail_settings, recent_mail_settings, relay_configured, send_timeout, send_to_target, MailSettings,
@@ -1150,13 +1134,25 @@ async fn dispatch_alert(
     dispatch_alert_checked(pg_client, event, part).await.unwrap_or(AlertDeltaDecision::EmitFirst)
 }
 
+/// Notes the work of people on the resource in the stored alert. Both values are quoted literals.
+fn planned_work_sql(alert_id: &str, work: &Value) -> String {
+    if work.as_array().is_none_or(Vec::is_empty) {
+        return String::new();
+    }
+    let key = pg_quote_literal(&format!("runtime:operational-alert:{alert_id}"));
+    let work = pg_quote_literal(&json!({"planned_work": work}).to_string());
+    format!(" UPDATE state_kv SET value = value || {work}::jsonb WHERE key = {key};")
+}
+
 /// Stores the alert for the Console. A process that has no database at all has nothing to fail.
 async fn store_alert(
     pg_client: Option<&mut PgWireClient>,
     alert_id: &str,
     event: &OperationalAlertEvent,
 ) -> Result<(), &'static str> {
-    let persist_sql = build_operational_alert_persist_sql(alert_id, event);
+    let mut persist_sql = build_operational_alert_persist_sql(alert_id, event);
+    let work = recent_mail_settings().await.planned_work(&event.resource_id);
+    persist_sql.push_str(&planned_work_sql(alert_id, &work));
     match execute_alert_pg_sql(pg_client, &persist_sql).await {
         Err("alert_database_unconfigured") | Ok(()) => Ok(()),
         Err(code) => {
@@ -1390,7 +1386,7 @@ async fn collect_alert_targets(alert_id: &str, event: &OperationalAlertEvent) ->
         "observed_at": event.observed_at,
         "execution_authority": false,
     });
-    let chat = chat_alert(alert_id, event, &console_url, settings.lang, &settings.subscriptions);
+    let chat = chat_alert(alert_id, event, &console_url, &settings);
     let mut seen_urls = std::collections::BTreeSet::<String>::new();
     let mut dispatch_targets = Vec::new();
     for (env_key, channel, binding) in [
@@ -1452,7 +1448,7 @@ fn instant_mail(
     if settings.levels.timing(severity) != MailTiming::Now && !is_notice {
         return Ok(None);
     }
-    let mail = render_event(alert_id, event, console_url, settings.lang);
+    let mail = render_event(alert_id, event, console_url, settings);
     email_target(alert_id, severity, &mail, console_url, settings)
 }
 
@@ -1639,6 +1635,7 @@ pub fn build_operational_alert_routes() -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fdai_adapter_cloud::alert_mail::MailLang;
 
     #[test]
     fn webhook_url_rejects_disguised_local_lookalike_hosts() {
@@ -1801,8 +1798,7 @@ mod tests {
             "alt01",
             &base_ev,
             "https://console.example.com/operations/vulnerability-risk?alert=alt01",
-            MailLang::En,
-            &Default::default(),
+            &MailSettings::speaking(MailLang::En),
         ));
         assert_eq!(card["execution_authority"], json!(false));
         assert_eq!(
@@ -1810,7 +1806,7 @@ mod tests {
             json!("https://console.example.com/operations/vulnerability-risk?alert=alt01")
         );
         let link = "https://console.example.com/operations/vulnerability-risk?alert=alt01";
-        let mail = render_event("alt01", &base_ev, link, MailLang::En);
+        let mail = render_event("alt01", &base_ev, link, &MailSettings::speaking(MailLang::En));
         let to = [String::from("oncall@example.com")];
         let email = email_payload("alt01", base_ev.severity.as_str(), &mail, link, &to);
         assert!(email["body_html"].as_str().is_some_and(|html| html.contains(
@@ -1973,7 +1969,7 @@ mod tests {
             evidence_digest: String::from("d1"),
             observed_at: String::from("2026-12-11T12:00:00Z"),
         };
-        let card = teams_card(&chat_alert("alt99", &ev, "/operations/live?alert=alt99", MailLang::Ko, &Default::default()));
+        let card = teams_card(&chat_alert("alt99", &ev, "/operations/live?alert=alt99", &MailSettings::speaking(MailLang::Ko)));
         assert_eq!(card["attachments"][0]["contentUrl"], Value::Null);
         assert!(!card.to_string().contains("Action.OpenUrl"));
     }

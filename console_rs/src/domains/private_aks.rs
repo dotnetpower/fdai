@@ -115,24 +115,30 @@ async fn api_private_aks_job_cancel(
     headers: HeaderMap,
     Path(cluster_ref): Path<String>,
 ) -> Response {
-    if let Err((status, code)) = crate::mutation_auth::verify_mutation_auth(
+    let actor = match crate::mutation_auth::verify_mutation_auth(
         &headers,
         state.db.is_configured(),
         crate::mutation_auth::MutationAuthPolicy::operator_write(),
     )
     .await
     {
-        return json_no_store(
-            status,
-            json!({
-                "cluster_ref": cluster_ref,
-                "cancel_requested": false,
-                "error": code,
-                "execution_authority": false,
-            }),
-        );
-    }
+        Ok(actor) => actor,
+        Err((status, code)) => {
+            return json_no_store(
+                status,
+                json!({
+                    "cluster_ref": cluster_ref,
+                    "cancel_requested": false,
+                    "error": code,
+                    "execution_authority": false,
+                }),
+            );
+        }
+    };
     let cancelled = private_aks::cancel_private_aks_job(&state.db, &state.private_aks_jobs, &cluster_ref).await;
+    if cancelled {
+        state.db.note_person_action(&actor, "aks_observer.cancel", &cluster_ref).await;
+    }
     json_no_store(
         StatusCode::OK,
         json!({

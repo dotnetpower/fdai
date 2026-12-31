@@ -202,7 +202,7 @@
       var w = rec.words || {};
       var hasCorr = rec.corr && rec.corr.indexOf("seq-") !== 0;
       var phases = auditPhaseStates(rec);
-      var acted = rec.cat === "action" && rec.mode !== "감시 전용";
+      var acted = rec.cat === "action" && rec.mode !== "관찰 전용";
       var related = evTx("이어진 기록", "Related records");
       var ref = String(rec.targetRef || "");
       return {

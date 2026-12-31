@@ -322,6 +322,25 @@ fn every_azure_check_has_its_own_columns_and_words() {
 }
 
 #[test]
+fn an_end_date_names_the_thing_its_place_and_whether_it_is_over() {
+    let read = |title: &str, summary: &str, lang| {
+        ChatAlert::of_alert(&AlertMail { lang, kind: "credential_expiring", ..outages(title, summary) }, None, Reach::Anywhere)
+    };
+    let list = "Subscription: s\n- api-key (kv-a): secret, ends 2027-01-03T09:00:00Z\n- shop (rg-web): certificate, ended 2026-12-30T09:00:00Z";
+    let title = "Certificates, secrets and keys that end soon or have ended (2)";
+    let alert = read(title, list, MailLang::Ko);
+    assert_eq!(alert.title, "끝나 가거나 이미 끝난 인증서·비밀·키 2건");
+    let items = alert.items.unwrap_or_else(|| panic!("a list"));
+    assert_eq!(items.rows, [["api-key\nkv-a", "비밀", "2027-01-03 18:00 KST"], ["shop\nrg-web", "인증서", "2026-12-30 18:00 KST (끝남)"]]);
+    assert!(!read(title, list, MailLang::En).plain().chars().any(is_hangul));
+    let one = read("The secret ends soon: api-key", "The secret api-key (kv-a) ends at 2027-01-03T09:00:00Z.", MailLang::Ko);
+    assert_eq!(one.title, "비밀 사용 기간이 곧 끝납니다");
+    assert!(one.lead.starts_with("api-key (kv-a): 2027-01-03 18:00 KST에 끝납니다."), "{}", one.lead);
+    let one = read("The key has ended: sign", "The key sign (kv-a) ended at 2026-12-30T09:00:00Z.", MailLang::En);
+    assert_eq!(one.title, "A key has ended");
+}
+
+#[test]
 fn a_live_signal_of_a_check_gets_the_same_words() {
     let signal = SignalText {
         source: "observation_campaign:resource_health_degraded",

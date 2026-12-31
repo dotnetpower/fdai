@@ -2,7 +2,7 @@
 title: FDAI 기능 준비 상태 평가
 description: 제품 기능 52개가 지금 하는 일, 실행을 확인한 곳, 남은 일을 정리합니다.
 translation_of: functional-readiness.md
-translation_source_sha: 134a0d8f8d6f7c8480322137f454c3446e2fbfed
+translation_source_sha: b9c5cd1be14aabcf3bd7576e38b3c9d2f031462c
 translation_revised: 2026-12-31
 ---
 
@@ -41,7 +41,7 @@ translation_revised: 2026-12-31
 | 기능 | 상태 | 되는 일과 근거 | 실행을 본 곳 | 남은 일 |
 |---|---|---|---|---|
 | <span id="f01-1">F01.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Core가 자신의 신원으로 읽을 수 있는 구독을 발견하고, Console이 구독별 진행 상황을 보여 줍니다. [`discovery_progress.rs`](../../../services_rs/core-control-plane/src/azure_inventory_observer/discovery_progress.rs) | Azure와 로컬, 2026-12-27 | 권한이 없는 구독과 50개가 넘는 구독. |
-| <span id="f01-2">F01.2</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Owner가 서비스 목표, 응답 시간, 예산, 백업 나이, 복구 시간을 정합니다. 변경은 영향 한도를 읽습니다. [`objectives.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/objectives.rs) | 배포에서 확인하지 않음 | 달력의 점검 기간은 메모일 뿐이며, 알림을 멈추거나 변경을 허용하지 않습니다. |
+| <span id="f01-2">F01.2</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Owner가 서비스 목표, 응답 시간, 예산, 백업 나이, 복구 시간을 정합니다. 변경은 영향 한도를 읽습니다. [`objectives.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/objectives.rs) | 배포에서 확인하지 않음 | 알림과 장애에는 점검 기간과 진행 중인 작업이 표시됩니다. 점검 기간이 알림을 멈추거나 변경을 허용하지는 않습니다. |
 | <span id="f01-3">F01.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Approver나 Owner가 에이전트마다 스튜어드를 정합니다. 할당은 권한을 주지 않습니다. [`part1_pantheonagentmeta.rs`](../../../console_rs/src/domains/agents/part1_pantheonagentmeta.rs) | 배포에서 확인하지 않음 | 할당을 읽는 에이전트가 없으므로, 스튜어드가 없어도 알리지 않습니다. |
 
 ## F02. 리소스 및 관계
@@ -56,7 +56,7 @@ translation_revised: 2026-12-31
 
 | 기능 | 상태 | 되는 일과 근거 | 실행을 본 곳 | 남은 일 |
 |---|---|---|---|---|
-| <span id="f03-1">F03.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 수집기가 메트릭, 로그, 리소스 상태, Kubernetes를 읽습니다. 빈 곳은 측정하지 않음으로 표시합니다. [`telemetry_series_collector.rs`](../../../services_rs/core-control-plane/src/telemetry_series_collector.rs) | Azure의 AKS 관찰기, 2026-12-27 | 한 설치에서 다른 수집기와 측정된 범위. |
+| <span id="f03-1">F03.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 수집기가 메트릭, 로그, 리소스 상태, Kubernetes를 읽습니다. 빈 곳은 측정하지 않음으로 표시합니다. Core는 인증서와 비밀과 키가 만료되기 전에 알립니다. [`telemetry_series_collector.rs`](../../../services_rs/core-control-plane/src/telemetry_series_collector.rs) | Azure의 AKS 관찰기, 2026-12-27 | 한 설치에서 다른 수집기와 측정된 범위. |
 | <span id="f03-2">F03.2</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Heimdall이 오류, 가용성, 응답 시간을 Owner의 목표와 비교하고, 예산이 빠르게 줄면 알립니다. [`objectives.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/objectives.rs) | 테스트에서만 | 목표가 있는 실제 서비스와 지연에 대한 목표. |
 | <span id="f03-3">F03.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Freyr가 늘어나는 부하를 보고 새 크기를 제안하며, Thor가 인스턴스 수를 바꿀 수 있습니다. [`domain.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/domain.rs) | Azure, 확장 집합과 플랜의 인스턴스 수, 2026년 12월 | 실제 부하의 예측과 리전 할당량. |
 | <span id="f03-4">F03.4</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Core가 발견, 텔레메트리, 규칙, 액션이 없는 리소스를 알려 줍니다. 반복되는 경보는 묶습니다. [`readiness.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/readiness.rs) | 테스트에서만 | 측정한 거짓 경보 비율. FDAI는 약 8,635개 카탈로그 규칙 중 114개를 평가합니다. |
@@ -81,7 +81,7 @@ translation_revised: 2026-12-31
 
 | 기능 | 상태 | 되는 일과 근거 | 실행을 본 곳 | 남은 일 |
 |---|---|---|---|---|
-| <span id="f06-1">F06.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Console이 변경 요청, 달력, 규칙을 저장하고 계획된 변경을 판단합니다. [`changes.rs`](../../../console_rs/src/domains/changes.rs) | 배포에서 확인하지 않음 | 동결 기간에는 Thor가 Owner의 승인을 기다립니다. 그 밖의 판단 결과는 Thor의 변경을 막지 않습니다. |
+| <span id="f06-1">F06.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Console이 변경 요청, 달력, 규칙을 저장하고 계획된 변경을 판단합니다. [`changes.rs`](../../../console_rs/src/domains/changes.rs) | 배포에서 확인하지 않음 | 동결 기간과 다른 사람이 그 리소스에서 작업하는 동안에는 Thor가 Owner의 승인을 기다립니다. 그 밖의 판단 결과는 Thor의 변경을 막지 않습니다. |
 | <span id="f06-2">F06.2</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Core가 규칙 114개를 평가하고 Forseti가 위험 표로 발견 항목마다 판단합니다. [`forseti.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/forseti.rs) | Azure | 나머지 카탈로그 규칙은 참고 자료입니다. Terraform 상태와 비교하지 않습니다. |
 | <span id="f06-3">F06.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 명령 하나가 아키텍처 리뷰의 근거를 검사합니다. [`arb_and_arch.rs`](../../../tools_rs/fdai-deployment-cli/src/ops/arb_and_arch.rs) | 로컬, 2026-12-27 | 실행하는 CI 작업이 없고, 리뷰를 단계별로 진행하는 프로세스도 없습니다. |
 

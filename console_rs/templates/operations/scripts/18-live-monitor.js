@@ -19,7 +19,7 @@
       "pg-direct-access": ["운영 데이터 저장소", "Operational data store", "postgresql"],
       recovery: ["복구 검증", "Recovery checks", "disk-snapshots"],
       "resource-health": ["리소스 상태", "Resource health", "alerts"],
-      "ai-agent-telemetry-delta": ["AI 에이전트 원격 측정", "AI agent telemetry", "ai-foundry"],
+      "ai-agent-telemetry-delta": ["AI 에이전트 지표", "AI agent metrics", "ai-foundry"],
       "service-health": ["서비스 상태", "Service health", "event-grid-topics"],
     };
 
@@ -119,13 +119,17 @@
       const metric = liveMetricReason(s);
       if (metric) return metric;
       const hit = forms.find(([re]) => re.test(s));
-      return hit ? [hit[1](s.match(hit[0])), s] : null;
+      return hit ? [hit[1](s.match(hit[0])), s] : fdaiAgentSentence(s);
     }
 
     /** Name of a rule that judges a signal of an agent, as `[Korean, English]`, or null for other rules. */
     function liveSignalRule(ruleId) {
       // Azure names its own policies with an id only, which says nothing to a reader.
-      if (/^azure-policy\.[0-9a-f-]{36}$/i.test(String(ruleId || ""))) return ["Azure Policy 점검", "Azure Policy check"];
+      const policy = String(ruleId || "").toLowerCase().match(/^azure-policy\.(.+)$/)?.[1];
+      if (policy) {
+        const known = typeof AZURE_POLICY_DEF_KO !== "undefined" ? AZURE_POLICY_DEF_KO[policy] : "";
+        return (known && [opsUnmetPolicyKo(known), `Not met: ${opsEnOf(known)}`]) || (typeof reportedWords === "function" && reportedWords(policy)) || ["Azure Policy 점검", "Azure Policy check"];
+      }
       const id = String(ruleId || "").trim().toLowerCase();
       const advice = id.match(/^defender\.assessment\.(.+)$/)?.[1].replace(/-/g, " ");
       if (advice) return [`Defender 권장 사항: ${advice}`, `Defender recommendation: ${advice}`];

@@ -23,6 +23,7 @@ use fdai_adapter_cloud::mail_logic_app::{
     check_mail_sign_in, sign_in_setting, MailLogicApp, MailLogicAppError, MailSignInSetting,
     MAIL_SIGN_IN_KV_KEY,
 };
+use fdai_domain_core::change_freeze::{covering, PLANNED_WORK_SQL};
 use fdai_http_runtime::axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
@@ -56,8 +57,22 @@ pub(super) struct MailSettings {
     pub(super) lang: MailLang,
     pub(super) levels: MailLevels,
     pub(super) subscriptions: SubscriptionNames,
+    /// The maintenance periods and the work of people that are in progress, as the database lists them.
+    planned_work: Vec<Vec<Option<String>>>,
     connection: Option<Value>,
     sign_in: Option<Value>,
+}
+
+impl MailSettings {
+    /// The planned work that this alert may come from.
+    pub(super) fn planned_work(&self, resource: &str) -> Value {
+        json!(covering(&self.planned_work, resource))
+    }
+
+    #[cfg(test)]
+    pub(super) fn speaking(lang: MailLang) -> Self {
+        Self { lang, ..Self::default() }
+    }
 }
 
 /// The last settings read, so a short database outage does not silence alert mail.
@@ -75,8 +90,10 @@ async fn read_mail_settings() -> Option<MailSettings> {
     );
     let result = pg.simple_query(&sql).await.ok();
     let names = pg.simple_query(SUBSCRIPTIONS_SQL).await.map(|names| names.rows).unwrap_or_default();
+    let planned_work = pg.simple_query(PLANNED_WORK_SQL).await.map(|work| work.rows).unwrap_or_default();
     let _ = pg.terminate().await;
-    let mut settings = MailSettings { subscriptions: SubscriptionNames::from_rows(&names), ..MailSettings::default() };
+    let mut settings =
+        MailSettings { subscriptions: SubscriptionNames::from_rows(&names), planned_work, ..MailSettings::default() };
     for row in result?.rows {
         let [Some(key), Some(raw)] = row.as_slice() else {
             continue;

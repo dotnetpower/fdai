@@ -455,7 +455,7 @@
             let mode = en_safe_label(
                 it.get("mode")
                     .and_then(Value::as_str)
-                    .unwrap_or("감시 전용"),
+                    .unwrap_or("관찰 전용"),
                 "Shadow Only",
                 lang,
             );
@@ -632,7 +632,7 @@
             if is_en {
                 "New automation rules start in shadow mode and advance only through recorded promotion gates (minimum shadow days, sample floor, and zero policy escapes) or explicit attributed override."
             } else {
-                "모든 신규 자동화 규칙은 감시 전용(Shadow) 모드로 시작해 최소 관측 일수·표본 수·정책 이탈 0건 게이트를 통과해야만 실제 적용으로 전환됩니다."
+                "모든 신규 자동화 규칙은 관찰 전용(Shadow) 모드로 시작해 최소 관측 일수·표본 수·정책 이탈 0건 게이트를 통과해야만 실제 적용으로 전환됩니다."
             },
             rules_kpi_strip,
             if is_en {
@@ -710,7 +710,7 @@
             let mode = en_safe_label(
                 it.get("primary_mode")
                     .and_then(Value::as_str)
-                    .unwrap_or("감시 전용"),
+                    .unwrap_or("관찰 전용"),
                 "Shadow Only",
                 lang,
             );

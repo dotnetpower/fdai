@@ -210,7 +210,7 @@
     "Entra 로그인 세션 취소": "Revoke Entra sessions",
     "EDR 강화 정책 적용": "Apply the EDR hardening policy",
     "OAuth 동의 취소": "Revoke the OAuth consent",
-    "쿠버네티스 네트워크 정책 적용": "Apply the Kubernetes network policy",
+    "쿠버네티스 네트워크 정책 적용": "Apply a Kubernetes network policy",
     "조건부 액세스 다단계 인증 적용": "Require MFA with Conditional Access",
     "기본 정보": "Basic information",
     "확인된 연결": "Confirmed links",

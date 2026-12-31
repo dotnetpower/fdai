@@ -4886,6 +4886,18 @@ body:has(.panel-view[data-panel-id="dashboard"]:not([hidden])) .content-wrap > .
    Invariants: neutral 1px hairlines only, zero colored left/top rails,
    >= 12px typography everywhere, semantic color localized to data/pills.
    ===================================================================== */
+.adv-found { border-top: 1px solid var(--cs-hairline); padding: 8px 0; font-size: var(--fp-text-body); }
+.adv-found > summary, .adv-search > summary { cursor: pointer; }
+.adv-found > summary .fp-res { display: inline-flex; max-width: calc(100% - 20px); vertical-align: middle; }
+.adv-found > strong { display: block; margin: 10px 0 4px; font-size: var(--fp-text-meta); color: var(--cs-text-soft); }
+.adv-found dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.adv-found dt { color: var(--cs-text-soft); }
+.adv-found dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.adv-search { margin: var(--fp-gap) 0; }
+.adv-search > summary { font-size: var(--fp-text-row); font-weight: 600; padding: 10px 0; }
+.adv-search > div { display: grid; gap: 10px; }
+.adv-search-form { display: flex; gap: 8px; }
+.adv-search-form .cs-input { flex: 1; min-width: 0; font-family: var(--cs-font-mono); }
 .adv-pillar-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -5262,26 +5274,11 @@ table thead th[style*="sticky"] {
   white-space: pre;
   color: var(--cs-text);
 }
-.adv-drawer-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 120;
-  background: rgba(15, 23, 42, 0.42);
-  display: flex;
-  justify-content: flex-end;
-}
-.adv-drawer-scrim[hidden] { display: none !important; }
-.adv-drawer {
-  width: min(860px, 94vw);
-  max-width: 100vw;
-  height: 100%;
-  background: var(--cs-card);
-  border-left: 1px solid var(--cs-hairline);
-  box-shadow: var(--cs-shadow-lg);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
+/* A recommendation that can be added to the expected score. */
+.adv-expected { margin: 0; padding: 0 var(--fp-pad-x) 12px; color: var(--cs-text-soft); font-size: var(--fp-text-body); line-height: 1.55; }
+.adv-pick-row { display: flex; align-items: stretch; border-top: 1px solid var(--cs-hairline-soft); }
+.adv-pick-row > label { display: grid; place-items: center; flex: 0 0 44px; cursor: pointer; }
+.adv-pick-row > .fp-row { border-top: 0; flex: 1 1 auto; min-width: 0; }
 .adv-drawer-head {
   padding: 14px 18px;
   background: var(--cs-card);
@@ -5381,17 +5378,6 @@ table thead th[style*="sticky"] {
   flex-wrap: wrap;
 }
 .adv-status-banner[hidden] { display: none; }
-.adv-drawer-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  padding: 16px 18px 28px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
 .adv-two-col {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
@@ -7178,6 +7164,14 @@ th[data-sort-key][aria-sort="descending"]::after {
 
 :root[data-theme="dark"] .cs-table-pager.is-sticky {
   box-shadow: 0 -4px 14px -6px rgba(0, 0, 0, 0.45);
+}
+
+/* On a phone the fixed bar would hide the rows it belongs to. */
+@media (max-width: 640px) {
+  .cs-table-pager.is-sticky {
+    position: static;
+    box-shadow: none;
+  }
 }
 
 .cs-table-pager[aria-busy="true"] {

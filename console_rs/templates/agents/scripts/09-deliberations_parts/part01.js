@@ -37,6 +37,9 @@
       return koVal || enVal || "";
     }
 
+    /** Title of a discussion in plain words, or "" without one. */
+    const delibTitle = (s) => fdaiDiscussionTitle(delibPickBi(s.title_ko, s.title_en), delibIsEn());
+
     function delibPad2(n) {
       return String(Math.max(0, Number(n) || 0)).padStart(2, "0");
     }

@@ -22,7 +22,7 @@
     "AKS 노드풀 탄력 확장 정책": "AKS Node Pool Elastic Scaling Policy",
     "노드풀 증설 (3→5)": "Node Pool Scale-Out (3→5)",
     "NSG 인바운드 SSH 제한 기준": "NSG Inbound SSH Restriction Baseline",
-    "TCP 22 임시 허용 규칙 감지 (감시 전용)": "Detected temporary TCP 22 allow rule (Shadow-only)",
+    "TCP 22 임시 허용 규칙 감지 (관찰 전용)": "Detected temporary TCP 22 allow rule (Shadow-only)",
     "PostgreSQL 서버": "PostgreSQL Server",
     "AKS 클러스터": "AKS Cluster",
     "연결 자산 148개 · 온톨로지 관계 312건 · 커버리지 42/42건 (100%)": "148 connected assets · 312 ontology links · 42/42 coverage (100%)",
@@ -39,7 +39,7 @@
     "미기록": "Not recorded",
     "자동 실행": "Autonomous",
     "운영 규칙 카탈로그 · 평가": "Operational Rules Catalog & Evaluation",
-    "정책·규칙 심의 (Forseti)": "Policy & Rules (Forseti)",
+    "정책 판정 (Forseti)": "Policy Judgment (Forseti)",
     "운영 규칙 카탈로그": "Operational Rules Catalog",
     "운영 규칙 카탈로그 →": "Rules Catalog →",
     "운영 규칙 카탈로그 보기": "View Operational Rules Catalog",
@@ -286,7 +286,7 @@
     "체크리스트에 추가할 대화 이력이 없습니다.": "No conversation record available to add to checklist.",
     "체크리스트에 추가할 보고서가 없습니다.": "No report available to add to checklist.",
     "실행 기록 없음": "No execution recorded",
-    "실행 안 함 (감시 전용)": "Not executed (monitor-only)",
+    "실행 안 함 (관찰 전용)": "Not executed (monitor-only)",
     "목록 표시": "Listed",
     "현재 선택 사건": "Selected incident",
     "내보낼 감사 기록을 불러오는 중입니다.": "Loading audit records to export.",
@@ -614,7 +614,7 @@
     [/^(.+) 대상 (.+) 실행 전 운영자 확인을 요청했습니다\.$/, function (_m, target, act) {
       return "Requested operator confirmation before executing " + subTr(act) + " on " + subTr(target) + ".";
     }],
-    [/^(대상 리소스 미지정 상태의|.+ 대상) '(.+?)(?: 조치)?' 조치를 감시 전용으로 기록했습니다\. 실제로 실행하지 않았습니다\.$/, function (_m, target, act) {
+    [/^(대상 리소스 미지정 상태의|.+ 대상) '(.+?)(?: 조치)?' 조치를 관찰 전용으로 기록했습니다\. 실제로 실행하지 않았습니다\.$/, function (_m, target, act) {
       return "Recorded '" + subTr(act) + "' in observe-only mode (" + (/^대상 리소스 미지정/.test(target) ? "target resource unspecified" : "target " + subTr(target.slice(0, -3))) + "). Nothing was executed.";
     }],
     [/^대상 리소스 미지정 상태의 (.+) 실행 전 운영자 확인을 요청했습니다\.$/, function (_m, act) {
@@ -728,7 +728,7 @@
     [/^전체 (\d[\d,]*)건 검사 · 결손 (\d[\d,]*)건$/, function (_m, a, b) {
       return "Checked all " + a + " · " + b + " gaps";
     }],
-    [/^자산 · 통제: 현재 (\d[\d,]*)개 연결 자산\(연결 관계 (\d[\d,]*)건\)을 모니터링 중이며, (.+) 운영 이력 (\d[\d,]*)건 중 감시 전용 비중은 (.+)입니다\. \((.+)\)$/,
+    [/^자산 · 통제: 현재 (\d[\d,]*)개 연결 자산\(연결 관계 (\d[\d,]*)건\)을 모니터링 중이며, (.+) 운영 이력 (\d[\d,]*)건 중 관찰 전용 비중은 (.+)입니다\. \((.+)\)$/,
       function (_m, assets, links, win, cnt, pct, integ) {
         return "Assets & Control: Monitoring " + assets + " connected assets (" + links + " links); " + pct + " shadow-only across " + cnt + " ledger records in " + subTr(win) + ". (" + subTr(integ) + ")";
       }],
@@ -754,7 +754,7 @@
       return a + " total incidents · " + b + " transitions · " + c + " workflows";
     }],
     [/^승인 대기 (\d[\d,]*)건$/, function (_m, n) { return n + " Pending Approvals"; }],
-    [/^(.+) 감시 전용 (.+) · 자동 변경 실행 (\d[\d,]*)건 · (.+)$/, function (_m, win, pct, act, integ) {
+    [/^(.+) 관찰 전용 (.+) · 자동 변경 실행 (\d[\d,]*)건 · (.+)$/, function (_m, win, pct, act, integ) {
       return subTr(win) + " Shadow " + pct + " · " + act + " auto-executions · " + subTr(integ);
     }],
     [/^(.+) · 전체 범위$/, function (_m, win) { return subTr(win) + " · All Scopes"; }],
@@ -771,7 +771,7 @@
       return subTr(win) + " Risk & Approval records: " + n + " (All scopes)";
     }],
     [/^전체 (\d[\d,]*)건 · (.+)$/, function (_m, n, rest) { return n + " total · " + subTr(rest); }],
-    [/^(.+) 감시 전용 (\d[\d,]*)건 · 승인 후 조치 (\d[\d,]*)건 · 자동 조치 (\d[\d,]*)건$/, function (_m, win, a, b, c) {
+    [/^(.+) 관찰 전용 (\d[\d,]*)건 · 승인 후 조치 (\d[\d,]*)건 · 자동 조치 (\d[\d,]*)건$/, function (_m, win, a, b, c) {
       return subTr(win) + " Shadow " + a + " · Enforce " + b + " · Auto " + c;
     }],
     [/^진행 중 (\d[\d,]*)건 \/ 전체 (\d[\d,]*)건 · 상태 변경 (\d[\d,]*)건$/, function (_m, a, b, c) {
@@ -801,7 +801,7 @@
       function (_m, win, a, b, integ) {
         return "During " + subTr(win) + ", " + a + " operational records (" + b + " cumulative) were sealed in the immutable ledger; integrity check: '" + subTr(integ) + "'.";
       }],
-    [/^동일 기간 담당자 승인·위험 평가 기록은 (\d[\d,]*)건, 자동 변경 실행은 (\d[\d,]*)건\(감시 전용 비중 (.+)\)입니다\.$/,
+    [/^동일 기간 담당자 승인·위험 평가 기록은 (\d[\d,]*)건, 자동 변경 실행은 (\d[\d,]*)건\(관찰 전용 비중 (.+)\)입니다\.$/,
       function (_m, a, b, pct) {
         return "In the same window, " + a + " approval/risk records and " + b + " autonomous executions were recorded (Shadow-only share: " + pct + ").";
       }],
@@ -1043,7 +1043,7 @@
     [/^사건 추적 번호 (.+) 기준 운영 이력 조회$/, function (_m, cid) { return "Query operational ledger for correlation ID " + cid; }],
     [/^사건 추적 번호\((.+)\) 기준 배포·설정 변경 감사 기록 확인$/, function (_m, cid) { return "Check deployment & config change audit records for correlation ID (" + cid + ")"; }],
     [/^사건 추적 번호 (.+)$/, function (_m, cid) { return "Correlation ID " + cid; }],
-    [/^핵심 결론: OPA 정책 규칙 평가에서 도출된 추정 원인이 운영 이력\(#(\d+)\)에 봉인되었습니다\. \(반복 (\d[\d,]*)건 · 감시 전용\)$/, function (_m, n, r) {
+    [/^핵심 결론: OPA 정책 규칙 평가에서 도출된 추정 원인이 운영 이력\(#(\d+)\)에 봉인되었습니다\. \(반복 (\d[\d,]*)건 · 관찰 전용\)$/, function (_m, n, r) {
       return "Key Conclusion: Policy violation hypothesis from OPA rule evaluation sealed in Ledger #" + n + " (" + r + " occurrences · Shadow-only).";
     }],
     [/^단일 정책 평가 기록\(#(\d+)\) · 선행 전이 Δt 미측정$/, function (_m, n) {
@@ -1055,9 +1055,9 @@
     [/^audit_log #(\d+) \(rca\.hypothesis\) 불변 봉인 · 반복 (\d[\d,]*)건$/, function (_m, n, r) {
       return "Sealed in audit_log #" + n + " (rca.hypothesis) · " + r + " occurrences";
     }],
-    [/^반복 (\d[\d,]*)건 · 감시 전용$/, function (_m, r) { return r + " occurrences · Shadow"; }],
+    [/^반복 (\d[\d,]*)건 · 관찰 전용$/, function (_m, r) { return r + " occurrences · Shadow"; }],
     [/^정책 가설 · (\d[\d,]*)회$/, function (_m, r) { return "Policy Hypothesis · " + r + "x"; }],
-    [/^핵심 결론: OPA 정책 규칙 평가에서 도출된 추정 원인이 운영 이력\(#(\d+)\)에 봉인되었습니다\. \(감시 전용\)$/, function (_m, n) {
+    [/^핵심 결론: OPA 정책 규칙 평가에서 도출된 추정 원인이 운영 이력\(#(\d+)\)에 봉인되었습니다\. \(관찰 전용\)$/, function (_m, n) {
       return "Key Conclusion: Policy violation hypothesis from OPA rule evaluation sealed in Ledger #" + n + " (Shadow-only).";
     }],
     [/^(.+)에 관측된 상태 전이이나 이 정책 가설과의 직접 인과 경로가 없어 분리했습니다\.$/, function (_m, ts) {
@@ -1067,7 +1067,7 @@
     [/^(?:규칙|Rule) (.+) 대상 리소스 유형 매칭$/, function (_m, r) { return "Matched resource type for rule " + r; }],
     [/^규칙 ([^\s]+)$/, function (_m, r) { return "Rule " + r; }],
     [/^(.+) \(담당 관측: (.+)\)$/, function (_m, msg, act) { return subTr(msg) + " (Observed by: " + subTr(act) + ")"; }],
-    [/^(.+) \((관측 수집기 \(Heimdall\)|정책 심의 엔진 \(Forseti\)|원인 분석 엔진 \(Mimir\)|운영 이력 \(Saga\)|제어 루프 엔진 \(Odin\))\)$/, function (_m, msg, act) {
+    [/^(.+) \((이상 감지 \(Heimdall\)|정책 판정 \(Forseti\)|규칙 관리 \(Mimir\)|운영 이력 \(Saga\)|총괄 조정 \(Odin\))\)$/, function (_m, msg, act) {
       return subTr(msg) + " (" + subTr(act) + ")";
     }],
     [/^([A-Z]+-\d+) · (.+) \((보류|근거 확인|정책 가설)\)$/, function (_m, id, t, st) {
@@ -1191,7 +1191,7 @@
     [/^진행 중 장애 (\d[\d,]*)건\(전체 (\d[\d,]*)건\), 담당자 승인 대기 (\d[\d,]*)건, 코드 보안 중요·높음 (\d[\d,]*)건\(전체 (\d[\d,]*)건\)이 식별되어 담당자 검토 및 승인이 필요합니다\.$/, function (_m, a, b, c, d, e) {
       return "Detected " + a + " active incident(s) (of " + b + " total), " + c + " pending human approvals, and " + d + " critical/high code security findings (of " + e + " total) requiring operator review and approval.";
     }],
-    [/^(\d[\d,]*)개 연결 자산\(연결 관계 (\d[\d,]*)건\)을 모니터링 중이며, 최근 ([0-9]+[dhwmy]|[^\s]+) 운영 이력 (\d[\d,]*)건 중 감시 전용 비중은 ([0-9.]+%)입니다\.\s*\((.+)\)$/, function (_m, a, b, win, d, pct, tail) {
+    [/^(\d[\d,]*)개 연결 자산\(연결 관계 (\d[\d,]*)건\)을 모니터링 중이며, 최근 ([0-9]+[dhwmy]|[^\s]+) 운영 이력 (\d[\d,]*)건 중 관찰 전용 비중은 ([0-9.]+%)입니다\.\s*\((.+)\)$/, function (_m, a, b, win, d, pct, tail) {
       return "Monitoring " + a + " connected assets (" + b + " ontology links); across " + d + " operational records in the last " + subTr(win) + ", shadow-only mode accounts for " + pct + ". (" + subTr(tail) + ")";
     }],
     [/^최근 (\d[\d,]*)건 부분 검사\s*·\s*결손 (\d[\d,]*)건$/, function (_m, a, b) {
@@ -1203,7 +1203,7 @@
     [/^외부 과금·청구서 데이터는 연동 전이며, 모니터링 점검 완료는 (\d[\d,]*) \/ (\d[\d,]*)건, 웹 수집 자료는 (\d[\d,]*)건입니다\.$/, function (_m, a, b, c) {
       return "External billing data is not yet connected; monitoring coverage is " + a + " / " + b + " completed, and browser evidence artifacts total " + c + ".";
     }],
-    [/^(감시 전용|모니터링 전용|승인 후 실행|승인 후 조치|자동 조치|자동 실행)\s+([0-9.]+%)\s*\(([^)]+)\)$/, function (_m, mode, pct, cnt) {
+    [/^(관찰 전용|모니터링 전용|승인 후 실행|승인 후 조치|자동 조치|자동 실행)\s+([0-9.]+%)\s*\(([^)]+)\)$/, function (_m, mode, pct, cnt) {
       return subTr(mode) + " " + pct + " (" + subTr(cnt) + ")";
     }],
     [/^담당자 승인 대기열에 (\d[\d,]*)건 대기 중\s*·\s*(\d[\d,]*)\s*(?:target|대상.*)$/, function (_m, a, b) {
@@ -1240,7 +1240,7 @@
     [/^연결 자산 (\d[\d,]*)개\(전체 (\d[\d,]*)개\) · 온톨로지 관계 (\d[\d,]*)건 · 상태 전이 커버리지 (\d[\d,]*) \/ (\d[\d,]*)건 \(([0-9.]+%)\)$/, function (_m, a, b, c, d, e, p) {
       return "Connected assets " + a + " (of " + b + " total) · " + c + " ontology links · State transition coverage " + d + " / " + e + " (" + p + ")";
     }],
-    [/^최근 ([0-9]+[dhwmy]|[^\s]+) 운영 이력 (\d[\d,]*)건 중 감시 전용 ([0-9.]+%) · 활성 에이전트 (\d[\d,]*)개 계층 기록$/, function (_m, win, a, p, b) {
+    [/^최근 ([0-9]+[dhwmy]|[^\s]+) 운영 이력 (\d[\d,]*)건 중 관찰 전용 ([0-9.]+%) · 활성 에이전트 (\d[\d,]*)개 계층 기록$/, function (_m, win, a, p, b) {
       return "Shadow-only " + p + " across " + a + " ledger records in last " + subTr(win) + " · " + b + " active agent tiers recorded";
     }],
     [/^누적 변경 불가 원장 (\d[\d,]*)건 · (.+) · 데이터 보관 정책 (\d[\d,]*)건 적용$/, function (_m, a, mid, b) {

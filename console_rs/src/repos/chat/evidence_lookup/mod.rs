@@ -14,6 +14,7 @@ mod estate;
 mod governance;
 mod graph;
 mod history;
+mod jobs;
 mod notes;
 mod operations;
 mod properties;
@@ -465,7 +466,7 @@ fn unread_filters(lookup: &EvidenceLookup) -> Vec<String> {
     if !lookup.states.is_empty() && !OF_STATES.contains(&source) && !open_ones {
         out.push(format!("state {}", lookup.states.join(", ")));
     }
-    if matches!(source, "resource" | "agent" | vulnerabilities::SOURCE) && lookup.actor.is_empty() && !matches!(period(lookup), (None, None)) {
+    if matches!(source, "resource" | "agent" | "job" | vulnerabilities::SOURCE) && lookup.actor.is_empty() && !matches!(period(lookup), (None, None)) {
         out.push(format!("{}: they are the ones that exist now", period_text(lookup)));
     }
     out
@@ -671,6 +672,7 @@ async fn run_one(db: &DbHandle, lookup: &EvidenceLookup) -> Option<LookupResult>
             Some(agent) => agent_log::records(db, lookup, agent).await,
             None => operations::agents(db, lookup).await,
         },
+        "job" => jobs::jobs(db, lookup).await,
         "finding" => governance::findings(db, lookup).await,
         vulnerabilities::SOURCE => vulnerabilities::vulnerabilities(db, lookup).await,
         "cost" => governance::costs(db, lookup).await,

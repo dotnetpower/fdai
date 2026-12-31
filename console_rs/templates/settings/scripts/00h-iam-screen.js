@@ -20,7 +20,7 @@
     Approver: ["승인자", "Approver", "운영 조치를 승인하고 긴급 중단을 합니다.", "Approves actions and can stop them in an emergency."],
     Contributor: ["엔지니어", "Contributor", "변경 초안과 요청을 만듭니다. 승인은 할 수 없습니다.", "Makes drafts and change requests, but cannot approve."],
     Reader: ["조회자", "Reader", "모든 화면과 이력을 보기만 합니다.", "Only views the screens and the history."],
-    Viewer: ["열람자", "Viewer", "모든 화면과 이력을 보기만 합니다.", "Only views the screens and the history."],
+    Viewer: ["조회자", "Reader", "모든 화면과 이력을 보기만 합니다.", "Only views the screens and the history."],
     Operator: ["운영자", "Operator", "운영 작업을 합니다.", "Works on operations."],
     BreakGlass: ["비상 계정", "Emergency account", "비상시에만 쓰는 계정입니다. 평소 승인은 할 수 없습니다.", "An account for emergencies only. It cannot approve daily work."],
   };
@@ -29,11 +29,11 @@
   const roleText = (raw) => (ROLES[roleKey(raw)] ? t(ROLES[roleKey(raw)][2], ROLES[roleKey(raw)][3]) : "");
 
   const AGENTS = {
-    odin: ["Odin", "총괄 조정", "Coordination"], thor: ["Thor", "조치 실행", "Carrying out actions"], forseti: ["Forseti", "정책 판정", "Policy decisions"],
-    huginn: ["Huginn", "탐지와 관측", "Detection"], heimdall: ["Heimdall", "보안 감시", "Security watch"], var: ["Var", "승인 절차", "Approvals"],
-    vidar: ["Vidar", "복구", "Recovery"], bragi: ["Bragi", "대화와 요약", "Chat and summaries"], saga: ["Saga", "운영 이력", "Audit history"],
-    mimir: ["Mimir", "원인 분석", "Root cause analysis"], norns: ["Norns", "예측", "Forecasts"], muninn: ["Muninn", "과거 사례", "Past cases"],
-    njord: ["Njord", "비용", "Cost"], freyr: ["Freyr", "용량", "Capacity"], loki: ["Loki", "사전 시험", "Trial runs"],
+    odin: ["Odin", "총괄 조정", "Lead Orchestration"], thor: ["Thor", "격리 실행", "Isolated Execution"], forseti: ["Forseti", "정책 판정", "Policy Judgment"],
+    huginn: ["Huginn", "원천 수집", "Source Ingestion"], heimdall: ["Heimdall", "이상 감지", "Anomaly Detection"], var: ["Var", "승인 중재", "Approval Mediation"],
+    vidar: ["Vidar", "복구 검증", "Recovery Verification"], bragi: ["Bragi", "대화 서술", "Dialogue Narration"], saga: ["Saga", "운영 이력", "Audit Ledger"],
+    mimir: ["Mimir", "규칙 관리", "Rule Management"], norns: ["Norns", "회고 학습", "Retrospective Learning"], muninn: ["Muninn", "기억 저장", "Memory Store"],
+    njord: ["Njord", "비용 자문", "Cost Advisory"], freyr: ["Freyr", "용량 예측", "Capacity Forecasting"], loki: ["Loki", "카오스 검증", "Chaos Verification"],
   };
   const agentOf = (raw) => AGENTS[low(raw).split(".").pop()];
   const agentJob = (raw) => (agentOf(raw) ? t(agentOf(raw)[1], agentOf(raw)[2]) : "");
@@ -149,6 +149,7 @@
   function ownerState(s) {
     if (person(s.primary) && person(s.backup)) return { text: t("충분", "Covered"), tone: "live" };
     if (person(s.primary) || person(s.backup)) return { text: t("한 명뿐", "One person only"), tone: "sre" };
+    if (s.no_owner_needed) return { text: t("따로 두지 않음", "None needed"), tone: "neutral" };
     return { text: t("담당자 없음", "No owner"), tone: "neutral" };
   }
 
@@ -194,21 +195,21 @@
     const online = all.filter((a) => a.session).length;
     const pending = list(d?.pending_requests).length;
     const stewards = list(d?.pantheon_stewards);
-    const without = stewards.filter((s) => !person(s.primary)).length;
+    const without = stewards.filter((s) => !person(s.primary) && !s.no_owner_needed).length;
     const mine = all.find((a) => a.session && [low(me?.subject_id), low(me?.username)].includes(low(a.session.subject_id || a.session.username)) || [low(me?.subject_id), low(me?.username)].includes(low(a.id)));
     const role = me ? resolveSelfTopRole(me) : "";
     P.figures("slIamFigures", [
       { label: t("내 역할", "My role"), loading: wait, value: role ? roleName(role) : "", note: mine?.recorded ? recordedOnly(mine) : me ? shortId(me.username || me.display_name || me.subject_id) : "", onOpen: mine ? (trigger) => openItem(accountItem(mine), trigger) : undefined },
       { label: t("사용자와 그룹", "People and groups"), loading: wait, value: d && !storeDown() && !ownerOnly() ? all.length : "", unit: t("개", ""), note: !d ? "" : ownerOnly() ? OWNER_ONLY() : t(`지금 접속 ${people(online)}`, `${people(online)} signed in now`), onOpen: d ? () => goTab("actors") : undefined },
       { label: t("검토할 권한 요청", "Requests to review"), loading: wait, value: d && !storeDown() && !ownerOnly() ? pending : "", unit: t("건", ""), alert: pending > 0, note: !d ? "" : ownerOnly() ? OWNER_ONLY() : pending ? t("승인하거나 반려해 주세요", "Approve or decline them") : t("기다리는 요청 없음", "Nothing is waiting"), onOpen: d ? () => goTab("requests") : undefined },
-      { label: t("담당자 없는 에이전트", "Agents without an owner"), loading: wait, value: stewards.length ? `${without} / ${stewards.length}` : "", note: !stewards.length ? "" : without ? t("알림을 받을 사람을 정할 수 있습니다", "You can choose who gets their alerts") : t("모두 담당자가 있음", "All have an owner"), onOpen: stewards.length ? () => goTab("assignments") : undefined },
+      { label: t("담당자 없는 에이전트", "Agents without an owner"), loading: wait, value: stewards.length ? `${without} / ${stewards.length}` : "", note: !stewards.length ? "" : without ? t("책임지는 사람을 적어 둘 수 있습니다", "You can record who is responsible") : t("모두 담당자가 있음", "All have an owner"), onOpen: stewards.length ? () => goTab("assignments") : undefined },
     ]);
   }
 
   // Roles that the answer has and the list lacks, so that every row can be found with the filter.
   function drawRoleFilter(rows) {
     const select = byId("slIamRoleFilter");
-    rows.map((a) => a.role).filter(Boolean).forEach((role) => {
+    rows.map((a) => (a.role === "Viewer" ? "Reader" : a.role)).filter(Boolean).forEach((role) => {
       if (!select || [...select.options].some((o) => o.value === role)) return;
       const option = el("option", "", roleName(role));
       option.value = role;
@@ -476,13 +477,13 @@
       title: agent,
       badge: state,
       meta: [t("에이전트 담당자", "Agent owner"), agentJob(agent)].filter(Boolean).join(" · "),
-      summary: !missing.length ? t("주 담당과 예비 담당이 모두 있습니다.", "Both the main and the backup owner are set.") : missing.length === 2 ? t("담당자가 없습니다. 이 에이전트의 알림은 소유자가 받습니다.", "There is no owner. The Owners get the alerts of this agent.") : t(`${missing[0]}이 없어서 한 사람만 알림을 받습니다.`, `There is no ${missing[0]}, so only one person gets the alerts.`),
+      summary: !missing.length ? t("주 담당과 예비 담당이 모두 있습니다.", "Both the main and the backup owner are set.") : missing.length === 2 ? s.no_owner_needed ? t("담당자를 따로 두지 않는 에이전트입니다.", "This agent needs no owner of its own.") : t("책임지는 사람이 정해지지 않았습니다.", "Nobody is recorded as responsible.") : t(`${missing[0]}이 정해지지 않았습니다.`, `There is no ${missing[0]}.`),
       facts: [
         [t("주 담당", "Main owner"), person(s.primary), nobody],
         [t("예비 담당", "Backup owner"), person(s.backup), nobody],
-        [t("상위 보고 대상", "Next contact"), person(s.escalation), t("배정하지 않아 소유자가 받음", "nobody is assigned, so the Owners are told")],
+        [t("상위 보고 대상", "Next contact"), person(s.escalation), nobody],
       ],
-      next: { text: missing.length ? t("알림을 받을 사람을 정하면 문제를 놓치지 않습니다.", "Choose who gets the alerts so that nothing is missed.") : t("할 일은 없습니다.", "Nothing needs to be done."), links: [{ label: t("담당자 배정", "Assign an owner"), onClick: press(`#slIamStewardTbody [data-iam-quick-assign-steward="${q(agent)}"]`) }, audit(agent)] },
+      next: { text: missing.length && !s.no_owner_needed ? t("책임지는 사람을 적어 두세요. 알림이 가거나 권한이 생기지는 않습니다.", "Record who is responsible. This sends no alerts and gives no permission.") : t("할 일은 없습니다.", "Nothing needs to be done."), links: [{ label: t("담당자 배정", "Assign an owner"), onClick: press(`#slIamStewardTbody [data-iam-quick-assign-steward="${q(agent)}"]`) }, audit(agent)] },
       refs: ["primary", "backup", "escalation"].filter((k) => s[k]?.assignee_id && s[k].assignee_name).map((k) => [t({ primary: "주 담당 ID", backup: "예비 담당 ID", escalation: "상위 보고 대상 ID" }[k], { primary: "Main owner ID", backup: "Backup owner ID", escalation: "Next contact ID" }[k]), s[k].assignee_id]),
       context: { entity_kind: "agent", actor: agent },
     };

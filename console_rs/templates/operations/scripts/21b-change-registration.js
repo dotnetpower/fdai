@@ -50,8 +50,8 @@
     };
     const CHG_STEP_HINT = {
       pending_approval: ["승인자나 소유자가 승인합니다. 등록한 사람은 자기 요청을 승인할 수 없습니다.", "An approver or an owner decides. Nobody can approve their own request."],
-      approved: ["예정 시각에 담당자가 직접 바꾸고, 시작할 때 기록하세요.", "The person in charge makes the change at the planned time and records the start."],
-      implementing: ["변경을 마쳤거나 원래대로 되돌렸으면 기록하세요.", "Record it when the change is made or undone."],
+      approved: ["예정 시각에 담당자가 직접 바꾸고, 시작할 때 기록하세요. 작업 시간에는 소유자가 승인해야만 FDAI가 이 대상을 바꿉니다.", "The person in charge makes the change at the planned time and records the start. During the work, FDAI changes this target only when an owner approves it."],
+      implementing: ["변경을 마쳤거나 원래대로 되돌렸으면 기록하세요. 그때까지는 소유자가 승인해야만 FDAI가 이 대상을 바꿉니다.", "Record it when the change is made or undone. Until then, FDAI changes this target only when an owner approves it."],
       verifying: ["대상이 정상인지 확인한 뒤 기록하세요.", "Check that the target works, then record it."],
     };
     /** The open form of each kind, kept so that a language change does not lose what was typed. */

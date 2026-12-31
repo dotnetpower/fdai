@@ -825,13 +825,13 @@
             }
             setBadgeWithDot(tBadge, "cs-badge tone-live", dWm > 0 ? "리소스 감지" : "리소스 관측");
             const subjShort = String(latestLin.subject_ref || "").split("/").pop() || "관측 대상";
-            const verbKo = latestLin.mutation_kind === "delete" ? "삭제 감지" : "실시간 관측";
+            const verbKo = latestLin.mutation_kind === "delete" ? "삭제 감지" : "상태 확인";
             if (tText) {
-              tText.textContent = `Heimdall · Azure ${subjShort} ${verbKo}`;
+              tText.textContent = `${subjShort} ${verbKo}`;
             }
             if (dWm > 0 && typeof ovTickerEngine !== "undefined" && ovTickerEngine && typeof ovTickerEngine.pushRealtimeEvent === "function") {
               ovTickerEngine.pushRealtimeEvent(
-                { actorKo: "Heimdall", title: `Azure ${subjShort} ${verbKo}` },
+                { actorKo: "리소스 감지", title: `${subjShort} ${verbKo}` },
                 `wm:${latestLin.watermark || payload.journal_watermark}`
               );
             }

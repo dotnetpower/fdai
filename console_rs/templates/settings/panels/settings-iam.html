@@ -115,7 +115,6 @@
 <option value="Contributor" data-i18n-en="Contributor">엔지니어</option>
 <option value="Reader" data-i18n-en="Reader">조회자</option>
 <option value="Operator" data-i18n-en="Operator">운영자</option>
-<option value="Viewer" data-i18n-en="Viewer">열람자</option>
 </select>
 <button type="button" class="cs-btn cs-btn-sm" id="slIamUserResetBtn" data-action-surface="none" hidden data-i18n-en="Reset">초기화</button>
 <button type="button" class="cs-btn cs-btn-sm cs-btn-accent sl-iam-btn-toggle" id="slIamToggleAssignUserBtn" aria-expanded="false" aria-controls="slIamAssignUserCard" data-i18n-en="Give a role">역할 부여</button>
@@ -156,21 +155,21 @@
 <div class="sl-iam-form-grid" id="slIamAssignStewardForm">
 <label class="sl-field-stack" for="slIamStewardAgent">
 <span data-i18n-en="Agent">에이전트</span>
-<select class="cs-select" id="slIamStewardAgent" aria-label="담당자를 배정할 에이전트"><option value="Odin" data-i18n-en="Odin (coordination)">Odin (총괄 조정)</option>
-<option value="Thor" data-i18n-en="Thor (carrying out actions)">Thor (조치 실행)</option>
-<option value="Forseti" data-i18n-en="Forseti (policy decisions)">Forseti (정책 판정)</option>
-<option value="Huginn" data-i18n-en="Huginn (detection)">Huginn (탐지와 관측)</option>
-<option value="Heimdall" data-i18n-en="Heimdall (security watch)">Heimdall (보안 감시)</option>
-<option value="Var" data-i18n-en="Var (approvals)">Var (승인 절차)</option>
-<option value="Vidar" data-i18n-en="Vidar (recovery)">Vidar (복구)</option>
-<option value="Bragi" data-i18n-en="Bragi (chat and summaries)">Bragi (대화와 요약)</option>
-<option value="Saga" data-i18n-en="Saga (audit history)">Saga (운영 이력)</option>
-<option value="Mimir" data-i18n-en="Mimir (root cause analysis)">Mimir (원인 분석)</option>
-<option value="Norns" data-i18n-en="Norns (forecasts)">Norns (예측)</option>
-<option value="Muninn" data-i18n-en="Muninn (past cases)">Muninn (과거 사례)</option>
-<option value="Njord" data-i18n-en="Njord (cost)">Njord (비용)</option>
-<option value="Freyr" data-i18n-en="Freyr (capacity)">Freyr (용량)</option>
-<option value="Loki" data-i18n-en="Loki (trial runs)">Loki (사전 시험)</option></select>
+<select class="cs-select" id="slIamStewardAgent" aria-label="담당자를 배정할 에이전트"><option value="Odin" data-i18n-en="Odin (Lead Orchestration)">Odin (총괄 조정)</option>
+<option value="Thor" data-i18n-en="Thor (Isolated Execution)">Thor (격리 실행)</option>
+<option value="Forseti" data-i18n-en="Forseti (Policy Judgment)">Forseti (정책 판정)</option>
+<option value="Huginn" data-i18n-en="Huginn (Source Ingestion)">Huginn (원천 수집)</option>
+<option value="Heimdall" data-i18n-en="Heimdall (Anomaly Detection)">Heimdall (이상 감지)</option>
+<option value="Var" data-i18n-en="Var (Approval Mediation)">Var (승인 중재)</option>
+<option value="Vidar" data-i18n-en="Vidar (Recovery Verification)">Vidar (복구 검증)</option>
+<option value="Bragi" data-i18n-en="Bragi (Dialogue Narration)">Bragi (대화 서술)</option>
+<option value="Saga" data-i18n-en="Saga (Audit Ledger)">Saga (운영 이력)</option>
+<option value="Mimir" data-i18n-en="Mimir (Rule Management)">Mimir (규칙 관리)</option>
+<option value="Norns" data-i18n-en="Norns (Retrospective Learning)">Norns (회고 학습)</option>
+<option value="Muninn" data-i18n-en="Muninn (Memory Store)">Muninn (기억 저장)</option>
+<option value="Njord" data-i18n-en="Njord (Cost Advisory)">Njord (비용 자문)</option>
+<option value="Freyr" data-i18n-en="Freyr (Capacity Forecasting)">Freyr (용량 예측)</option>
+<option value="Loki" data-i18n-en="Loki (Chaos Verification)">Loki (카오스 검증)</option></select>
 </label>
 <label class="sl-field-stack" for="slIamStewardDuty">
 <span data-i18n-en="Duty">맡는 일</span>
@@ -202,7 +201,7 @@
 <button type="button" class="sl-iam-chip" data-iam-steward-chip="고위험 승인 지연 시 상위 에스컬레이션 경로를 보장하기 위해 담당자를 등록합니다." data-reason-en="Is contacted when an approval of a risky action takes too long." data-i18n-en="Next contact">보고 대상 지정</button>
 </div>
 <div class="sl-form-foot">
-<span class="sl-soft" id="slIamStewardFeedback" role="status" aria-live="polite" data-i18n-en="An owner gets the alerts and is responsible. This gives no permission to run anything.">담당자는 알림을 받고 책임지는 사람입니다. 실행 권한이 생기지는 않습니다.</span>
+<span class="sl-soft" id="slIamStewardFeedback" role="status" aria-live="polite" data-i18n-en="An owner is the person responsible. This sends no alerts and gives no permission to run anything.">담당자는 책임지는 사람을 적어 두는 기록입니다. 알림이 가거나 실행 권한이 생기지는 않습니다.</span>
 <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slIamAssignStewardBtn" data-action-risk="write" data-i18n-en="Save">저장</button>
 </div>
 </div>
@@ -363,7 +362,7 @@
 <tbody id="slIamAzureGroupsTbody">
 <tr class="sl-selectable" data-sl-item-id="azure-group:reader" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong">FDAI Reader</td><td class="cell-muted" data-i18n-en="Only reads resources, health, logs and cost.">리소스, 상태, 로그, 비용을 읽기만 합니다.</td><td data-i18n-en="Huginn, Heimdall">Huginn, Heimdall</td><td class="cell-muted" data-i18n-en="Subscription or resource group">구독 또는 리소스 그룹</td></tr>
 <tr class="sl-selectable" data-sl-item-id="azure-group:operator" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong">FDAI Operator</td><td class="cell-muted" data-i18n-en="Carries out safe actions such as restart, scaling, backup and alerts.">재시작, 확장, 백업, 경고 설정처럼 안전한 조치를 합니다.</td><td data-i18n-en="Thor">Thor</td><td class="cell-muted" data-i18n-en="Chosen resource groups">지정한 리소스 그룹</td></tr>
-<tr class="sl-selectable" data-sl-item-id="azure-group:contributor" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong">FDAI Contributor</td><td class="cell-muted" data-i18n-en="Makes wider changes inside one resource group for development and tests.">개발과 시험용 리소스 그룹 안에서 더 넓은 변경을 합니다.</td><td data-i18n-en="Thor (development)">Thor (개발용)</td><td class="cell-muted" data-i18n-en="One development resource group">개발용 리소스 그룹 하나</td></tr>
+<tr class="sl-selectable" data-sl-item-id="azure-group:contributor" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong">FDAI Contributor</td><td class="cell-muted" data-i18n-en="Makes wider changes inside one resource group for development and tests.">개발과 시험용 리소스 그룹 안에서 더 넓은 변경을 합니다.</td><td data-i18n-en="Thor (Isolated Execution)">Thor (격리 실행)</td><td class="cell-muted" data-i18n-en="One development resource group">개발용 리소스 그룹 하나</td></tr>
 </tbody>
 </table>
 </div>

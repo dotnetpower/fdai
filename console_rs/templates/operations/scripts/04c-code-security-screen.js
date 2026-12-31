@@ -290,8 +290,10 @@
       return window.fdaiCodeSecurityUI.localizeWeakness(it.weaknessClass, it.ruleId);
     }
 
+    /** The name of an image without its registry and with a short digest. The drawer has the full address. */
+    const csShortImage = (name) => String(name || "").replace(/^[^/\s]+\.[^/\s]+\//, "").replace(/@sha256:([0-9a-f]{8})[0-9a-f]*$/i, " ($1)");
     const csPlace = (it) => {
-      if (csIsImage(it)) return csImageName(it) || it.repo;
+      if (csIsImage(it)) return csShortImage(csImageName(it)) || it.repo;
       const file = normalizeCodeSecDisplayPath(it.filePath);
       return file ? `${file}${it.startLine ? `:${it.startLine}` : ""}` : normalizeCodeSecDisplayPath(it.path || "");
     };

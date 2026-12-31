@@ -42,6 +42,7 @@
       forseti_opa_violation: ["정책 위반", "Policy violation"],
       cost_anomaly_spike: ["비용 급증", "Cost spike"],
       backup_job_failure: ["백업 작업 실패", "Backup job failure"],
+      credential_expiring: ["인증서·비밀·키 만료", "Certificate, secret or key ends"],
       backup_vault_failed: ["백업 저장소 오류", "Backup vault problem"],
       resource_health_degraded: ["리소스 성능 저하", "Resource degraded"],
       resource_health_outage: ["Azure 리소스 장애", "Azure resource outage"],
@@ -162,7 +163,8 @@
       const policy = s.match(/^Azure Policy NonCompliant:\s*(.+)$/i);
       if (policy) {
         const name = policy[1].replace(/\s*\(\d+\s+resources?\)\s*$/i, "").replace(/\s*\(scope-[0-9a-f]+\)\s*$/i, "").trim();
-        return /^[0-9a-f-]{36}$/i.test(name.split(/\s/)[0]) ? "" : `${name} 미준수`;
+        const words = typeof reportedWords === "function" ? reportedWords(name) : null;
+        return /^[0-9a-f-]{36}$/i.test(name.split(/\s/)[0]) ? "" : words ? words[0] : `${name} 미준수`;
       }
       const rule = s.replace(/^Policy violation:\s*/i, "").match(/^([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?=$|[\s:(])/i);
       const name = rule ? opsRuleNameKo(rule[1]) : "";
@@ -208,25 +210,100 @@
       if (note.startsWith("A freeze period is active")) {
         return ["승인이 있었지만 동결 기간이라 소유자의 승인이 더 필요합니다.", "Somebody approved it, but a freeze is active, so an owner must approve too."];
       }
+      if (note.startsWith("Somebody works on this resource")) {
+        return ["승인이 있었지만 다른 사람이 이 리소스에서 작업하고 있어 소유자의 승인이 더 필요합니다.", "Somebody approved it, but somebody works on this resource, so an owner must approve too."];
+      }
       const part = note.match(/^(\d+) of (\d+) people approved/);
       if (part) return [`${part[2]}명 중 ${part[1]}명이 승인했습니다. 다른 사람의 승인이 더 필요합니다.`, note];
       return note === "This decision is not known." ? ["기록된 결정을 알 수 없어 다시 결정해야 합니다.", "The recorded decision is not known. Decide again."] : [note, note];
+    }
+    /** Whether only the work of a person holds the change, and no freeze. */
+    function opsHeldByWork(holds) {
+      return Array.isArray(holds) && holds.length > 0 && holds.every((hold) => hold && hold.kind === "work");
+    }
+    /** When the last of these periods ends, as the end of a line. Work can take longer than planned. */
+    function opsPeriodEnd(periods, isNow = true) {
+      const end = Math.max(0, ...periods.map((period) => Number(period.until_ms) || 0));
+      if (!end) return "";
+      const at = formatEventClockWithDate(end);
+      if (!isNow) return opsTx(` · 예정된 끝 ${at}`, ` · planned end ${at}`);
+      return end < Date.now()
+        ? opsTx(` · 예정된 끝(${at})이 지남`, ` · planned end ${at} has passed`)
+        : opsTx(` · ${at}까지`, ` · until ${at}`);
+    }
+    /** The record that proves that an alert is over. */
+    function opsEndedBecause(reason) {
+      const known = {
+        the_resource_was_deleted: ["Azure가 이 리소스의 삭제를 보고했습니다.", "Azure reported that this resource was deleted."],
+        the_measurement_is_normal_again: ["수집기가 측정한 값이 정상으로 돌아왔습니다.", "What the collector measures is normal again."],
+        the_cost_is_usual_again: ["이 서비스의 하루 비용이 평소 수준으로 돌아왔습니다.", "The daily cost of this service is usual again."],
+      }[reason];
+      return known ? opsPair(known) : "";
+    }
+    /** One row for each kind of period, `[label, titles and the end]`. */
+    function opsWorkFacts(periods, workLabel, isNow = true) {
+      const all = Array.isArray(periods) ? periods : [];
+      return [
+        [opsTx("동결 기간", "Freeze"), "freeze"],
+        [opsTx("점검 기간", "Maintenance period"), "maintenance"],
+        [workLabel, "work"],
+      ].map(([label, kind]) => [label, all.filter((period) => (period.kind || "freeze") === kind)])
+        .filter(([, list]) => list.length)
+        .map(([label, list]) => [label, `${list.map((period) => period.title || period.window_id).join(", ")}${opsPeriodEnd(list, isNow)}`]);
     }
     /** Why a decision was not stored, as [Korean, English]. */
     function opsDecisionRefused(status, code) {
       if (code === "own_request") return ["본인이 요청한 변경은 직접 승인할 수 없습니다. 다른 승인자에게 부탁하세요.", "You cannot approve a change that you asked for. Ask another approver."];
       if (code === "own_restart") return ["본인이 요청한 재시작은 직접 승인할 수 없습니다. 다른 승인자에게 부탁하세요. 소유자가 운영 정책에서 본인 승인을 허용하면 직접 승인할 수 있습니다.", "You cannot approve a restart that you asked for. Ask another approver. An owner can allow it in the operations policy."];
       if (code === "freeze_needs_administrator") return ["동결 기간이라 소유자만 승인할 수 있습니다. 소유자에게 부탁하세요.", "A freeze is active, so only an owner can approve this. Ask an owner."];
+      if (code === "work_needs_administrator") return ["다른 사람이 이 리소스에서 작업하고 있어 소유자만 승인할 수 있습니다. 소유자에게 부탁하거나 작업이 끝난 뒤 승인하세요.", "Somebody works on this resource, so only an owner can approve this. Ask an owner, or approve it after the work."];
       if (status === 401) return ["로그인이 끝나 결정을 기록하지 못했습니다. 다시 로그인한 뒤 시도하세요.", "The decision was not recorded, because you are signed out. Sign in and try again."];
       if (status === 403) return ["승인자나 소유자 역할이 없어 결정을 기록하지 못했습니다. 역할을 받거나 다른 승인자에게 부탁하세요.", "The decision was not recorded, because you have neither the Approver nor the Owner role. Get the role or ask another approver."];
       if (status === 409) return ["이 요청에는 이미 다른 결정이 기록되어 있습니다. 화면을 새로 고쳐 확인하세요.", "Another decision is already recorded for this request. Refresh the page to see it."];
       if (status === 429) return ["요청이 많아 결정을 기록하지 못했습니다. 잠시 뒤에 다시 시도하세요.", "The decision was not recorded, because there are too many requests. Try again in a moment."];
       return ["운영 제어 서비스에 연결하지 못해 결정이 기록되지 않았습니다. 서비스를 연결한 뒤 다시 시도하세요.", "The decision was not recorded, because the operator service cannot be reached. Connect it and try again."];
     }
+    /** Azure settings that a change line can name, as [Korean, English]. The technical details keep the Azure name. */
+    const OPS_AZURE_SETTINGS = {
+      publicNetworkAccess: ["공용 네트워크 접근", "Public network access"],
+      supportsHttpsTrafficOnly: ["HTTPS 연결만 허용", "HTTPS connections only"],
+      httpsOnly: ["HTTPS 연결만 허용", "HTTPS connections only"],
+      allowBlobPublicAccess: ["익명 Blob 접근", "Anonymous blob access"],
+      allowSharedKeyAccess: ["공유 키 접근", "Shared key access"],
+      disableLocalAuth: ["키 로그인 막기", "Block sign-in with keys"],
+      adminUserEnabled: ["관리자 계정", "Admin account"],
+      enablePurgeProtection: ["완전 삭제 방지", "Purge protection"],
+      enableRbacAuthorization: ["Azure 역할로 권한 관리", "Access by Azure roles"],
+      isVersioningEnabled: ["Blob 버전 보관", "Blob versioning"],
+      zoneRedundant: ["영역 중복", "Zone redundancy"],
+      minimumTlsVersion: ["최소 TLS 버전", "Minimum TLS version"],
+      minTlsVersion: ["최소 TLS 버전", "Minimum TLS version"],
+      deleteRetentionPolicy: ["삭제한 데이터 보관", "Keeping deleted data"],
+      containerDeleteRetentionPolicy: ["삭제한 컨테이너 보관", "Keeping deleted containers"],
+    };
+    /** The value of an Azure setting as [Korean, English]. An unknown form stays as it is. */
+    function opsSettingValue(value) {
+      const plain = { true: ["켜짐", "on"], false: ["꺼짐", "off"], Enabled: ["켜짐", "on"], Disabled: ["꺼짐", "off"], TLS1_0: ["1.0", "1.0"], TLS1_1: ["1.1", "1.1"], TLS1_2: ["1.2", "1.2"], TLS1_3: ["1.3", "1.3"] };
+      if (Object.hasOwn(plain, value)) return plain[value];
+      if (/^\{.*\}$/.test(value)) {
+        try {
+          const { enabled, days, ...rest } = JSON.parse(value);
+          if (!Object.keys(rest).length && enabled === false) return ["하지 않음", "off"];
+          if (!Object.keys(rest).length && enabled === true && Number.isFinite(days)) return [`${days}일`, `${days} days`];
+        } catch { /* not JSON: shown as written */ }
+      }
+      return [value, value];
+    }
     /** A change that the Core describes as "subject from A to B", as [Korean, English]. */
     function opsChangeText(subject, from, to) {
       if (to === "restarted") return ["실행 중인 복제본을 새것으로 바꿈", "the running replicas are replaced by new ones"];
-      const name = { "instance count": "인스턴스 수", "replica count": "복제본 수", "power state": "전원 상태", "running replicas": "실행 중인 복제본", publicNetworkAccess: "공용 네트워크 접근", zones: "가용성 영역", "virtual machine": "가상 머신", "web app": "웹 앱", "the revision that serves the requests": "요청을 처리하는 리비전", "the firewall rules": "WAF 규칙", "the application gateway in front of the web servers": "웹 서버 앞의 Application Gateway" }[subject] || subject;
+      const setting = Object.hasOwn(OPS_AZURE_SETTINGS, subject) ? OPS_AZURE_SETTINGS[subject] : null;
+      if (setting) {
+        const [before, after] = [opsSettingValue(from), opsSettingValue(to)];
+        const none = (value, text) => (value === "nothing" || value === "none" ? "없음" : text);
+        return [`${setting[0]}: ${none(from, before[0])} → ${none(to, after[0])}`, `${setting[1]}: ${before[1]} → ${after[1]}`];
+      }
+      const name = { "instance count": "인스턴스 수", "replica count": "복제본 수", "power state": "전원 상태", "running replicas": "실행 중인 복제본", zones: "가용성 영역", "virtual machine": "가상 머신", "web app": "웹 앱", "the revision that serves the requests": "요청을 처리하는 리비전", "the firewall rules": "WAF 규칙", "the application gateway in front of the web servers": "웹 서버 앞의 Application Gateway" }[subject] || subject;
       const ko = (value) => value === "nothing" || value === "none" ? "없음" : value
         .replace(/^the settings of (\S+)$/, "$1의 설정으로 만든 새 리비전")
         .replace(/^one in the new subnet (\S+), closed to the internet$/, "새 서브넷 $1에 1개, 인터넷에는 닫힌 상태")
@@ -253,6 +330,8 @@
       ];
       const log = opsLogReading(reason);
       const hit = log ? [reason, () => log[0]] : known.map(([form, ko]) => [reason.match(form), ko]).find(([m]) => m);
+      const plain = log || hit ? null : fdaiAgentSentence(reason);
+      const english = log ? log[1] : fdaiAgentSentence(reason)?.[1] || reason;
       const parts = [];
       const summary = String((context && context.summary) || "");
       const change = summary.match(/ Changes (.+?) from (.+?) to (.+?)\.(?= |$)/) || summary.match(/ The dry run shows: (.+?) from (.+?) to (.+?)\.(?= |$)/);
@@ -266,7 +345,7 @@
         parts.push(["비용 변화는 알 수 없음", "the change of the cost is not known"]);
       }
       return {
-        reason: reason ? [hit ? hit[1](hit[0]) : reason, log ? log[1] : reason] : null,
+        reason: reason ? [hit ? hit[1](hit[0]) : plain ? plain[0] : reason, english] : null,
         effect: parts.length ? [parts.map((p) => p[0]).join(" · "), parts.map((p) => p[1]).join(" · ")] : null,
       };
     }
@@ -280,53 +359,53 @@
       "governance.promote-effect-model": ["효과 예측 모델 적용", "Start using an effect model"],
       "governance.promote-typed-selection-read": ["조회 도구 선택 방식 적용", "Start using a way to select read tools"],
       "governance.reapply-rule-assignment": ["규칙 할당 다시 적용", "Apply a rule assignment again"],
-      "governance.retire-rule": ["판단 기준 바꾸기", "Change a decision rule"],
+      "governance.retire-rule": ["규칙 사용 끝내기", "Stop using a rule"],
       "ops.assignment-role-grant": ["역할 부여", "Grant a role"],
       "ops.assignment-role-revoke": ["역할 회수", "Remove a role"],
       "ops.delete-network-rule": ["네트워크 규칙 삭제", "Delete a network rule"],
-      "ops.drain-connection": ["연결 비우기", "Drain connections"],
+      "ops.drain-connection": ["부하 분산 대상에서 연결 빼기", "Drain connections from a backend"],
       "ops.flush-cache": ["캐시 비우기", "Flush the cache"],
       "ops.publish-change-summary": ["변경 요약 게시", "Publish a change summary"],
-      "ops.restart-service": ["서비스 다시 시작", "Restart the service"],
-      "ops.restore-alert-configuration": ["알림 설정 복원", "Restore the alert settings"],
-      "ops.rollback-kubernetes-rollout": ["Kubernetes 배포 되돌리기", "Roll back a Kubernetes rollout"],
+      "ops.restart-service": ["서비스 재시작", "Restart a service"],
+      "ops.restore-alert-configuration": ["알림 설정 되돌리기", "Restore an alert setting"],
+      "ops.rollback-kubernetes-rollout": ["쿠버네티스 배포 되돌리기", "Roll back a Kubernetes rollout"],
       "ops.rotate-cert": ["인증서 교체", "Rotate a certificate"],
-      "ops.set-alert-notification-window": ["알림 시간대 설정", "Set the notification window of an alert"],
-      "ops.switch-t2-proposer-route": ["제안 모델 경로 바꾸기", "Switch the model that proposes changes"],
-      "ops.tune-alert-evaluation": ["알림 기준 조정", "Tune an alert"],
-      "ops.update-alert-routing": ["알림 받는 곳 바꾸기", "Change who gets an alert"],
-      "ops.upsert-network-rule": ["네트워크 규칙 추가·변경", "Add or change a network rule"],
+      "ops.set-alert-notification-window": ["알림 받는 시간 설정", "Set when alerts are sent"],
+      "ops.switch-t2-proposer-route": ["AI 제안 모델 연결 전환", "Switch the AI proposer route"],
+      "ops.tune-alert-evaluation": ["알림 기준 조정", "Tune an alert condition"],
+      "ops.update-alert-routing": ["알림 받는 곳 변경", "Change where alerts go"],
+      "ops.upsert-network-rule": ["네트워크 규칙 추가 또는 변경", "Add or change a network rule"],
       "provision.aks-outbound-observer": ["비공개 AKS 관측 커넥터 배포", "Deploy the connector for a private AKS cluster"],
-      "remediate.apply-preflight-toggle": ["사전 점검 설정 적용", "Apply a preflight setting"],
+      "remediate.apply-preflight-toggle": ["배포 사전 점검 설정 적용", "Apply a deployment preflight setting"],
       "remediate.azure-policy-managed": ["Azure Policy 수정 작업 실행", "Run an Azure Policy remediation"],
-      "remediate.block-ca-named-location": ["위험한 접속 위치 차단", "Block a risky sign-in location"],
-      "remediate.deploy-security-sensor": ["보안 센서 배포", "Deploy a security sensor"],
-      "remediate.emergency-patch-workload": ["긴급 패치 적용", "Apply an emergency patch"],
-      "remediate.enforce-ai-mcp-guardrail": ["AI 도구 사용 제한 적용", "Enforce a guardrail for AI tools"],
-      "remediate.enforce-ca-mfa-policy": ["다단계 인증 요구", "Require multifactor authentication"],
-      "remediate.enforce-edr-hardening-policy": ["단말 보호 설정 강화", "Harden endpoint protection"],
-      "remediate.kubernetes-network-policy": ["Kubernetes 네트워크 정책 적용", "Apply a Kubernetes network policy"],
+      "remediate.block-ca-named-location": ["공격 IP를 로그인 차단 목록에 추가", "Block attacking addresses at sign-in"],
+      "remediate.deploy-security-sensor": ["보안 센서 설치", "Install a security sensor"],
+      "remediate.emergency-patch-workload": ["긴급 보안 패치 적용", "Apply an emergency security patch"],
+      "remediate.enforce-ai-mcp-guardrail": ["AI 사용 보호 설정 적용", "Apply the protection of AI use"],
+      "remediate.enforce-ca-mfa-policy": ["다단계 인증 정책 복구", "Restore the multifactor sign-in policy"],
+      "remediate.enforce-edr-hardening-policy": ["단말 보호 정책 적용", "Apply the endpoint protection policy"],
+      "remediate.kubernetes-network-policy": ["쿠버네티스 네트워크 정책 적용", "Apply a Kubernetes network policy"],
       "remediate.remove-orphan-resource": ["쓰지 않는 리소스 삭제", "Delete an unused resource"],
-      "remediate.remove-rogue-app-credential": ["의심스러운 앱 자격 증명 삭제", "Remove a suspicious app credential"],
-      "remediate.revoke-entra-sessions": ["로그인 세션 끊기", "End the sign-in sessions"],
-      "remediate.revoke-oauth-consent": ["앱 권한 동의 회수", "Revoke the consent given to an app"],
-      "remediate.right-size": ["크기 줄이기", "Resize to fit the load"],
+      "remediate.remove-rogue-app-credential": ["승인되지 않은 앱 비밀 삭제", "Remove an unapproved app credential"],
+      "remediate.revoke-entra-sessions": ["침해된 계정 로그인 끊기", "Sign out a compromised account"],
+      "remediate.revoke-oauth-consent": ["과도한 앱 동의 회수", "Revoke an excessive app consent"],
+      "remediate.right-size": ["사용량에 맞게 크기 조정", "Resize to fit the load"],
       "remediate.set-retention-policy": ["보존 기간 설정", "Set a retention period"],
       "remediate.subscription-tag-add": ["구독에 태그 추가", "Add a tag to the subscription"],
-      "tool.block-cicd-deployment-and-rotate-token": ["배포 차단 후 토큰 교체", "Block a deployment and rotate its token"],
-      "tool.file-irp-followup": ["침해 대응 후속 작업 등록", "File a follow-up for the incident response"],
+      "tool.block-cicd-deployment-and-rotate-token": ["배포 파이프라인 차단 및 토큰 교체", "Block a deployment pipeline and rotate its token"],
+      "tool.file-irp-followup": ["사고 후속 작업 등록", "File an incident follow-up"],
       "tool.file-security-followup": ["보안 후속 작업 등록", "File a security follow-up"],
-      "tool.generate-pdf": ["PDF 만들기", "Create a PDF"],
-      "tool.mde-isolate-machine": ["컴퓨터 네트워크 격리", "Isolate a machine"],
-      "tool.open-fix-pr": ["수정 PR 열기", "Open a pull request with a fix"],
-      "tool.open-incident-ticket": ["장애 티켓 열기", "Open an incident ticket"],
-      "tool.purview-dlp-alert": ["정보 유출 알림 보내기", "Send a data loss alert"],
-      "tool.request-release": ["릴리스 요청", "Request a release"],
-      "tool.revoke-developer-deploy-token": ["개발자 배포 토큰 회수", "Revoke a deployment token"],
-      "tool.run-chaos-experiment": ["장애 주입 실험 실행", "Run a chaos experiment"],
+      "tool.generate-pdf": ["PDF 보고서 만들기", "Create a PDF report"],
+      "tool.mde-isolate-machine": ["Defender로 컴퓨터 격리", "Isolate a machine with Defender"],
+      "tool.open-fix-pr": ["수정 PR 만들기", "Open a fix pull request"],
+      "tool.open-incident-ticket": ["장애 티켓 만들기", "Open an incident ticket"],
+      "tool.purview-dlp-alert": ["Purview에 정보 유출 알림 보내기", "Send a data loss alert to Purview"],
+      "tool.request-release": ["배포 PR 만들기", "Open a release pull request"],
+      "tool.revoke-developer-deploy-token": ["개발자 배포 토큰 회수", "Revoke a developer deploy token"],
+      "tool.run-chaos-experiment": ["장애 대응 실험 실행", "Run a chaos experiment"],
       "tool.run-investigation": ["원인 조사 실행", "Run an investigation"],
-      "tool.run-python-on-vm": ["가상 머신에서 스크립트 실행", "Run a script on a virtual machine"],
-      "tool.sync-siem-incident": ["보안 관제 장애 동기화", "Synchronize a SIEM incident"],
+      "tool.run-python-on-vm": ["가상 머신에서 Python 실행", "Run Python on a virtual machine"],
+      "tool.sync-siem-incident": ["SIEM에 사고 동기화", "Sync an incident to the SIEM"],
     };
 
     /** What chat wrote into a request about its way back, its stop and its reach, as [Korean, English]. */
@@ -616,12 +695,12 @@
       "remediate.enable-rbac": ["역할 기반 접근 켜기", "Turn on role-based access"],
       "remediate.enable-backup-protection": ["백업 보호 켜기", "Turn on backup protection"],
       "remediate.restrict-network-access": ["네트워크 접근 제한", "Restrict network access"],
-      "remediate.enable-encryption": ["전송 암호화 켜기", "Turn on encryption in transit"],
+      "remediate.enable-encryption": ["암호화 켜기", "Turn on encryption"],
       "remediate.enable-tde": ["데이터베이스 암호화 켜기", "Turn on database encryption"],
       "remediate.assign-identity": ["관리 ID 부여", "Assign a managed identity"],
-      "ops.start-vm": ["가상 머신 시작", "Start the virtual machine"],
-      "ops.restart-service": ["서비스 재시작", "Restart the service"],
-      "ops.deallocate-vm": ["가상 머신 중지", "Deallocate the virtual machine"],
+      "ops.start-vm": ["가상 머신 시작", "Start a virtual machine"],
+      "ops.restart-service": ["서비스 재시작", "Restart a service"],
+      "ops.deallocate-vm": ["가상 머신 중지", "Deallocate a virtual machine"],
       "ops.scale-out": ["처리 용량 늘리기", "Scale out"],
       "ops.scale-in": ["처리 용량 줄이기", "Scale in"],
       "ops.failover-primary": ["예비 서버로 전환", "Fail over to the standby"],

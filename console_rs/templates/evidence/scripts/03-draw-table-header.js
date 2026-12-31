@@ -413,7 +413,7 @@
             ["에이전트", "담당 역할", "처리 건수", "주요 실행 모드"],
             [180, 412, 200, 240],
             agAct.slice(0, 20).map(function (it) {
-              return [it.agent || "-", it.role_ko || "-", fmtNum(it.count || 0) + "건", it.primary_mode || "감시 전용"];
+              return [it.agent || "-", it.role_ko || "-", fmtNum(it.count || 0) + "건", it.primary_mode || "관찰 전용"];
             }),
             "해당 기간 기록된 에이전트 활동 없음 (실측 확인)"
           );
@@ -581,7 +581,7 @@
       if (r.tone === "sec" || r.tone === "human") return false;
       var ak = String(r.action || "").toLowerCase();
       if (ak === "control_loop.t0_evaluate" || ak.indexOf("measurement.control_loop") === 0) return true;
-      return r.cat === "observe" && r.mode === "감시 전용";
+      return r.cat === "observe" && r.mode === "관찰 전용";
     }
 
     function collapsePeriodicAuditRows(rows) {
@@ -655,11 +655,11 @@
     }
 
     // <audit-category>
-    /* "감시 전용" is a mode, so it selects by mode like the authority filter does. The other
+    /* "관찰 전용" is a mode, so it selects by mode like the authority filter does. The other
        categories split the log by what was recorded. */
     function auditRowInCategory(r, cat) {
       if (!cat || cat === "all") return true;
-      if (cat === "shadow") return r.mode === "감시 전용" || r.cat === "shadow";
+      if (cat === "shadow") return r.mode === "관찰 전용" || r.cat === "shadow";
       if (cat === "observe") return r.cat !== "approval" && r.cat !== "action";
       return r.cat === cat;
     }
@@ -668,11 +668,11 @@
     function auditPhaseStates(rec) {
       var order = ["intent", "dispatch", "observe", "close"];
       var cur = order.indexOf(rec.recordedPhase);
-      var acted = rec.cat === "action" && rec.mode !== "감시 전용";
+      var acted = rec.cat === "action" && rec.mode !== "관찰 전용";
       return order.map(function (id, i) {
         if (i === cur) return { state: "current", text: "현재 단계" };
         if (id === "dispatch" && !acted) {
-          return { state: "none", text: rec.mode === "감시 전용" ? "실행 안 함 (감시 전용)" : "실행 기록 없음" };
+          return { state: "none", text: rec.mode === "관찰 전용" ? "실행 안 함 (관찰 전용)" : "실행 기록 없음" };
         }
         if (id === "observe" && !acted) return { state: "none", text: "해당 없음" };
         if (id === "intent" && !acted && rec.cat !== "approval") return { state: "none", text: "해당 없음" };
@@ -780,7 +780,7 @@
       if (!bar) return;
       var chips = [];
       if (auditState.q && auditState.q.trim()) chips.push(evTx("검색: ", "Search: ") + auditState.q.trim());
-      var CAT = { approval: "승인 · 차단", action: "조치 · 되돌리기", observe: "점검 · 감지", shadow: "감시 전용" };
+      var CAT = { approval: "승인 · 차단", action: "조치 · 되돌리기", observe: "점검 · 감지", shadow: "관찰 전용" };
       var SEV = { critical: "긴급 · 차단", attention: "승인 · 주의", normal: "일반 · 기록" };
       if (auditState.cat && auditState.cat !== "all") chips.push(evTr(CAT[auditState.cat] || auditState.cat));
       if (auditState.win && auditState.win !== "all") chips.push(evTr(windowLabelKo(auditState.win)));

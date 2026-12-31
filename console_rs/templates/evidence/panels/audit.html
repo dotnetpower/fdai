@@ -1,5 +1,7 @@
 <section class="panel-view" data-panel-id="audit" data-parts data-hub-root="audit" data-panel-title="감사 로그" data-panel-summary="FDAI와 담당자가 언제 무엇을 했는지 남긴 기록입니다">
-  <div class="aud-shell">
+  <div class="subtab-bar"><div class="seg-group" role="tablist" aria-label="기록 종류" id="evRecordTabs"></div></div>
+  <div class="fp-stack" id="evPeopleHost" hidden></div>
+  <div class="aud-shell" id="evAuditLog">
     <div class="fp-figures" role="group" aria-label="기록 요약과 빠른 필터">
       <button type="button" class="fp-figure aud-figure is-active" id="evAuditKpiAll" data-aud-kpi="all">
         <span class="fp-figure-label">전체 기록</span>
@@ -56,7 +58,7 @@
             <option value="all">모든 조치 방식</option>
             <option value="승인 후 조치">승인 후 조치</option>
             <option value="자동 조치">자동 조치</option>
-            <option value="감시 전용">감시 전용</option>
+            <option value="관찰 전용">관찰 전용</option>
           </select>
           <select class="cs-select" id="evAuditAgent" aria-label="에이전트 필터">
             <option value="all">모든 에이전트</option>
@@ -102,7 +104,7 @@
             <button type="button" class="wb-chip" data-audit-cat="approval">승인 · 차단</button>
             <button type="button" class="wb-chip" data-audit-cat="action">조치 · 되돌리기</button>
             <button type="button" class="wb-chip" data-audit-cat="observe">점검 · 감지</button>
-            <button type="button" class="wb-chip" data-audit-cat="shadow">감시 전용</button>
+            <button type="button" class="wb-chip" data-audit-cat="shadow">관찰 전용</button>
           </div>
           <button type="button" class="wb-chip is-active" id="evAuditCollapseRepeats" aria-pressed="true">반복 기록 묶기</button>
         </div>

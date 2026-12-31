@@ -120,7 +120,10 @@
   const rule = ([ko, en]) => {
     const text = split(en);
     // The evidence tail (`[actor=...; op=...]`) is stored data and stays as it is.
-    return [new RegExp(`^${split(ko).map(esc).join("(.*?)")}(\\s*\\[[\\w-]+=[\\s\\S]*\\])?$`), (...m) => text.map((part, i) => part + (i < text.length - 1 ? m[i + 1] : "")).join("") + (m[text.length] || "")];
+    return [new RegExp(`^${split(ko).map(esc).join("(.*?)")}(\\s*\\[[\\w-]+=[\\s\\S]*\\])?$`), (...m) => {
+      const said = text.map((part, i) => part + (i < text.length - 1 ? m[i + 1] : "")).join("");
+      return (window.fdaiV1Humanize?.seenSigns?.(said) ?? said) + (m[text.length] || "");
+    }];
   };
   window.fdaiV1I18n.registerRules(Object.entries(SENTENCES).map(rule), true);
 })();

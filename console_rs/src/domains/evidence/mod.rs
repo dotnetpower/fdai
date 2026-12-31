@@ -63,6 +63,8 @@ use part3_evidence_reports_export_xlsx::api_evidence_reports_export_xlsx;
 pub(crate) mod security_report_export_xlsx;
 mod accepted_risks_sheet;
 mod report_schedules;
+mod person_actions_api;
+use person_actions_api::api_evidence_person_actions;
 pub(crate) mod operations_report_api;
 use operations_report_api::{api_operations_report, api_operations_report_file, api_operations_report_keep, api_operations_report_step};
 use report_schedules::{

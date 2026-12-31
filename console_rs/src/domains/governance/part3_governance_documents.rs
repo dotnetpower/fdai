@@ -426,10 +426,12 @@ pub(super) async fn api_governance_documents_reconcile(
     headers: HeaderMap,
 ) -> Response {
     let ep = "/api/v1/governance/documents/reconcile";
-    if let Err(resp) = check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
-        return resp;
-    }
+    let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
+        Ok(actor) => actor,
+        Err(resp) => return resp,
+    };
     let val = gov_repo::reconcile_all_operational_documents_projections(&state.db).await;
+    state.db.note_person_action(&actor, "governance.documents.reconcile", "").await;
     json_no_store_status(
         StatusCode::OK,
         json!({

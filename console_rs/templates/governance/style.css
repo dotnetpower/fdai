@@ -1949,3 +1949,7 @@
     }
     .gov-lab-note { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--cs-text-soft); }
     .main-canvas[data-layout-tier="fullbleed"] .gov-lab-note { margin: 0; padding: 8px 14px; }
+    /* A name of a resource group keeps its words on a phone. The table scrolls instead. */
+    @media (max-width: 640px) {
+      #tbl-scope .gov-res-cell { min-width: 230px; }
+    }

@@ -166,21 +166,29 @@ pub(crate) fn file_name(id: &str, c: &Choice, kind: &str) -> String {
 
 /// The next report is compared with the state of now. A person decides when; making a report never does it.
 pub(super) async fn api_operations_report_step(State(state): State<AppState>, headers: HeaderMap, axum::Json(entry): axum::Json<report::StepEntry>) -> Response {
-    if let Err((status, code)) = verify_mutation_auth(&headers, state.db.is_configured(), MutationAuthPolicy::operator_write()).await {
-        return json_api_response(status, json!({ "schema_version": SCHEMA_VERSION, "ok": false, "error": code }));
-    }
+    let actor = match verify_mutation_auth(&headers, state.db.is_configured(), MutationAuthPolicy::operator_write()).await {
+        Ok(actor) => actor,
+        Err((status, code)) => return json_api_response(status, json!({ "schema_version": SCHEMA_VERSION, "ok": false, "error": code })),
+    };
     match report::enter_step(&state.operator_url, extract_auth(&headers), &entry).await {
-        Ok(()) => json_api_response(StatusCode::OK, json!({ "schema_version": SCHEMA_VERSION, "ok": true })),
+        Ok(()) => {
+            state.db.note_person_action(&actor, "evidence.operations_report.step", &entry.step).await;
+            json_api_response(StatusCode::OK, json!({ "schema_version": SCHEMA_VERSION, "ok": true }))
+        }
         Err(f) => refused(&f),
     }
 }
 
 pub(super) async fn api_operations_report_keep(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err((status, code)) = verify_mutation_auth(&headers, state.db.is_configured(), MutationAuthPolicy::approver_write()).await {
-        return json_api_response(status, json!({ "schema_version": SCHEMA_VERSION, "ok": false, "error": code }));
-    }
+    let actor = match verify_mutation_auth(&headers, state.db.is_configured(), MutationAuthPolicy::approver_write()).await {
+        Ok(actor) => actor,
+        Err((status, code)) => return json_api_response(status, json!({ "schema_version": SCHEMA_VERSION, "ok": false, "error": code })),
+    };
     match report::keep_as_last_report(&state.operator_url, extract_auth(&headers)).await {
-        Ok(()) => json_api_response(StatusCode::OK, json!({ "schema_version": SCHEMA_VERSION, "ok": true })),
+        Ok(()) => {
+            state.db.note_person_action(&actor, "evidence.operations_report.keep", "").await;
+            json_api_response(StatusCode::OK, json!({ "schema_version": SCHEMA_VERSION, "ok": true }))
+        }
         Err(f) => refused(&f),
     }
 }

@@ -1936,7 +1936,7 @@
     "정책을 정하기 전 기본 보호": "Default protection until a policy is set",
     "주 담당자가 정해지지 않았습니다.": "No primary owner is assigned.",
     "주 담당자와 예비 담당자가 모두 정해져 있습니다.": "Both the primary and backup owners are assigned.",
-    "주 담당자와 예비 담당자가 정해지지 않았습니다. 장애 알림은 기본 소유자에게 갑니다.": "No primary or backup owner is assigned. Incident alerts go to the default owner.",
+    "주 담당자와 예비 담당자가 정해지지 않았습니다.": "No primary or backup owner is assigned.",
     "중간 저장소 보관 기간": "Time in warm storage",
     "중간 저장소로 이동": "Moved to warm storage",
     "중복 전달 가능성": "Possible duplicate",

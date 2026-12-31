@@ -7,7 +7,7 @@
 //! Where the Console opens decides what a message offers. Behind a private network a phone cannot open
 //! it, so the details come with the message or, in a connected Telegram chat, at the press of a button.
 
-use super::{area, headline, one_line, source_label, time_text, AlertMail, MailLang};
+use super::{area, headline, one_line, planned_work, source_label, time_text, AlertMail, MailLang};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -196,6 +196,7 @@ impl ChatAlert {
             (lang.pick("실행 계정", "Account"), actor.map(str::to_string)),
             (lang.pick("IP 주소", "IP address"), note("ip").map(str::to_string)),
             (lang.pick("목적지", "Destination"), note("destination").map(str::to_string)),
+            (lang.pick("진행 중인 작업", "Work in progress"), Some(planned_work(alert)).filter(|work| !work.is_empty())),
             (lang.pick("발견 시각", "Found at"), Some(time_text(alert.observed_at, lang))),
         ];
         let (mut title, mut lead, mut points, mut facts) = (title, lead, points, rows(facts));

@@ -87,10 +87,11 @@ pub(super) fn read(kind: &str, title: &str, summary: &str, lang: MailLang) -> Op
     }
     let columns = match kind {
         "backup_job_failure" => vec![lang.pick("백업 항목", "Item"), lang.pick("작업", "Job"), lang.pick("시작 시각", "Started")],
+        "credential_expiring" => vec![lang.pick("이름", "Name"), lang.pick("종류", "Kind"), lang.pick("끝나는 시각", "Ends")],
         "nsg_risky_port" => vec![lang.pick("보안 그룹", "Security group"), lang.pick("규칙", "Rule"), lang.pick("열린 포트", "Open ports")],
         _ => vec![lang.pick("리소스", "Resource")],
     };
-    let place_label = if kind == "backup_job_failure" { lang.pick("위치", "Place") } else { lang.pick("리소스 그룹", "Resource group") };
+    let place_label = if matches!(kind, "backup_job_failure" | "credential_expiring") { lang.pick("위치", "Place") } else { lang.pick("리소스 그룹", "Resource group") };
     // A column without any value only takes space on a phone.
     let used: Vec<usize> = (0..columns.len()).filter(|at| cells.iter().any(|row| row.get(*at).is_some_and(|cell| !cell.is_empty()))).collect();
     let rows: Vec<Vec<String>> = cells.iter().map(|row| used.iter().map(|at| row.get(*at).map(|cell| if cell.contains('\n') { cell.clone() } else { short(cell, MAX_CELL) }).unwrap_or_default()).collect()).collect();
@@ -127,6 +128,12 @@ fn words(title: &str, lang: MailLang) -> (String, String) {
             ("백업 저장소 오류", "Backup vaults in a failed state", "Azure가 오류 상태로 보고했습니다.", "Azure reports these vaults as failed.")
         }
         "Azure Backup jobs failed" => ("백업 작업 실패", "Failed backup jobs", "마지막 작업이 실패했습니다.", "The last job of each item failed."),
+        "Certificates, secrets and keys that end soon or have ended" => (
+            "끝나 가거나 이미 끝난 인증서·비밀·키",
+            "Certificates, secrets and keys that end soon or have ended",
+            "끝나면 이것을 쓰는 서비스의 접속이나 로그인이 막힐 수 있습니다.",
+            "When one ends, connections and sign-ins that use it can fail.",
+        ),
         "Risky ports open to the internet" => (
             "인터넷에 열린 위험 포트",
             "Risky ports open to the internet",
@@ -145,6 +152,17 @@ fn cells(kind: &str, line: &str, lang: MailLang) -> (String, Vec<String>) {
             let (item, job) = head.rsplit_once(": ")?;
             let (name, place) = name_and_place(item);
             Some((place.to_string(), vec![item_name(name, lang), self::job(job, lang), time_text(at, lang)]))
+        }),
+        "credential_expiring" => line.rsplit_once(": ").and_then(|(item, rest)| {
+            let (what, end) = rest.split_once(", ")?;
+            let (name, place) = name_and_place(item);
+            let (is_over, at) = match end.strip_prefix("ended ") {
+                Some(at) => (true, at),
+                None => (false, end.strip_prefix("ends ")?),
+            };
+            let at = time_text(at, lang);
+            let at = if is_over { format!("{at} {}", lang.pick("(끝남)", "(ended)")) } else { at };
+            Some((place.to_string(), vec![name.to_string(), credential(what, lang).to_string(), at]))
         }),
         "nsg_risky_port" => line.split_once(": rule ").and_then(|(group, rest)| {
             let (rule, ports) = rest.split_once(", ")?;
@@ -176,6 +194,14 @@ fn job(raw: &str, lang: MailLang) -> String {
         "backup" => lang.pick("백업", "Backup").to_string(),
         "restore" => lang.pick("복원", "Restore").to_string(),
         _ => raw.to_string(),
+    }
+}
+
+fn credential(raw: &str, lang: MailLang) -> &'static str {
+    match raw {
+        "certificate" => lang.pick("인증서", "Certificate"),
+        "key" => lang.pick("키", "Key"),
+        _ => lang.pick("비밀", "Secret"),
     }
 }
 
@@ -225,6 +251,28 @@ pub(super) fn single(kind: &str, title: &str, text: &str, lang: MailLang) -> Opt
                 format!("{name}{place}: the {} job that started at {at} failed.", job.to_lowercase()),
             )
         }
+        "credential_expiring" => {
+            let rest = text.strip_prefix("The ")?.strip_suffix('.')?;
+            let (what, rest) = rest.split_once(' ')?;
+            let (what_ko, what_en) = (credential(what, MailLang::Ko), what);
+            if let Some((item, at)) = rest.rsplit_once(" ended at ") {
+                let at = time_text(at, lang);
+                return of(
+                    &format!("{what_ko} 사용 기간이 끝났습니다"),
+                    &format!("A {what_en} has ended"),
+                    format!("{item}: {at}에 끝났습니다. 이것을 쓰는 접속이나 로그인이 막힐 수 있습니다."),
+                    format!("{item} ended at {at}. Connections and sign-ins that use it can fail."),
+                );
+            }
+            let (item, at) = rest.rsplit_once(" ends at ")?;
+            let at = time_text(at, lang);
+            of(
+                &format!("{what_ko} 사용 기간이 곧 끝납니다"),
+                &format!("A {what_en} ends soon"),
+                format!("{item}: {at}에 끝납니다. 그 뒤에는 이것을 쓰는 접속이나 로그인이 막힐 수 있습니다."),
+                format!("{item} ends at {at}. After that, connections and sign-ins that use it can fail."),
+            )
+        }
         "nsg_risky_port" => {
             let rule = rule_name(title.strip_prefix("Risky port open to the internet: rule ")?, lang);
             let reached = text.split_once(" reach ").and_then(|(_, rest)| rest.split_once(" over ")).map(|(raw, _)| ports(raw, lang))?;
@@ -256,6 +304,10 @@ pub(super) fn todo(kind: &str) -> Option<(&'static str, &'static str)> {
         "backup_vault_failed" => (
             "Azure Portal에서 이 저장소의 상태와 최근 변경, 이 저장소를 쓰는 백업을 확인하세요.",
             "Check the state and the last change of this vault in the Azure portal, and the backups that use it.",
+        ),
+        "credential_expiring" => (
+            "새로 만들어 바꾼 뒤, 이것을 쓰는 앱이 새 것을 읽는지 확인하세요. 자동 갱신을 켜 두었다면 왜 갱신되지 않았는지 확인하세요. 쓰지 않는 것이면 삭제하세요.",
+            "Renew it, then check that the apps that use it read the new one. If it renews itself, check why that did not happen. Delete it if nobody uses it.",
         ),
         "nsg_risky_port" => (
             "Azure Portal에서 규칙의 원본을 꼭 필요한 주소로 제한하고, 쓰지 않는 규칙이면 삭제하세요.",

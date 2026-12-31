@@ -457,7 +457,8 @@
         title: liveSay(name),
         meta: [target && target !== name ? liveSay(target) : liveSay(tile.status), since ? opsTx(`${since}부터 반복`, `repeated since ${since}`) : ""],
         count: opsTx(`${n}회`, `${n} times`),
-        tag: g.kind === "signal" ? ["sre", opsTx("이상 신호", "Signal")] : g.what === "blocked" ? ["sec", opsTx("차단", "Blocked")] : null,
+        tag: g.kind === "signal" ? ["sre", opsTx("이상 신호", "Signal")] : g.what === "blocked" ? ["sec", opsTx("차단", "Blocked")]
+          : tile.rawAction === "control_loop.compliant" && tile.raw?.rule_id ? ["live", opsTx("해소됨", "Fixed")] : null,
       };
     }
 
@@ -597,20 +598,35 @@
         seq != null ? ["이력 번호", `#${seq}`] : null,
         incident ? ["추적 ID", t.rawTarget] : t.rawTarget && t.rawTarget !== (t.targetHuman || t.target) ? ["리소스 ID", t.rawTarget] : (t.rawId && t.rawId !== t.id ? ["추적 ID", t.rawId] : null),
       ].filter(Boolean);
-      openDetailDrawer(detail.title, [...new Set([t.tier, hCleanParens(t.mode)].filter(Boolean))].join(" · "), detail.facts.filter(Boolean), detail.summary, {
-        itemId: t.id,
-        badgeText: detail.badge || t.status,
-        badgeTone: safeTone(t.tone),
-        rawReason: t.rawReason || "",
-        askChatPrompt: ask,
-        focusContext: {
+      const raw = t.raw || {};
+      const ref = String((incident ? raw.resource : raw.target || raw.resource_id) || "");
+      const placed = /^(?:scope-[0-9a-f]+|\/subscriptions\/[^/]+)(?:\/|$)/i.test(ref);
+      const isPlace = /^(?:대상 리소스|영향 대상|Resource|Affected)$/;
+      const name = detail.facts.find((f) => f && isPlace.test(f[0]))?.[1];
+      const load = liveDetailLoader(t, kind);
+      const start = liveFields(incident ? liveIncidentStart(raw) : []);
+      const page = (link) => ({ label: link.label.replace(/ →$/, ""), href: link.href });
+      window.FdaiParts.drawer.open({
+        id: t.id,
+        title: detail.title,
+        badge: { text: detail.badge || t.status, tone: safeTone(t.tone) },
+        meta: [...new Set([t.tier, hCleanParens(t.mode)].filter(Boolean))].map((x) => liveSay(x)).join(" · "),
+        summary: detail.summary,
+        // The place shows its subscription and its group, so the facts leave them out.
+        targets: placed && name ? [{ name: liveSay(name), ref, icon: iconForResourceType(ref) }] : [],
+        facts: [...detail.facts.filter((f) => f && !(placed && name && (isPlace.test(f[0]) || f[0] === "구독"))).map(([label, value]) => [liveSay(label), liveSay(value)]), ...(start.facts || [])],
+        sections: start.sections || [],
+        flow: [],
+        next: links.length > 1 ? { links: [page(links[0])] } : start.next,
+        refs: kind === "observer_source" ? [] : ids.map(([label, value]) => [liveSay(label), value]),
+        jump: page(links.at(-1)),
+        ask,
+        context: {
           source_domain: "operations", source_panel: "live", entity_kind: kind, entity_id: String(t.rawTarget || t.rawId || t.id || ""), audit_seq: seq,
           event_type: String(t.eventType || t.rawAction || ""), actor: String(t.agent || ""), display_title: t.title, observed_at: String(t.eventAt || ""), raw_reason: String(t.rawReason || ""),
         },
-        techFacts: kind === "observer_source" ? [] : ids,
-        footerLinks: links,
-      });
-      fillLiveDetail(t, kind);
+        load: load || undefined,
+      }, document.activeElement);
       return true;
     }
 

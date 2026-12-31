@@ -3,7 +3,9 @@
 
 //! What FDAI did in the last thirty days, and whether each change kept to the safety rules.
 
+use crate::repos::evidence::fmt_ko_num as grouped;
 use super::*;
+use crate::repos::recorded_changes::{change_actor_sql, recorded_change_where_sql};
 
 /// Records of the runs of Thor. A run keeps one record for each step.
 const RUN_STEPS_SQL: &str = "action_kind LIKE 'agent.action\\_run.%' \
@@ -133,16 +135,6 @@ pub async fn fetch_control_assurance(db: &DbHandle, scope: &str) -> Value {
            count(*) FILTER (WHERE object_type = 'BenchmarkValidation' AND properties->>'passed' = 'true') \
          FROM ontology_resource \
          WHERE object_type IN ('Rule', 'PolicyArtifact', 'ActionType', 'FrameworkControl', 'BenchmarkValidation')";
-    // Azure names the person or app of a change, or the activity log names it afterwards.
-    // `Unspecified` is Azure's word for not knowing.
-    let actors_sql = format!(
-        "SELECT count(*), count(*) FILTER (WHERE COALESCE(properties->>'probable_actor_ref', '') <> '' \
-           OR lower(COALESCE(properties->>'actor_ref', '')) NOT IN ('', 'unknown', 'unspecified')) \
-         FROM ontology_resource WHERE object_type = 'Change' AND properties->>'change_kind' LIKE 'arm.%' \
-           AND left(properties->>'occurred_at', 19) \
-             >= to_char((now() - interval '30 days') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS'){}",
-        and_in_scope_sql("COALESCE(properties->>'target_ref', '')", scope)
-    );
     let settled_sql = "SELECT count(*), count(*) FILTER (WHERE terminal) FROM cost_governance_settlement";
     // The stored totals cover every subscription, so one subscription is counted from its results.
     let baseline_sql = if scope == "all" {
@@ -168,7 +160,16 @@ pub async fn fetch_control_assurance(db: &DbHandle, scope: &str) -> Value {
         and_in_scope_sql(HIL_TARGET_SQL, scope)
     );
 
-    let (audit, runs, states, undo, undo_missing, actions, catalog, settled, baseline, waiting, actors) = tokio::join!(
+    // Counted as the change history shows it, so both name the same changes.
+    let who_sql = format!(
+        "SELECT count(*), count(*) FILTER (WHERE {} <> '') FROM ontology_resource WHERE {} \
+            AND properties->>'effective_at' >= to_char(now() - interval '30 days', 'YYYY-MM-DD'){}",
+        change_actor_sql!("properties"),
+        recorded_change_where_sql!(),
+        and_in_scope_sql("COALESCE(properties->>'target_resource_id', '')", scope)
+    );
+
+    let (audit, runs, states, undo, undo_missing, actions, catalog, settled, baseline, waiting, who) = tokio::join!(
         db.query_single_readonly(&audit_sql),
         db.query_single_readonly(&runs_sql),
         db.query_single_readonly(&states_sql),
@@ -179,7 +180,7 @@ pub async fn fetch_control_assurance(db: &DbHandle, scope: &str) -> Value {
         db.query_single_readonly(settled_sql),
         db.query_single_readonly(&baseline_sql),
         db.query_single_readonly(&waiting_sql),
-        db.query_single_readonly(&actors_sql),
+        db.query_single_readonly(&who_sql),
     );
     let (Ok(audit), Ok(catalog)) = (audit, catalog) else {
         return db.not_measured(
@@ -211,7 +212,7 @@ pub async fn fetch_control_assurance(db: &DbHandle, scope: &str) -> Value {
     let settled = first(settled);
     let baseline = first(baseline);
     let waiting = first(waiting);
-    let actors = first(actors);
+    let who = first(who);
     let share = |kept: Option<i64>, judged: Option<i64>| kept.zip(judged);
 
     let total_events = at(&audit, 0).unwrap_or(0);
@@ -241,7 +242,7 @@ pub async fn fetch_control_assurance(db: &DbHandle, scope: &str) -> Value {
             String::from("최근 30일 동안 FDAI가 실행한 변경이 없어 판단할 대상이 없습니다"),
             String::from("FDAI made no change in the last 30 days, so there is nothing to judge"),
         ),
-        (Some(sent), Some(kept)) => (format!("실행한 변경 {sent}건 중 {kept}건 {ko}"), format!("{kept} of {sent} changes {en}")),
+        (Some(sent), Some(kept)) => (format!("실행한 변경 {sent}건 중 {kept}건 {ko}", sent = grouped(sent), kept = grouped(kept)), format!("{kept} of {sent} changes {en}", kept = grouped(kept), sent = grouped(sent))),
         _ => (String::from("실행 기록을 읽지 못했습니다"), String::from("The run records could not be read")),
     };
     let (allowed_ko, allowed_en) = of_changes(allowed, "승인 또는 자동 실행 허용", "were approved or allowed to run alone");
@@ -249,8 +250,8 @@ pub async fn fetch_control_assurance(db: &DbHandle, scope: &str) -> Value {
     let (limited_ko, limited_en) = of_changes(limited, "영향 범위 확인", "had their impact checked first");
     let (undo_ko, undo_en) = match (undo_ready, undo_total) {
         (Some(ready), Some(total)) if total > 0 => (
-            format!("제안한 조치 {total}건 중 {ready}건 준비"),
-            format!("Ready for {ready} of {total} proposed actions"),
+            format!("제안한 조치 {total}건 중 {ready}건 준비", total = grouped(total), ready = grouped(ready)),
+            format!("Ready for {ready} of {total} proposed actions", ready = grouped(ready), total = grouped(total)),
         ),
         (Some(_), Some(_)) => (
             String::from("최근 30일 동안 제안한 조치가 없습니다"),
@@ -260,8 +261,8 @@ pub async fn fetch_control_assurance(db: &DbHandle, scope: &str) -> Value {
     };
     let (settled_ko, settled_en) = match (settled_done, settled_total) {
         (Some(done), Some(total)) if total > 0 => (
-            format!("절감 조치 {total}건 중 {done}건 청구서와 대조"),
-            format!("{done} of {total} savings compared with the bill"),
+            format!("절감 조치 {total}건 중 {done}건 청구서와 대조", total = grouped(total), done = grouped(done)),
+            format!("{done} of {total} savings compared with the bill", done = grouped(done), total = grouped(total)),
         ),
         _ => (
             String::from("청구서와 대조할 절감 조치가 없습니다"),
@@ -269,15 +270,15 @@ pub async fn fetch_control_assurance(db: &DbHandle, scope: &str) -> Value {
         ),
     };
 
-    let (changes, named) = (at(&actors, 0), at(&actors, 1));
-    let (named_ko, named_en) = match (named, changes) {
-        (Some(named), Some(all)) if all > 0 => (
-            format!("최근 30일 동안 Azure에서 바뀐 설정 {all}건 중 {named}건의 변경한 사람이나 앱 확인"),
-            format!("The person or app is known for {named} of {all} changes in Azure in the last 30 days"),
+    let (changed, known) = (at(&who, 0), at(&who, 1));
+    let (who_ko, who_en) = match (known, changed) {
+        (Some(known), Some(changed)) if changed > 0 => (
+            format!("Azure에서 바뀐 {changed}건 중 {known}건은 누가 바꿨는지 압니다", changed = grouped(changed), known = grouped(known)),
+            format!("It is known who made {known} of {changed} changes in Azure", known = grouped(known), changed = grouped(changed)),
         ),
         (Some(_), Some(_)) => (
-            String::from("최근 30일 동안 Azure에서 바뀐 설정이 없어 판단할 대상이 없습니다"),
-            String::from("Nothing changed in Azure in the last 30 days, so there is nothing to judge"),
+            String::from("최근 30일 동안 Azure에서 바뀐 기록이 없습니다"),
+            String::from("No change in Azure was recorded in the last 30 days"),
         ),
         _ => (String::from("변경 기록을 읽지 못했습니다"), String::from("The change records could not be read")),
     };
@@ -331,11 +332,11 @@ pub async fn fetch_control_assurance(db: &DbHandle, scope: &str) -> Value {
             code: "unattributed_effect_guard",
             title: "변경한 사람 확인",
             title_en: "Who made each change",
-            share: share(named, changes),
+            share: share(known, changed),
             passes_from: 98.0,
             below: "warn",
-            detail_ko: named_ko,
-            detail: named_en,
+            detail_ko: who_ko,
+            detail: who_en,
             threshold: "기준: 98% 이상",
         },
         Guard {

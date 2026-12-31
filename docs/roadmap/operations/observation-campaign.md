@@ -149,6 +149,7 @@ alert decides whether people hear about it, so neither time nor a restart of Cor
 | Resource `Unavailable` or `Degraded` | One alert per resource |
 | Last finished backup or restore job of an item failed | One alert per protected item and operation |
 | Recovery Services vault in the `Failed` provisioning state | One alert per vault |
+| Certificate, secret, or key that ends soon or has ended | One alert per certificate, secret, or key |
 | Inbound NSG rule that opens port 22, 1433, 3389, 5432, or 6379 to the internet | One alert per rule |
 
 A message is sent when a problem begins, begins again after it ended, or gets more severe, when a job
@@ -166,6 +167,15 @@ get as many lines as fit and the count of the rest, and the Console keeps every 
 An NSG rule counts as open when its source is any address, also in a list or a port range. A port that an
 earlier rule denies to everybody is not reported. Azure Resource Health moves the time of the last change with every read, so that time
 is not used to recognize a new problem.
+
+Core reads end dates every 6 hours and never a value. It covers uploaded and imported certificates of App
+Service and Container Apps, the certificates of API Management host names, and the secrets, keys, and
+certificates in every key vault. An alert begins when 30 days are left, gets more severe when 7 days are
+left, and reports the end itself. For a short life, it begins when a sixth of that life is left. An
+automatic renewal happens earlier, so an alert also means that a renewal failed. The alert ends when the
+new date is read. What ended more than 30 days ago starts no alert. Not covered: secrets of applications in
+Microsoft Entra ID, certificates inside a machine or a container, certificates uploaded to an Application
+Gateway, and the keys of a vault that accepts only private connections, because Azure refuses that list.
 
 ## Permission and coverage model
 

@@ -475,7 +475,7 @@ pub fn validate_workflow_draft_static(doc: &Value) -> Value {
     }
     checks.push(json!({
         "id": "independent_verify_audit",
-        "title_ko": "7. 독립 효과 검증(Vidar) · 2단계 운영 기록(Saga)",
+        "title_ko": "7. 복구 검증(Vidar) · 2단계 운영 기록(Saga)",
         "title_en": "7. Independent Verify (Vidar) & Two-Phase Audit (Saga)",
         "passed": has_verify,
         "detail_ko": if has_verify { "독립 검증·운영 이력 기록 단계 포함됨" } else { "검증(verify) 단계를 추가해 독립 관측 확인을 명시하세요." },

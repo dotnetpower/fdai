@@ -566,4 +566,59 @@ agent_tests! {
               LIKE '%FDAI fixed this on 2026-12-20, and it came back.%'";
         assert_eq!(lab.db.scalar(told).await, "vm-1");
     }
+
+    a_signal_that_no_agent_handles_ends_with_its_proof_and_is_told_once(lab) {
+        let open = "SELECT COALESCE(string_agg(value->>'resource', ',' ORDER BY value->>'resource'), 'none') FROM state_kv \
+            WHERE key LIKE 'runtime:operational-alert:%' AND value->>'category' = 'agent_verdict' AND value->>'state' = 'open'";
+        let round = async || {
+            lab.db.query("UPDATE agent_runtime SET next_tick_at = now() WHERE agent = 'Bragi'").await;
+            lab.settle().await;
+        };
+        for vm in ["s/busy", "s/calm", "s/gone", "s/unknown"] {
+            lab.send(lab.signal(vm, "anomaly", vm)).await;
+        }
+        let row = |service: &str, days_ago: u64, amount: f64| crate::cost_collection::CostRow {
+            day: crate::observation_campaign_collectors::utc_date_days_ago_iso(days_ago)[..10].into(),
+            service: service.into(), resource_arm_id: String::new(), currency: "USD".into(), amount,
+        };
+        let mut rows: Vec<_> = (2..22).map(|day| row("Storage", day, 10.0)).collect();
+        rows.push(row("GPU", 2, 90.0));
+        lab.db.query(&crate::cost_collection::store_sql("sub-1", &rows)).await;
+        lab.settle().await;
+        assert_eq!(lab.db.scalar(open).await, "s/busy,s/calm,s/gone,sub-1,s/unknown");
+
+        // Hours later the same problem goes on. People still have the alert about it.
+        lab.db.query("UPDATE agent_state SET value = value || '{\"at_s\": 1}' WHERE key LIKE 'told:%'").await;
+        lab.db.query("DELETE FROM agent_state WHERE key LIKE 'symptom:%'").await;
+        lab.send(lab.signal("s/busy", "anomaly", "again")).await;
+        round().await;
+        assert_eq!(lab.db.scalar(open).await, "s/busy,s/calm,s/gone,sub-1,s/unknown", "one alert for each");
+
+        let measured = async |id: &str, vm: &str, state: &str, ended: &str| {
+            lab.setting(&format!("runtime:operational-alert:{id}"), &json!({"alert_id": id, "state": state, "resource": vm,
+                "surface": "azure_log_observer", "category": "metric_stress_critical", "resolved_at": ended})).await;
+        };
+        measured("m1", "s/calm", "resolved", "2999-01-01T00:00:00Z").await;
+        measured("m2", "s/busy", "resolved", "2999-01-01T00:00:00Z").await;
+        measured("m3", "s/busy", "acknowledged", "").await;
+        measured("m4", "s/unknown", "resolved", "2020-01-01T00:00:00Z").await;
+        lab.db.query("INSERT INTO ontology_object_type (name, version, key_field, properties) \
+            VALUES ('Change', '1', 'id', '{}') ON CONFLICT DO NOTHING").await;
+        lab.db.query("INSERT INTO ontology_resource (id, object_type, properties) VALUES ('change-1', 'Change', \
+            '{\"type\": \"arm.resourcechange.delete\", \"target_ref\": \"s/Gone\", \"effective_at\": \"2999-01-01T00:00:00Z\"}')").await;
+        round().await;
+        assert_eq!(lab.db.scalar(open).await, "s/busy,sub-1,s/unknown", "what nothing proves stays open");
+        assert_eq!(lab.db.scalar("SELECT string_agg(value->>'resolved_reason', ',' ORDER BY value->>'resource') FROM state_kv \
+            WHERE key LIKE 'runtime:operational-alert:%' AND value->>'category' = 'agent_verdict' AND value->>'state' = 'resolved'").await,
+            "the_measurement_is_normal_again,the_resource_was_deleted");
+
+        // The peak was a day earlier, and the next complete day costs little.
+        lab.db.query("ALTER TABLE agent_event DISABLE TRIGGER USER").await;
+        lab.db.query("UPDATE agent_event SET payload = payload || '{\"day\": \"2020-01-01\"}' WHERE topic = 'object.cost-anomaly'").await;
+        round().await;
+        assert_eq!(lab.db.scalar(open).await, "s/busy,sub-1,s/unknown", "it costs as much on the next day");
+        lab.db.query(&crate::cost_collection::store_sql("sub-1", &[row("GPU", 2, 3.0)])).await;
+        round().await;
+        assert_eq!(lab.db.scalar(open).await, "s/busy,s/unknown");
+    }
 }

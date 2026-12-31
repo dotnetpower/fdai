@@ -4,7 +4,7 @@
 //! Var asks people for decisions. Bragi tells people what the agents cannot solve.
 
 use super::*;
-use super::thor::FREEZE_BEGAN;
+use super::thor::{FREEZE_BEGAN, WORK_BEGAN};
 use crate::operational_alert_dispatcher::{
     build_operational_alert_persist_sql, enqueue_finding_deliveries, AlertSeverity,
     OperationalAlertEvent,
@@ -15,7 +15,7 @@ use fdai_agents::learn::Outcome;
 use fdai_agents::promotion::{own_approval, OWN_RESTART_APPROVAL, RUNTIME_POLICY_KEY};
 use fdai_agents::risk::Decision;
 use fdai_agents::spec::topic;
-use fdai_domain_core::change_freeze::administrator_of;
+use fdai_domain_core::change_freeze::{administrator_of, is_only_work};
 use fdai_http_runtime::serde_json::{self, json};
 
 /// More open questions than this would hide the important ones.
@@ -203,9 +203,10 @@ async fn answer_of(
     // Only for the reader. The id above is what counts.
     let name = if news { &decision["actor_name"] } else { &park["administrator_name"] }.clone();
     let administrator = administrator.or_else(|| park["administrator"].as_str().map(String::from));
-    // A question about a real resource must have an administrator's answer during a freeze.
+    // A question about a real resource must have an administrator's answer during a freeze
+    // and while somebody works on that resource.
     let freezes = if text(request, "mode") == "enforce" && text(request, "subject") != "policy" {
-        active_freezes(tx, text(request, "resource_ref")).await?
+        active_holds(tx, text(request, "resource_ref")).await?
     } else {
         Vec::new()
     };
@@ -223,6 +224,8 @@ async fn answer_of(
         note_on_question(tx, id, &known).await?;
         let note = if let_through {
             format!("{} of {needed} people approved. Another person must approve.", approvers.len())
+        } else if is_only_work(&freezes) {
+            String::from("Somebody works on this resource. An administrator must approve too.")
         } else {
             String::from("A freeze period is active. An administrator must approve too.")
         };
@@ -330,6 +333,9 @@ fn checked(request: &Value) -> String {
         )),
         FREEZE_BEGAN => parts.push(String::from(
             "FDAI asks again, because a freeze period began after the last approval",
+        )),
+        WORK_BEGAN => parts.push(String::from(
+            "FDAI asks again, because somebody began to work on this resource after the last approval",
         )),
         _ => parts.push(String::from(
             "FDAI asks again, because the last approval came before this dry run",
@@ -716,6 +722,19 @@ async fn count_on_alert(tx: &mut AgentTx<'_>, alert_id: &str, count: i64) -> Res
     .map(|_| ())
 }
 
+/// Whether an alert is still open that is at least as severe.
+async fn has_open_alert(tx: &mut AgentTx<'_>, alert_id: &str, severity: &str) -> Result<bool, String> {
+    let open = tx
+        .sql(&format!(
+            "SELECT 1 FROM state_kv WHERE key = {} AND value->>'severity' IN ({}, 'critical') \
+               AND COALESCE(value->>'state', 'open') IN ('open', 'acknowledged')",
+            pg_quote_literal(&format!("runtime:operational-alert:{alert_id}")),
+            pg_quote_literal(severity),
+        ))
+        .await?;
+    Ok(!open.is_empty())
+}
+
 /// The titles of the alerts about an objective that an owner set, with the records that Heimdall keeps.
 const MISSED_OBJECTIVES: [(&str, &str); 4] = [
     ("The newest backup is older than the objective", "rpo:"),
@@ -957,7 +976,9 @@ pub(super) async fn bragi(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
                 format!("told:{}|{about}", event.text("severity"))
             };
             if let Some(mut last) = tx.state(&told).await? {
-                if last["at_s"].as_i64().unwrap_or(0) + 3600 > tx.now_s {
+                // A problem of a resource is told again only after people closed its alert, or when it got worse.
+                let is_open = who.is_empty() && has_open_alert(tx, text(&last, "alert_id"), event.text("severity")).await?;
+                if is_open || last["at_s"].as_i64().unwrap_or(0) + 3600 > tx.now_s {
                     let count = last["count"].as_i64().unwrap_or(1) + 1;
                     last["count"] = json!(count);
                     tx.set_state(&told, &last).await?;
@@ -1012,6 +1033,7 @@ pub(super) async fn bragi(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
 /// Reports finished conversation turns to the learning agents. It never copies what people wrote.
 pub(super) async fn bragi_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
     end_settled_alerts(tx).await?;
+    super::settled_signals::end_settled_signals(tx).await?;
     let cursor = tx.state("turn-cursor").await?;
     let after = cursor.as_ref().map_or("", |cursor| text(cursor, "at")).to_string();
     if after.is_empty() {

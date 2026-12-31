@@ -30,7 +30,7 @@ function functionSource(src, name) {
   throw new Error(`unterminated ${name}`);
 }
 
-const SHARED = `${block(read("templates/shared/rule-text.js"), "fdai-rule-text")}\n${block(read("templates/shared/alert-text.js"), "fdai-alert-text")}\n${block(read("templates/shared/incident-text.js"), "fdai-incident-text")}`;
+const SHARED = `${read("templates/shared/signal-text.js")}\n${block(read("templates/shared/rule-text.js"), "fdai-rule-text")}\n${block(read("templates/shared/alert-text.js"), "fdai-alert-text")}\n${block(read("templates/shared/incident-text.js"), "fdai-incident-text")}`;
 const OPS_READABLE = read("templates/operations/scripts/16-readable-text.js");
 const OPS_DETAIL = read("templates/operations/scripts/17-detail-panels.js");
 const textOf = (node) => (node == null ? "" : Array.isArray(node) ? node.map(textOf).join("\n") : typeof node === "string" ? node

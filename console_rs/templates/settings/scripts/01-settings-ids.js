@@ -547,14 +547,14 @@
       "t1.narrator": ["대화 요약", "운영자 대화 요약과 일일 브리핑 초안을 생성합니다."]
     };
     const SL_ACTOR_LABELS = {
-      "fdai.core.control_loop": "핵심 제어 루프 (Odin)",
-      "fdai.measurement": "관측 수집기 (Heimdall)",
-      "fdai.core.hil_resume": "승인 워크플로 (Var)",
+      "fdai.core.control_loop": "총괄 조정 (Odin)",
+      "fdai.measurement": "이상 감지 (Heimdall)",
+      "fdai.core.hil_resume": "승인 중재 (Var)",
       "fdai.core.hil_resume.load_control": "승인 부하 제어기 (Var)",
       "fdai.delivery.observation_campaign": "관측 캠페인 수집기",
       "fdai.core.rca": "원인 분석 엔진 (Mimir RCA)",
       "saga": "운영 이력 (Saga)",
-      "bragi": "대화 내레이터 (Bragi)",
+      "bragi": "대화 서술 (Bragi)",
       "runtime.startup": "런타임 기동 점검",
       "fdai.system": "FDAI 시스템",
       "handover-readiness-observer": "인수인계 준비도 관측기"
@@ -563,7 +563,7 @@
       "fdai-operator-service": ["운영자 API 서비스", ":8010", "로그인, 권한, 설정과 운영 데이터 조회를 맡는 API입니다."],
       "fdai-document-ingestion-api": ["문서 수집 API", ":8011", "업로드한 런북과 정책 문서를 받아 검사합니다."],
       "fdai-document-processing-worker": ["문서 처리 워커", ":8012", "문서에서 글자를 읽어 검색할 수 있게 만듭니다."],
-      "fdai-isolated-executor": ["격리 실행기 (Thor)", ":8013", "승인된 조치만 별도 계정으로 실행합니다."],
+      "fdai-isolated-executor": ["격리 실행 (Thor)", ":8013", "승인된 조치만 별도 계정으로 실행합니다."],
       "fdai-core-control-plane": ["핵심 제어 서비스", ":8014", "에이전트의 작업을 조율하고 정책을 평가합니다."],
       "fdai-system-knowledge-service": ["시스템 지식 서비스", ":8016", "저장된 지식과 그 출처를 검색합니다."]
     };
@@ -1241,7 +1241,7 @@
 
     // A steward row says who is missing, in one sentence.
     function stewardSummary(missingParts) {
-      if (missingParts.length > 1) return "주 담당자와 예비 담당자가 정해지지 않았습니다. 장애 알림은 기본 소유자에게 갑니다.";
+      if (missingParts.length > 1) return "주 담당자와 예비 담당자가 정해지지 않았습니다.";
       if (missingParts[0] === "주 담당") return "주 담당자가 정해지지 않았습니다.";
       if (missingParts[0] === "예비 담당") return "예비 담당자가 없어 주 담당자가 자리를 비우면 대신할 사람이 없습니다.";
       return "주 담당자와 예비 담당자가 모두 정해져 있습니다.";
