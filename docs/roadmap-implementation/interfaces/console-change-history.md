@@ -20,6 +20,7 @@ This ledger tracks delivery of
 | Date | State | Change | Evidence | Remaining |
 |------|-------|--------|----------|-----------|
 | 2026-12-31 | implemented | Added the known time, the fill, the endpoints, and the screen. | `current change`; focused Core and Console tests; a local fill of seven days of two real subscriptions with 14,303 changes and no duplicate, compared with the Azure CLI for one hour; a fill of 30 days ended for the quiet subscription and was stopped after more than 25 minutes for a subscription with over 10,000 changes on single days | A deployed installation, a real subscription that refuses the read, and an environment with 50 or more subscriptions. |
+| 2026-12-31 | implemented | Paced the fill to 30 of the 50 reads that Azure allows in 30 seconds for each subscription, cut the time into parts, and estimated each age by itself. | `current change`; focused Core tests with PostgreSQL, one of them with 60 subscriptions, and Console tests; a local fill of 90 days of two real subscriptions that ended after 68 minutes with 4,476 requests, 173,130 changes without a duplicate, 448 MB, and no refused request, while every cycle of the running reader succeeded | A deployed installation, a real subscription that refuses the read, and a real environment with 50 or more subscriptions. |
 
 ### Remaining work
 

@@ -889,7 +889,7 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
                     count(*), \
                     COALESCE(NULLIF(MAX(CASE WHEN LOWER(COALESCE(properties->>'type','')) = 'subscription' THEN COALESCE(properties->>'name','') END), ''), '') \
                     FROM ontology_resource WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " \
-                    GROUP BY 1 ORDER BY 2 DESC LIMIT 10");
+                    GROUP BY 1 ORDER BY 2 DESC LIMIT 100");
     let rules_sample_sql = format!(
         "SELECT id, object_type, {ENTITY_DISPLAY_NAME_SQL} \
          FROM ontology_resource WHERE object_type = 'Rule' \

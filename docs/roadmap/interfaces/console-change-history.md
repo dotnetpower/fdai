@@ -38,13 +38,22 @@ that is updated has no such record. Core then derives it from the hours in which
 
 - The Console proposes the longest of 7, 30, and 90 days that should end within an hour. A period that
   adds nothing is not proposed.
-- A check reads one page of three days for each subscription. It tells whether the subscription can be
-  read, and gives the expected time and size. Core repeats it once a day and on request.
+- A check reads 24 single pages of each subscription: eight from the last week, eight from the rest of
+  the month, and eight from the time before. It tells whether the subscription can be read, and gives the
+  expected time and size of each age. Changes come in bursts, so the real time can differ by a factor of
+  two. While a fill runs, the time left also uses what the filled part needed. Core repeats the check once
+  a day and on request.
 - The newest week of every subscription comes first, then the rest of the month, then the rest.
-- Up to four subscriptions are read at the same time, with one request each.
-- One day is stored together with its span. A restart goes on with the next missing day.
-- A busy day is stored piece by piece. What was read within two minutes is kept, and the rest goes on
-  from there.
+  A subscription that takes long never holds up the others.
+- Azure answers 50 reads of the Activity Log in 30 seconds for each subscription, and the headers of an
+  answer do not show this limit. The fill takes at most 30 of them, one a second, so that the running
+  service can always read what happens now. After a refusal (`http_429`), it waits 30 seconds and asks
+  for the same page again.
+- A quiet day is one part, and a day with 3,000 or more events has four. Up to four subscriptions are
+  read at the same time with two parts each. The names of changed settings come from Azure Resource Graph
+  with at most two questions a second.
+- One part is stored together with its span. A restart goes on with the next missing part.
+- A part that takes longer than ten minutes is cut in half and read again.
 - A subscription that is refused (`http_403`) or not found (`http_404`) ends its own work only. Any other failure is tried three times.
 - Another request or a stop ends the work. What is filled stays.
 

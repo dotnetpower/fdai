@@ -17,17 +17,17 @@ use super::{
     activity_alerts, activity_record, http_json_request, is_auth_token_error, neutralize_arm_resource_id,
     parse_activity_log_event, persistence, ActivityLogEventItem, AzureLogObserverState, ARM_BASE_URL, ARM_SCOPE,
 };
-use crate::mandatory_monitoring_observer::activity_log_direct::{read_past_events, DirectReadState, DirectReadTarget, ReadPage};
+use crate::mandatory_monitoring_observer::activity_log_direct::{read_every_page, read_past_events, DirectReadState, DirectReadTarget, ReadPage};
 use crate::mandatory_monitoring_observer::collectors::format_iso_utc;
 use crate::mandatory_monitoring_observer::telemetry_source::SourceFuture;
-use crate::subscription_shield_collector::parse_iso8601_utc_ms;
 use fdai_http_runtime::hyper::Method;
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::serde::{de::DeserializeOwned, Deserialize, Serialize};
 use fdai_http_runtime::serde_json::{self, json, Value};
 use futures_util::stream::{self, StreamExt as _};
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
@@ -45,17 +45,28 @@ const HOUR_MS: i64 = 60 * MINUTE_MS;
 const DAY_MS: i64 = 24 * HOUR_MS;
 /// Azure Resource Graph keeps the changed settings for 14 days.
 const SETTINGS_KEPT_MS: i64 = 14 * DAY_MS - HOUR_MS;
-/// A limit of Azure counts for each subscription, so each has one request at a time.
 const AT_ONCE: usize = 4;
+/// Parts of one subscription at the same time. A read can take longer than [`BETWEEN_REQUESTS`].
+const PARTS_AT_ONCE: usize = 2;
+/// Azure answers 50 reads of the Activity Log in 30 seconds for each subscription (`ActivityLogSubscriptionThrottledError`).
+/// The fill takes 30 of them, so that the running service can always read what happens now.
+const BETWEEN_REQUESTS: Duration = Duration::from_secs(1);
+/// How long Azure refuses once the limit is reached.
+const PAUSE_AFTER_REFUSAL: Duration = Duration::from_secs(30);
+/// A request is asked again so often when Azure refuses it, because others read the same subscription.
+const REFUSALS: u32 = 10;
+/// Azure Resource Graph allows 15 queries in 5 seconds for everything this identity asks.
+const GRAPH_PAUSE: Duration = Duration::from_millis(500);
 /// The newest week of every subscription comes first, then the rest of the month.
 const ROUNDS: [i64; 3] = [7, 30, 90];
 const TRIES: u32 = 3;
 const PAUSE_BEFORE_NEXT_TRY: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_secs(5);
-/// One crowded day of one subscription.
-/// A busy day can hold tens of thousands of events. What was read in this time is stored, and the rest goes on from there.
-const PART_LIMIT: Duration = Duration::from_secs(120);
-/// A part of which nothing was read in time is cut in half, down to this size.
+/// The length of one part, which is stored with its span. A quiet day is one part, because each part costs a request.
+const PART_MS: i64 = 6 * HOUR_MS;
+const QUIET_EVENTS_A_DAY: f64 = 3_000.0;
+const PART_LIMIT: Duration = Duration::from_secs(600);
+/// A part that was not read in time is cut in half, down to this size.
 const SMALLEST_PART_MS: i64 = 10 * MINUTE_MS;
 const TOO_LATE: &str = "lane_deadline_exceeded";
 const CHECK_AGAIN_AFTER_MS: i64 = DAY_MS;
@@ -96,6 +107,9 @@ struct Progress {
     added: u64,
     /// Added rows that would have raised an alert.
     risky: u64,
+    /// Events that Azure returned, and the requests for them.
+    events: u64,
+    requests: u64,
     /// The day that is read now.
     reading: Option<String>,
 }
@@ -120,6 +134,24 @@ struct Check {
     events_a_day: f64,
     rows_a_day: f64,
     ms_per_request: i64,
+    /// The same for the last week, the rest of the month, and the time before. A busy week says little about a quiet month.
+    ages: Vec<Age>,
+}
+
+impl Check {
+    /// Whether a day of this age has few events. An unknown one counts as busy.
+    fn is_quiet(&self, age_ms: i64) -> bool {
+        self.ages.iter().find(|age| age_ms <= age.days * DAY_MS).or(self.ages.last()).is_some_and(|age| age.events_a_day < QUIET_EVENTS_A_DAY)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(crate = "fdai_http_runtime::serde", default)]
+struct Age {
+    /// The age of its oldest day.
+    days: i64,
+    events_a_day: f64,
+    rows_a_day: f64,
 }
 
 /// What a filled row keeps of the event: completed changes, and the health states of Azure.
@@ -139,14 +171,15 @@ fn risk_of(ev: &ActivityLogEventItem) -> Option<String> {
     signal.or_else(|| ev.threat_hits().first().map(|hit| hit.rule.severity.as_str().to_ascii_lowercase()))
 }
 
-/// The gaps cut at midnight (UTC), newest first. A gap of a minute is no gap.
-fn days_of(gaps: &[(i64, i64)]) -> Vec<(i64, i64)> {
+/// The gaps cut into parts, newest first. A part ends at midnight (UTC) in a quiet time, and also at 6, 12 and
+/// 18 o'clock in a busy one. A gap of a minute is no gap.
+fn parts_of(gaps: &[(i64, i64)], is_quiet: impl Fn(i64) -> bool) -> Vec<(i64, i64)> {
     let mut parts = Vec::new();
     for &(from, to) in gaps {
         let mut from = from;
         while from < to {
-            let midnight = (from.div_euclid(DAY_MS) + 1) * DAY_MS;
-            let end = midnight.min(to);
+            let length = if is_quiet(from) { DAY_MS } else { PART_MS };
+            let end = ((from.div_euclid(length) + 1) * length).min(to);
             if end - from >= MINUTE_MS {
                 parts.push((from, end));
             }
@@ -197,7 +230,7 @@ struct Azure<'s> {
 }
 
 /// Names of the changed settings in one part. The values stay in Azure, except for a power state.
-async fn changed_settings(azure: &Azure<'_>, subscription: &str, (from, to): (i64, i64)) -> Result<Settings, String> {
+async fn changed_settings(azure: &Azure<'_>, turn: &Mutex<tokio::time::Instant>, subscription: &str, (from, to): (i64, i64)) -> Result<Settings, String> {
     let mut settings = Settings::new();
     let scope = scope_of(subscription);
     let query = format!(
@@ -215,6 +248,8 @@ async fn changed_settings(azure: &Azure<'_>, subscription: &str, (from, to): (i6
         if let Some(skip) = &skip {
             options["$skipToken"] = json!(skip);
         }
+        let at = take_turn(turn, GRAPH_PAUSE).await;
+        tokio::time::sleep_until(at).await;
         let page = (azure.graph)(json!({ "subscriptions": [subscription], "query": query, "options": options })).await?;
         for row in page["data"].as_array().into_iter().flatten() {
             let text = |key: &str| row[key].as_str().unwrap_or_default();
@@ -275,12 +310,50 @@ async fn store_events(client: &mut PgWireClient, events: &[ActivityLogEventItem]
     Ok((added, risky))
 }
 
+/// When the caller may ask. The next one is allowed `between` later.
+async fn take_turn(turn: &Mutex<tokio::time::Instant>, between: Duration) -> tokio::time::Instant {
+    let mut next = turn.lock().await;
+    let at = (*next).max(tokio::time::Instant::now());
+    *next = at + between;
+    at
+}
+
+/// How long a run waits. Tests do not.
+#[derive(Clone, Copy)]
+struct Pace {
+    between_requests: Duration,
+    after_refusal: Duration,
+    after_failure: Duration,
+    part_limit: Duration,
+}
+
+const PACE: Pace = Pace {
+    between_requests: BETWEEN_REQUESTS,
+    after_refusal: PAUSE_AFTER_REFUSAL,
+    after_failure: PAUSE_BEFORE_NEXT_TRY,
+    part_limit: PART_LIMIT,
+};
+
+/// What the parts of one subscription share.
+struct Shared {
+    has_ended: AtomicBool,
+    settings: Mutex<BTreeMap<i64, Arc<Settings>>>,
+    /// The time of the next request.
+    next: Mutex<tokio::time::Instant>,
+}
+
 /// What became of one part.
 struct Stored {
     added: u64,
     risky: u64,
-    to: i64,
-    ended: Option<String>,
+    events: u64,
+    requests: u64,
+}
+
+/// The parts of one age of one subscription.
+struct Turn<'t> {
+    target: &'t DirectReadTarget,
+    parts: Vec<(i64, i64)>,
 }
 
 /// One run for all subscriptions.
@@ -289,8 +362,9 @@ struct Run<'a> {
     azure: Azure<'a>,
     /// Somebody stopped it or asked for something else.
     is_stopped: &'a AtomicBool,
-    pause: Duration,
-    limit: Duration,
+    pace: Pace,
+    /// Holds the time of the next question to Azure Resource Graph.
+    graph_turn: Mutex<tokio::time::Instant>,
     status: Mutex<Status>,
     filled: Mutex<Spans>,
 }
@@ -316,59 +390,103 @@ impl Run<'_> {
         PgWireClient::checkin_pooled(self.cfg, client).await;
     }
 
-    /// Stores what could be read of one part, and says up to when that is and why it ended early.
-    async fn part(&self, target: &DirectReadTarget, (from, to): (i64, i64)) -> Result<Stored, String> {
+    /// The changed settings of the day around `at`. One question answers all parts of that day.
+    async fn settings(&self, id: &str, at: i64, known: &Mutex<BTreeMap<i64, Arc<Settings>>>) -> Arc<Settings> {
+        let day = at.div_euclid(DAY_MS);
+        let mut known = known.lock().await;
+        if let Some(settings) = known.get(&day) {
+            return Arc::clone(settings);
+        }
+        // The change itself counts without the names of its settings.
+        let settings = changed_settings(&self.azure, &self.graph_turn, id, (day * DAY_MS, (day + 1) * DAY_MS)).await.unwrap_or_else(|err| {
+            eprintln!("[history-fill] changed settings not read: {err}");
+            Settings::new()
+        });
+        Arc::clone(known.entry(day).or_insert_with(|| Arc::new(settings)))
+    }
+
+    /// Asks for one page as soon as its turn comes, and again after a refusal for too many requests.
+    async fn paced_page(&self, path: &str, shared: &Shared, requests: &AtomicU64) -> Result<Value, String> {
+        let mut refused = 0;
+        loop {
+            self.wait_until(take_turn(&shared.next, self.pace.between_requests).await).await;
+            requests.fetch_add(1, Ordering::SeqCst);
+            let answer = tokio::time::timeout(REQUEST_LIMIT, (self.azure.page)(path.to_string())).await;
+            match answer.unwrap_or_else(|_| Err(String::from("source_call_timeout"))) {
+                Err(err) if err.starts_with("http 429") && refused < REFUSALS && !self.is_stopped.load(Ordering::SeqCst) => {
+                    refused += 1;
+                    eprintln!("[history-fill] Azure limits the reads of one subscription; the next one follows in {} s", self.pace.after_refusal.as_secs());
+                    // The other parts of this subscription wait too.
+                    let until = tokio::time::Instant::now() + self.pace.after_refusal;
+                    let mut next = shared.next.lock().await;
+                    *next = (*next).max(until);
+                }
+                answer => return answer,
+            }
+        }
+    }
+
+    /// Reads and stores one part together with its span.
+    async fn part(&self, target: &DirectReadTarget, (from, to): (i64, i64), shared: &Shared) -> Result<Stored, String> {
         let id = target.subscription_id.as_str();
         let is_judged = crate::mandatory_monitoring_observer::controls_judge_subscription(id);
-        let mut events = Vec::new();
-        let mut keep = |event: &Value| events.extend(parse_activity_log_event(event, id, is_judged).filter(is_worth_keeping));
-        let deadline = tokio::time::Instant::now() + self.limit;
-        let (state, through) = read_past_events(self.azure.page, target, (from, to), REQUEST_LIMIT, deadline, &mut keep).await;
-        let (to, ended) = match (state, through) {
-            (DirectReadState::Failed(reason), Some(through)) if through > from && through < to => {
-                events.retain(|ev| parse_iso8601_utc_ms(&ev.timestamp).is_some_and(|at| at < through));
-                (through, Some(reason))
-            }
-            (DirectReadState::Failed(reason), _) => return Err(reason),
-            _ => (to, None),
+        let (mut events, mut count) = (Vec::new(), 0_u64);
+        let mut keep = |event: &Value| {
+            count += 1;
+            events.extend(parse_activity_log_event(event, id, is_judged).filter(is_worth_keeping));
         };
+        let requests = AtomicU64::new(0);
+        let requests_of = &requests;
+        let page = |path: String| -> SourceFuture<'_, Value> { Box::pin(async move { self.paced_page(&path, shared, requests_of).await }) };
+        let limit = self.pace.part_limit;
+        let deadline = tokio::time::Instant::now() + limit;
+        // One request has its own limit; its turn can take longer.
+        if let DirectReadState::Failed(reason) = read_every_page(&page, target, (from, to), limit, deadline, &mut keep).await {
+            return Err(reason);
+        }
         let settings = if !events.is_empty() && from >= now_ms() - SETTINGS_KEPT_MS {
-            // The change itself counts without the names of its settings.
-            changed_settings(&self.azure, id, (from, to)).await.unwrap_or_else(|err| {
-                eprintln!("[history-fill] changed settings not read: {err}");
-                Settings::new()
-            })
+            self.settings(id, from, &shared.settings).await
         } else {
-            Settings::new()
+            Arc::default()
         };
         let mut client = self.client().await?;
-        let stored = store_events(&mut client, &events, &settings, &format_iso_utc(now_ms())).await;
-        if stored.is_ok() {
-            let mut filled = self.filled.lock().await;
-            insert(filled.entry(scope_of(id)).or_default(), Span(from, to, How::Filled));
-            save(&mut client, FILLED_KEY, &mut filled, now_ms()).await?;
-        }
+        let (added, risky) = store_events(&mut client, &events, &settings, &format_iso_utc(now_ms())).await?;
+        let mut filled = self.filled.lock().await;
+        insert(filled.entry(scope_of(id)).or_default(), Span(from, to, How::Filled));
+        save(&mut client, FILLED_KEY, &mut filled, now_ms()).await?;
+        drop(filled);
         PgWireClient::checkin_pooled(self.cfg, client).await;
-        stored.map(|(added, risky)| Stored { added, risky, to, ended })
+        Ok(Stored { added, risky, events: count, requests: requests.into_inner() })
     }
 
     /// The pause after a failure, which a stop ends early.
     async fn wait(&self, times: u32) {
-        let until = tokio::time::Instant::now() + self.pause * times;
+        self.wait_until(tokio::time::Instant::now() + self.pace.after_failure * times).await;
+    }
+
+    async fn wait_until(&self, until: tokio::time::Instant) {
         while tokio::time::Instant::now() < until && !self.is_stopped.load(Ordering::SeqCst) {
-            tokio::time::sleep(POLL.min(self.pause)).await;
+            tokio::time::sleep_until(until.min(tokio::time::Instant::now() + POLL)).await;
         }
     }
 
     /// Fills the given parts of one subscription. `false` ends the work on it.
     async fn subscription(&self, target: &DirectReadTarget, parts: &[(i64, i64)]) -> bool {
+        let shared = Shared { has_ended: AtomicBool::new(false), settings: Mutex::default(), next: Mutex::new(tokio::time::Instant::now()) };
+        stream::iter(parts).for_each_concurrent(PARTS_AT_ONCE, |&part| self.one_part(target, part, &shared)).await;
+        !shared.has_ended.load(Ordering::SeqCst) && !self.is_stopped.load(Ordering::SeqCst)
+    }
+
+    /// Fills one part, and tries again when Azure does not answer. A lasting failure ends the subscription.
+    async fn one_part(&self, target: &DirectReadTarget, part: (i64, i64), shared: &Shared) {
         let id = target.subscription_id.as_str();
+        let is_over = || shared.has_ended.load(Ordering::SeqCst) || self.is_stopped.load(Ordering::SeqCst);
         // The last one is next.
-        let mut left: Vec<(i64, i64)> = parts.iter().rev().copied().collect();
+        let mut left = vec![part];
         let mut tries = 0;
         while let Some(part) = left.pop() {
-            if self.is_stopped.load(Ordering::SeqCst) {
-                return false;
+            if is_over() {
+                return;
             }
             let day = format_iso_utc(part.0).get(..10).unwrap_or_default().to_string();
             self.update(id, |of| {
@@ -376,32 +494,33 @@ impl Run<'_> {
                 of.reading = Some(day);
             })
             .await;
-            match self.part(target, part).await {
+            match self.part(target, part, shared).await {
                 Ok(stored) => {
                     self.update(id, |of| {
-                        of.filled_ms += stored.to - part.0;
+                        of.filled_ms += part.1 - part.0;
                         of.added += stored.added;
                         of.risky += stored.risky;
-                        of.reason = None;
+                        of.events += stored.events;
+                        of.requests += stored.requests;
+                        if of.state == "running" {
+                            of.reason = None;
+                        }
                     })
                     .await;
                     tries = 0;
-                    if let Some(reason) = stored.ended {
-                        left.push((stored.to, part.1));
-                        if reason != TOO_LATE {
-                            self.wait(1).await;
-                        }
-                    }
                 }
+                Err(_) if is_over() => return,
                 Err(reason) if reason == TOO_LATE && part.1 - part.0 > SMALLEST_PART_MS => {
                     let middle = part.0 + (part.1 - part.0) / 2;
                     left.extend([(part.0, middle), (middle, part.1)]);
                 }
-                Err(_) if self.is_stopped.load(Ordering::SeqCst) => return false,
                 Err(reason) => {
                     tries += 1;
                     let state = state_of_error(&reason);
                     if matches!(reason.as_str(), "http_403" | "http_404") || tries >= TRIES {
+                        if shared.has_ended.swap(true, Ordering::SeqCst) {
+                            return;
+                        }
                         eprintln!("[history-fill] one subscription ended early: {reason}");
                         self.update(id, |of| {
                             of.state = String::from(state);
@@ -409,7 +528,7 @@ impl Run<'_> {
                             of.reading = None;
                         })
                         .await;
-                        return false;
+                        return;
                     }
                     self.update(id, |of| of.reason = Some(reason)).await;
                     left.push(part);
@@ -417,10 +536,44 @@ impl Run<'_> {
                 }
             }
         }
-        true
     }
 
-    async fn all(&self, targets: Vec<(String, Result<DirectReadTarget, String>)>, days: i64, read: &Spans) {
+    /// Takes one turn after another. A subscription has one turn at a time, so its own limit is kept,
+    /// and a slow one never holds up the others.
+    async fn take_turns<'t>(&self, queue: &Mutex<(Vec<Turn<'t>>, BTreeSet<&'t str>)>) {
+        while !self.is_stopped.load(Ordering::SeqCst) {
+            let turn = {
+                let (turns, busy) = &mut *queue.lock().await;
+                if turns.is_empty() {
+                    return;
+                }
+                let next = turns.iter().position(|turn| !busy.contains(turn.target.subscription_id.as_str()));
+                next.map(|at| turns.remove(at)).inspect(|turn| {
+                    busy.insert(turn.target.subscription_id.as_str());
+                })
+            };
+            let Some(Turn { target, parts }) = turn else {
+                tokio::time::sleep(POLL.min(self.pace.after_failure)).await;
+                continue;
+            };
+            let id = target.subscription_id.as_str();
+            let goes_on = self.subscription(target, &parts).await;
+            let (turns, busy) = &mut *queue.lock().await;
+            busy.remove(id);
+            if !goes_on {
+                turns.retain(|turn| turn.target.subscription_id != id);
+                continue;
+            }
+            let state = if turns.iter().any(|turn| turn.target.subscription_id == id) { "waiting" } else { "done" };
+            self.update(id, |of| {
+                of.state = String::from(state);
+                of.reading = None;
+            })
+            .await;
+        }
+    }
+
+    async fn all(&self, targets: Vec<(String, Result<DirectReadTarget, String>)>, days: i64, read: &Spans, checks: &BTreeMap<String, Check>) {
         let now = now_ms();
         let (from, to) = period(days, now);
         let mut work: Vec<(DirectReadTarget, Vec<(i64, i64)>)> = Vec::new();
@@ -428,7 +581,7 @@ impl Run<'_> {
             let scope = scope_of(&id);
             let mut known = read.get(&scope).cloned().unwrap_or_default();
             known.extend(self.filled.lock().await.get(&scope).into_iter().flatten());
-            let parts = days_of(&gaps(&known, (from, to)));
+            let parts = parts_of(&gaps(&known, (from, to)), |at| checks.get(&id).is_some_and(|check| check.is_quiet(now - at)));
             let total_ms: i64 = parts.iter().map(|part| part.1 - part.0).sum();
             let (state, reason) = match &target {
                 Err(err) => ("failed", Some(err.clone())),
@@ -447,32 +600,20 @@ impl Run<'_> {
                 work.push((target, parts));
             }
         }
-        for round in ROUNDS {
-            let limit = now - round * DAY_MS;
-            let is_last = round == ROUNDS[ROUNDS.len() - 1];
-            work = stream::iter(work)
-                .map(|(target, parts)| async move {
-                    let of_round: Vec<_> = parts.iter().copied().filter(|part| part.1 > limit || is_last).collect();
-                    let goes_on = self.subscription(&target, &of_round).await;
-                    let rest: Vec<_> = parts.into_iter().filter(|part| !of_round.contains(part)).collect();
-                    if goes_on {
-                        let state = if rest.is_empty() { "done" } else { "waiting" };
-                        self.update(&target.subscription_id, |of| {
-                            of.state = String::from(state);
-                            of.reading = None;
-                        })
-                        .await;
-                    }
-                    (goes_on && !rest.is_empty()).then_some((target, rest))
-                })
-                .buffer_unordered(AT_ONCE)
-                .filter_map(|left| async move { left })
-                .collect()
-                .await;
-            if self.is_stopped.load(Ordering::SeqCst) {
-                break;
+        // The newest time of every subscription comes before the older time of any.
+        let mut turns: Vec<Turn> = Vec::new();
+        for (at, round) in ROUNDS.iter().enumerate() {
+            let (newest, oldest) = (if at == 0 { i64::MAX } else { now - ROUNDS[at - 1] * DAY_MS }, now - round * DAY_MS);
+            for (target, parts) in &work {
+                let is_last = at == ROUNDS.len() - 1;
+                let parts: Vec<_> = parts.iter().copied().filter(|part| part.1 <= newest && (part.1 > oldest || is_last)).collect();
+                if !parts.is_empty() {
+                    turns.push(Turn { target, parts });
+                }
             }
         }
+        let queue = Mutex::new((turns, BTreeSet::new()));
+        stream::iter(0..AT_ONCE).for_each_concurrent(AT_ONCE, |_| self.take_turns(&queue)).await;
         let is_stopped = self.is_stopped.load(Ordering::SeqCst);
         let mut status = self.status.lock().await;
         status.state = String::from(if is_stopped { "stopped" } else { "done" });
@@ -486,54 +627,70 @@ impl Run<'_> {
     }
 }
 
-/// Reads one page of three days and says how much a day has.
+/// How many samples each age has. Changes come in bursts: on 90 days of two real subscriptions, half of the
+/// estimates with eight samples were between 0.5 and 1.3 of the real number, and fewer samples said too little.
+const SAMPLES: i64 = 8;
+
+/// Reads one page at several times and says how much a day has.
 async fn check_subscription(page: &ReadPage<'_>, target: &DirectReadTarget) -> Check {
     let now = now_ms();
-    let id = target.subscription_id.as_str();
-    let (mut events, mut kept, mut days, mut took, mut requests) = (0.0, 0.0, 0.0, 0_i64, 0_i64);
-    for ago in [1, 30, 89] {
-        let until = now - ago * DAY_MS;
-        let (mut count, mut worth, mut oldest) = (0.0_f64, 0.0_f64, until);
-        // The first page answers; the rest of the day is not needed.
-        let pages = std::sync::atomic::AtomicUsize::new(0);
-        let first = |path: String| -> SourceFuture<'_, Value> {
-            let is_first = pages.fetch_add(1, Ordering::SeqCst) == 0;
-            Box::pin(async move { if is_first { page(path).await } else { Ok(json!({ "value": [] })) } })
-        };
-        let mut keep = |event: &Value| {
-            count += 1.0;
-            if let Some(ev) = parse_activity_log_event(event, id, false) {
-                worth += f64::from(u8::from(is_worth_keeping(&ev)));
-                oldest = oldest.min(crate::subscription_shield_collector::parse_iso8601_utc_ms(&ev.timestamp).unwrap_or(until));
+    let mut check = Check { state: String::from("ok"), checked_ms: now, ..Check::default() };
+    let (mut took, mut newest) = (0_i64, 0_i64);
+    for days in ROUNDS {
+        let (mut events, mut rows) = (0.0, 0.0);
+        for at in 0..SAMPLES {
+            // The middle of each quarter of this time, moved so that not every sample is at the same hour.
+            let ago = (newest * DAY_MS) + (days - newest) * DAY_MS * (2 * at + 1) / (2 * SAMPLES) + (at % 5 - 2) * 5 * HOUR_MS;
+            let started = Instant::now();
+            match sample(page, target, now - ago.clamp(HOUR_MS, AZURE_KEEPS_MS - PART_MS)).await {
+                Ok((event_rate, row_rate)) => {
+                    events += event_rate;
+                    rows += row_rate;
+                }
+                Err(reason) => return Check { state: String::from(state_of_error(&reason)), reason: Some(reason), checked_ms: now, ..Check::default() },
             }
-        };
-        let started = Instant::now();
-        let deadline = tokio::time::Instant::now() + REQUEST_LIMIT;
-        // Six hours are one part of a read, so this is one request.
-        let window = (until - 6 * HOUR_MS, until);
-        let (state, _) = read_past_events(&first, target, window, REQUEST_LIMIT, deadline, &mut keep).await;
-        if let DirectReadState::Failed(reason) = state {
-            return Check { state: String::from(state_of_error(&reason)), reason: Some(reason), checked_ms: now, ..Check::default() };
+            took += i64::try_from(started.elapsed().as_millis()).unwrap_or(0);
         }
-        took += i64::try_from(started.elapsed().as_millis()).unwrap_or(0);
-        requests += 1;
-        let is_cut = pages.load(Ordering::SeqCst) > 1;
-        // A full page reaches back only as far as its oldest event.
-        let span = if is_cut { (until - oldest).max(MINUTE_MS) } else { 6 * HOUR_MS };
         #[allow(clippy::cast_precision_loss)]
-        let share = DAY_MS as f64 / span as f64;
-        events += count * share;
-        kept += worth * share;
-        days += 1.0;
+        let (samples, share) = (SAMPLES as f64, (days - newest) as f64 / ROUNDS[ROUNDS.len() - 1] as f64);
+        let age = Age { days, events_a_day: (events / samples).round(), rows_a_day: (rows / samples).round() };
+        check.events_a_day += age.events_a_day * share;
+        check.rows_a_day += age.rows_a_day * share;
+        check.ages.push(age);
+        newest = days;
     }
-    Check {
-        state: String::from("ok"),
-        reason: None,
-        checked_ms: now,
-        events_a_day: (events / days).round(),
-        rows_a_day: (kept / days).round(),
-        ms_per_request: took / requests.max(1),
+    check.events_a_day = check.events_a_day.round();
+    check.rows_a_day = check.rows_a_day.round();
+    check.ms_per_request = took / (SAMPLES * i64::try_from(ROUNDS.len()).unwrap_or(1));
+    check
+}
+
+/// Events and kept rows of a day, as one page before `until` shows them.
+async fn sample(page: &ReadPage<'_>, target: &DirectReadTarget, until: i64) -> Result<(f64, f64), String> {
+    let (mut count, mut worth, mut oldest) = (0.0_f64, 0.0_f64, until);
+    // The first page answers; the rest is not needed.
+    let pages = std::sync::atomic::AtomicUsize::new(0);
+    let first = |path: String| -> SourceFuture<'_, Value> {
+        let is_first = pages.fetch_add(1, Ordering::SeqCst) == 0;
+        Box::pin(async move { if is_first { page(path).await } else { Ok(json!({ "value": [] })) } })
+    };
+    let mut keep = |event: &Value| {
+        count += 1.0;
+        if let Some(ev) = parse_activity_log_event(event, &target.subscription_id, false) {
+            worth += f64::from(u8::from(is_worth_keeping(&ev)));
+            oldest = oldest.min(crate::subscription_shield_collector::parse_iso8601_utc_ms(&ev.timestamp).unwrap_or(until));
+        }
+    };
+    let deadline = tokio::time::Instant::now() + REQUEST_LIMIT;
+    let (state, _) = read_past_events(&first, target, (until - PART_MS, until), REQUEST_LIMIT, deadline, &mut keep).await;
+    if let DirectReadState::Failed(reason) = state {
+        return Err(reason);
     }
+    // A full page reaches back only as far as its oldest event.
+    let span = if pages.load(Ordering::SeqCst) > 1 { (until - oldest).max(MINUTE_MS) } else { PART_MS };
+    #[allow(clippy::cast_precision_loss)]
+    let share = DAY_MS as f64 / span as f64;
+    Ok((count * share, worth * share))
 }
 
 async fn check_all(cfg: &PgConnectionConfig, page: &ReadPage<'_>, targets: Vec<(String, Result<DirectReadTarget, String>)>, asked_ms: i64) -> Result<(), String> {
@@ -641,7 +798,7 @@ impl AzureLogObserverState {
                 http_json_request(Method::POST, &url, &token, Some(body.to_string())).await
             })
         };
-        let work = fill(cfg, Azure { page: &page, graph: &graph }, targets, &request, asked.status, &is_stopped, (PAUSE_BEFORE_NEXT_TRY, PART_LIMIT));
+        let work = fill(cfg, Azure { page: &page, graph: &graph }, targets, &request, asked.status, &is_stopped, PACE);
         let watch = async {
             loop {
                 tokio::time::sleep(POLL).await;
@@ -665,11 +822,12 @@ async fn fill<'a>(
     request: &Request,
     before: Status,
     is_stopped: &'a AtomicBool,
-    (pause, limit): (Duration, Duration),
+    pace: Pace,
 ) -> Result<(), String> {
     let mut client = PgWireClient::checkout_pooled(cfg).await?;
     let read = load(&mut client, READ_KEY).await?.unwrap_or_default();
     let filled = load(&mut client, FILLED_KEY).await?.unwrap_or_default();
+    let checks = read_value::<Checks>(&mut client, CHECK_KEY).await?.unwrap_or_default().subscriptions;
     PgWireClient::checkin_pooled(cfg, client).await;
     let mut status = if before.request_id == request.id { before } else { Status { started_ms: now_ms(), ..Status::default() } };
     status.request_id.clone_from(&request.id);
@@ -678,8 +836,8 @@ async fn fill<'a>(
     status.finished_ms = None;
     // A subscription can leave the scope while the service is off.
     status.subscriptions.retain(|id, _| targets.iter().any(|(target, _)| target == id));
-    let run = Run { cfg, azure, is_stopped, pause, limit, status: Mutex::new(status), filled: Mutex::new(filled) };
-    run.all(targets, request.days, &read).await;
+    let run = Run { cfg, azure, is_stopped, pace, graph_turn: Mutex::new(tokio::time::Instant::now()), status: Mutex::new(status), filled: Mutex::new(filled) };
+    run.all(targets, request.days, &read, &checks).await;
     Ok(())
 }
 

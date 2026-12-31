@@ -236,6 +236,6 @@ fn a_failed_deployment_counts_beside_the_run_state() {
 fn a_long_answer_is_asked_for_less_often() {
     let seen = SeenStates::default();
     assert_eq!(seen.pause(1), Duration::from_secs(DEFAULT_INTERVAL_SECS));
-    assert_eq!(seen.pause(4), Duration::from_secs(DEFAULT_INTERVAL_SECS + 15));
+    assert_eq!(seen.pause(4), Duration::from_secs(DEFAULT_INTERVAL_SECS + 6));
     assert_eq!(seen.pause(500), LONGEST_PAUSE);
 }
