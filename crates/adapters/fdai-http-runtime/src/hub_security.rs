@@ -574,6 +574,23 @@ fn is_image_signature_path(path: &str) -> bool {
     )
 }
 
+/// The published vulnerability data: the offer, its key, and `/v1/vulnerability-data/<version>/<file>`.
+/// A Lifecycle Hub reads them without an account and checks the signatures itself.
+fn is_vulnerability_data_path(path: &str) -> bool {
+    match path.strip_prefix("/v1/vulnerability-data") {
+        Some("" | "/public-key") => true,
+        Some(rest) => rest.strip_prefix('/').and_then(|rest| rest.split_once('/')).is_some_and(|(version, file)| {
+            !version.is_empty()
+                && version.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                && !version.contains("..")
+                && file.strip_prefix("fdai-vulnerability-data-").and_then(|file| file.strip_prefix(version)).is_some_and(
+                    |kind| matches!(kind, ".tar.gz" | ".tar.gz.sha256" | ".tar.gz.sha256.sig"),
+                )
+        }),
+        None => false,
+    }
+}
+
 fn is_release_hub_service_read_route(method: &Method, path: &str) -> bool {
     matches!(*method, Method::GET | Method::HEAD)
         && (path.starts_with("/v1/catalog/") || path == "/v2/" || path.starts_with("/v2/"))
@@ -836,7 +853,8 @@ pub async fn enforce_hub_remote_auth_principal(
                     | "/v1/downloads/manifest.sig"
                     | "/v1/downloads/checksums.txt"
             ) || is_safe_download_path
-                || is_image_signature_path(path));
+                || is_image_signature_path(path)
+                || is_vulnerability_data_path(path));
         // Installations report themselves without an account, so the Hub never treats a report as proof.
         let is_public_intake = *method == Method::POST
             && matches!(path, "/v1/deployment-requests" | "/v1/installation-reports");

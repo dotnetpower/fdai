@@ -65,12 +65,29 @@ async fn remote_auth_allows_safe_release_hub_downloads_and_blocks_traversal_and_
     assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/fdai-log-win/fdai-log-win-0.1.1-windows-x86_64.zip", true).await.is_ok());
     assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::HEAD, "/v1/downloads/fdai-log-win/fdai-log-win-0.1.1-windows-x86_64.zip", true).await.is_ok());
 
+    let data = "/v1/vulnerability-data/2026.12.30.2/fdai-vulnerability-data-2026.12.30.2.tar.gz";
+    for path in [
+        "/v1/vulnerability-data",
+        "/v1/vulnerability-data/public-key",
+        data,
+        &format!("{data}.sha256"),
+        &format!("{data}.sha256.sig"),
+    ] {
+        assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, path, true).await.is_ok(), "{path}");
+        assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::POST, path, true).await.is_err(), "{path}");
+        assert!(enforce_hub_remote_auth(&auth, &lh_policy, &headers, &Method::GET, path, false).await.is_err(), "{path}");
+    }
+
     assert!(enforce_hub_remote_auth(&auth, &lh_policy, &headers, &Method::GET, "/setup", false).await.is_ok());
     assert!(enforce_hub_remote_auth(&auth, &lh_policy, &headers, &Method::GET, "/setup/setup.js", false).await.is_ok());
 
     for (pol, method, path, is_rh) in [
         (&rh_policy, Method::GET, "/v1/downloads/FDAI-HUB/linux-x86_64", true),
         (&rh_policy, Method::GET, "/v1/downloads/FDAI-HUB/", true),
+        (&rh_policy, Method::GET, "/v1/vulnerability-data-private", true),
+        (&rh_policy, Method::GET, "/v1/vulnerability-data/2026.12.30/other.tar.gz", true),
+        (&rh_policy, Method::GET, "/v1/vulnerability-data/../fdai-vulnerability-data-...tar.gz", true),
+        (&rh_policy, Method::GET, "/v1/vulnerability-data/2026.12.30/fdai-vulnerability-data-2026.12.29.tar.gz", true),
         (&rh_policy, Method::GET, "/v1/downloads/fdai-hub/linux-x86_64/extra", true),
         (&rh_policy, Method::GET, "/v1/downloads/fdai-log-win/.hidden", true),
         (&rh_policy, Method::GET, "/v1/downloads/fdai-log-win/bad..name.zip", true),
