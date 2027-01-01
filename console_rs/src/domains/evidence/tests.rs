@@ -1909,6 +1909,30 @@ fn evidence_trace_accuracy_and_plain_ko_invariants_locked() {
     assert_eq!(audit_lc["current"], serde_json::json!(false));
     assert_eq!(audit_lc["state"], serde_json::json!("검증 완료"));
 
+    // A request that was answered no longer waits, and a later request waits again
+    let approval_after = |kinds: &[&str]| {
+        let items: Vec<serde_json::Value> = kinds
+            .iter()
+            .enumerate()
+            .map(|(i, kind)| {
+                serde_json::json!({
+                    "seq": i, "correlation_id": "finding:1", "action_kind": kind, "actor": "fdai.pantheon.var",
+                    "mode": "shadow", "recorded_at": format!("2026-12-10T08:45:{i:02}.000Z")
+                })
+            })
+            .collect();
+        let trace = crate::repos::evidence::build_trace_from_audit_items(&items, None, &integrity);
+        let stages = trace["lifecycle_summary"].as_array().expect("lifecycle_summary").clone();
+        let found = stages.iter().find(|s| s["key"] == "approval").expect("approval stage");
+        (found["state"].as_str().unwrap_or("").to_string(), found["current"] == true)
+    };
+    let asked = ["agent.action_run.awaiting_approval", "hil.requested"];
+    assert_eq!(approval_after(&asked), ("승인 대기".to_string(), true));
+    assert_eq!(approval_after(&[&asked[..], &["hil.approved", "agent.context-index"]].concat()), ("승인 완료".to_string(), false));
+    assert_eq!(approval_after(&[&asked[..], &["hil.rejected"]].concat()), ("승인 거절".to_string(), false));
+    assert_eq!(approval_after(&[&asked[..], &["hil.timeout"]].concat()), ("승인 기한 지남".to_string(), false));
+    assert_eq!(approval_after(&["hil.approved", "hil.requested"]), ("승인 대기".to_string(), true));
+
     // Trace UI must not expose raw Span JSON dumps or developer DB table labels
     assert!(
         !TEMPLATE.contains("Span JSON"),

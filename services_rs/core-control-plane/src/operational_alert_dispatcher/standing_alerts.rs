@@ -429,7 +429,6 @@ mod tests {
                 tick_at(&mut client, day + (hour + 24) * HOUR, MailLang::Ko, summary).await.expect("tick");
                 run.push(sent(client.simple_query(count).await.expect("count").rows));
             }
-            std::env::remove_var("FDAI_ALERT_WEBHOOK_URL");
             assert_eq!(run, ["0", "1", "1", "2", "2", "2", "3"]);
             let kept = client.simple_query(&format!("SELECT value->'listed'->'alerts'->>0 FROM state_kv WHERE key = '{STATE_KEY}'")).await.expect("listed");
             assert_eq!(sent(kept.rows), "stays");

@@ -125,7 +125,7 @@
               [ovLlmTx("사용 토큰", "Tokens used"), ovLlmTx("없음", "None")],
             ],
             next: { text: ovLlmTx("할 일은 없습니다.", "Nothing needs to be done."), links: [
-              { label: ovLlmTx("운영 규칙 카탈로그 열기", "Open the rule catalog"), href: "/governance/rules" },
+              { label: ovLlmTx("운영 규칙 열기", "Open the operating rules"), href: "/governance/rules" },
               { label: ovLlmTx("호출 감사 이력 확인", "Check the audit record"), href: "/evidence/audit" },
             ] },
           }, trigger);

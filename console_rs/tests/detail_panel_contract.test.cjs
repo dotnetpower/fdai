@@ -23,9 +23,7 @@ const SHELL = read("assets/js/fdai-console-shell.js");
 const SHARED_CSS = read("assets/css/fdai-console-shared.css");
 const OV_HTML = read("templates/overview.html");
 const OV_CSS = read("templates/overview/style.css");
-const OV_08 = read("templates/overview/scripts/08-ov-not-measured-field-ko.js");
 const OV_09 = read("templates/overview/scripts/09-enhance-dashboard-drawer.js");
-const OV_01 = read("templates/overview/scripts/01-escape-html.js");
 
 function between(src, startMarker, endMarker) {
   const a = src.indexOf(startMarker);
@@ -51,12 +49,6 @@ function functionSource(src, signature) {
 function loadKit() {
   const code = between(SHELL, "// <fdai-detail-panel-kit>", "// </fdai-detail-panel-kit>");
   return vm.runInNewContext(`${code}\n;FdaiDetailPanelKit`, {});
-}
-
-function loadPlanner() {
-  const block = between(OV_08, "// <ov-drawer-blocks>", "function readDrawerJump()");
-  const safe = functionSource(OV_01, "function safeRouteHref(raw, fallback)");
-  return vm.runInNewContext(`${safe}\n${block}\n;({ planDrawerActions, drNormalizeHref, DR_MAX_SECONDARY_ACTIONS })`, { URL });
 }
 
 function fakeEl(name, extra) {
@@ -312,70 +304,9 @@ test("deep-link and data contracts are preserved", () => {
   assert.match(SHELL, /params\.set\("item", clean\)/);
   assert.ok(OV_HTML.includes("조회 전용 · 상세 근거"), "read-only boundary stays visible");
   assert.ok(OV_09.includes("\"미측정\""), "not-measured state stays explicit without 0 substitution");
-  assert.ok(OV_08.includes("추적 참조 ID") && !OV_08.includes("원장 · 기술 근거 스냅샷 (JSON)"), "no auto-generated raw JSON dump; collapsed tracking IDs only");
 });
 
 // ---------------------------------------------------------------- stage 1: dashboard drawer blocks
-
-test("action planner yields one primary, at most two secondary and keeps the rest", () => {
-  const { planDrawerActions, DR_MAX_SECONDARY_ACTIONS } = loadPlanner();
-  assert.equal(DR_MAX_SECONDARY_ACTIONS, 2);
-  const plan = planDrawerActions([
-    { label: "장애 타임라인 열기 →", href: "/operations/incidents?item=x" },
-    { label: "감사 기록", href: "/evidence/audit?item=x" },
-    { label: "승인 대기열", href: "/operations/hil-queue" },
-    { label: "연동 상태", href: "/settings/integrations" },
-  ], null);
-  assert.equal(plan.primary.label, "장애 타임라인 열기", "trailing arrow is presentation, not label");
-  assert.deepEqual(Array.from(plan.secondary, (a) => a.href), ["/evidence/audit?item=x", "/operations/hil-queue"]);
-  assert.deepEqual(Array.from(plan.overflow, (a) => a.href), ["/settings/integrations"]);
-  assert.equal(plan.primaryFromJump, false);
-});
-
-test("action planner merges the footer jump link instead of duplicating it", () => {
-  const { planDrawerActions } = loadPlanner();
-  const jump = { label: "장애 상세 열기 →", href: "/operations/incidents?item=x" };
-  const dup = planDrawerActions([
-    { label: "감사 기록", href: "/evidence/audit" },
-    { label: "같은 목적지", href: "/operations/incidents/?item=x" },
-    { label: "감사 기록 중복", href: "/evidence/audit" },
-  ], jump);
-  assert.equal(dup.primary.label, "장애 상세 열기");
-  assert.equal(dup.primaryFromJump, true);
-  assert.deepEqual(Array.from(dup.secondary, (a) => a.label), ["감사 기록"]);
-  assert.equal(dup.overflow.length, 0);
-
-  const only = planDrawerActions([], jump);
-  assert.equal(only.primary.href, "/operations/incidents?item=x");
-  assert.equal(only.secondary.length, 0);
-});
-
-test("action planner rejects unsafe or empty input", () => {
-  const { planDrawerActions } = loadPlanner();
-  for (const bad of [undefined, null, "x", 42, {}]) {
-    const p = planDrawerActions(bad, null);
-    assert.equal(p.primary, null);
-    assert.equal(p.secondary.length + p.overflow.length, 0);
-  }
-  const p = planDrawerActions([
-    null,
-    { label: "", href: "/a" },
-    { label: "외부", href: "https://example.invalid/x" },
-    { label: "스크립트", href: "javascript:alert(1)" },
-    { label: "프로토콜 상대", href: "//example.invalid" },
-  ], { label: "외부 점프", href: "https://example.invalid/y" });
-  const all = [p.primary, ...p.secondary, ...p.overflow].filter(Boolean);
-  assert.equal(p.primaryFromJump, false, "an unsafe jump link is never promoted");
-  assert.ok(all.length >= 1);
-  for (const a of all) assert.equal(a.href, "/overview/dashboard", "unsafe targets collapse to the safe fallback");
-  assert.equal(all.length, 1, "collapsed fallbacks are de-duplicated");
-
-  let clicked = 0;
-  const withClick = planDrawerActions([{ label: "필터 적용", onClick: () => { clicked += 1; } }], null);
-  withClick.primary.onClick();
-  assert.equal(clicked, 1);
-  assert.equal(withClick.primary.href, "");
-});
 
 test("dashboard drawer is laid out as head, key facts, next actions and one collapsed evidence block", () => {
   // Block order in the template: head -> summary -> facts host -> foot.
@@ -393,36 +324,11 @@ test("dashboard drawer is laid out as head, key facts, next actions and one coll
   assert.match(open, /copyBtn\.className = "icon-btn drawer-copy-btn"/, "copy link is a head icon tool");
   assert.match(open, /copyBtn\.setAttribute\("aria-label"/);
 
-  const mount = functionSource(OV_08, "function mountRichDrawerSlot(richRoot, keepDefaultGrid)");
-  assert.match(mount, /if \(actionsSec\) richRoot\.appendChild\(actionsSec\);/, "actions always follow the facts");
-  assert.match(mount, /child\.setAttribute\("data-drawer-block", "facts"\)/);
-  assert.match(mount, /evidence\.setAttribute\("data-drawer-block", "evidence"\)/);
-  assert.match(mount, /factsHost\.insertBefore\(richRoot, evidence\)/, "evidence is the last block");
-  assert.match(mount, /querySelectorAll\("\.ov-dr-evidence-extra"\)\)\.forEach\(\(node\) => node\.remove\(\)\)/, "re-mount never stacks extras");
-  assert.match(mount, /jumpEl\.setAttribute\("data-drawer-merged", "1"\)/);
-  assert.equal((mount.match(/createEl\("details"/g) || []).length, 1, "exactly one collapsible evidence block");
-  assert.ok(!OV_08.includes('createEl("details", "cs-disclosure ov-dr-json-details")'), "JSON snapshot is no longer its own collapse");
-  assert.match(OV_CSS, /details\.drawer-tech-details:not\(\[open\]\) > \.ov-dr-evidence-extra \{ display: none; \}/);
-
-  const actions = functionSource(OV_08, "function drActionsSection(actions)");
-  assert.match(actions, /drSection\("바로가기"\)/);
-  assert.ok(!actions.includes("`${idx + 1}. "), "no numbered prefixes");
-  assert.match(actions, /"ov-dr-action is-primary"/);
-});
-
-test("repeated boilerplate is gone and lazy sections load as accessible skeletons", () => {
-  assert.ok(!OV_09.includes('["검증 기준", "미측정 0 대체 금지 · 조회 전용"]'));
-  assert.ok(!OV_09.includes('drCheckPills("안전장치 및 추적 경계"'));
-  assert.ok(!/createEl\("div", "ov-dr-loading", "[^"]*불러오는 중/.test(OV_09), "no loading text nodes");
-  assert.ok((OV_09.match(/drLoading\("/g) || []).length >= 2);
-  const loading = functionSource(OV_08, "function drLoading(label)");
-  assert.match(loading, /setAttribute\("role", "status"\)/);
-  assert.match(loading, /setAttribute\("aria-busy", "true"\)/);
-  assert.match(loading, /setAttribute\("aria-label", label/);
-  assert.match(loading, /cs-skeleton cs-skel-line/);
-  assert.match(OV_CSS, /@media \(prefers-reduced-motion: reduce\) \{\s*\.ov-dr-action \{ transition: none; \}\s*\.ov-dr-skeleton \.cs-skeleton \{ animation: none; \}/);
-  // Empty-state messages stay as readable text.
-  assert.ok((OV_09.match(/createEl\("div", "ov-dr-loading", "/g) || []).length >= 3);
+  // The dashboard fills that panel with the shared drawer and no layout of its own.
+  for (const file of ["06-apply-live-dashboard.js", "08-ov-not-measured-field-ko.js", "09-enhance-dashboard-drawer.js", "10-finding-drawer.js", "11-point-drawer.js"]) {
+    assert.doesNotMatch(read(`templates/overview/scripts/${file}`), /createEl\([^)]*"ov-dr-(?!text is-soft)/, file);
+  }
+  assert.match(OV_09, /window\.FdaiParts\.drawer\.open\(/);
 });
 
 // A page of rows, enough for the focus rules: attributes, text, visibility and closest().
@@ -568,7 +474,7 @@ test("close labels use one term and the dashboard incident status is stated once
     assert.ok(I18N.includes(`["${ko}", "`), `English pair for ${ko}`);
   }
   const OV_FINDING = read("templates/overview/scripts/10-finding-drawer.js");
-  assert.equal(OV_FINDING.split("badge: ovIncidentBadgeKo(item),").length - 1, 2, "the badge states the status: once in the head, once in a list row");
+  assert.equal(OV_FINDING.split("badge: ovIncidentBadgeKo(item),").length - 1, 1, "the badge in the head states the status");
   assert.ok(!OV_FINDING.includes('"진행 상태"'), "the body does not repeat the status");
 });
 

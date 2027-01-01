@@ -354,7 +354,7 @@
     function liveResourceFacts(about) {
       return { facts: [
         about?.known && about.type ? [opsTx("종류", "Type"), liveTypeText(about.type) ? liveTr(liveTypeText(about.type)) : liveTypeName(hRes(about.type), liveSay)] : null,
-        about?.location ? [opsTx("위치", "Region"), about.location] : null,
+        about?.location ? [opsTx("위치", "Region"), window.FdaiParts.region(about.location)] : null,
         about?.status ? [opsTx("상태", "State"), liveSay(hMode(about.status))] : null,
       ].filter(Boolean) };
     }

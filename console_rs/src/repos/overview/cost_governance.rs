@@ -123,7 +123,8 @@ pub async fn fetch_cost_governance(db: &DbHandle, surface: &str, budget: &str) -
         "SELECT DISTINCT ON (entry->>'run_id') entry->>'run_id', COALESCE(entry->>'action_type', ''), \
            COALESCE(entry->>'state', ''), COALESCE(entry->>'resource_ref', ''), \
            COALESCE(entry->>'resource_name', ''), COALESCE(entry->>'reason', ''), \
-           to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+           to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+           COALESCE(entry->>'correlation_id', '') \
          FROM (SELECT entry, seq, created_at, entry->>'resource_ref' AS id FROM audit_log \
                WHERE action_kind LIKE 'agent.action\\_run.%' AND entry->>'goal' = 'cost' \
                AND created_at >= now() - interval '30 days') AS step \
@@ -292,6 +293,7 @@ pub async fn fetch_cost_governance(db: &DbHandle, surface: &str, budget: &str) -
                     "run_id": cell_str(r, 0), "action_type": cell_str(r, 1), "state": cell_str(r, 2),
                     "resource_ref": cell_str(r, 3), "resource_name": cell_str(r, 4),
                     "reason": cell_str(r, 5), "recorded_at": cell_str(r, 6),
+                    "correlation_id": cell_str(r, 7),
                 })
             })
             .collect::<Vec<_>>()

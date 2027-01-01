@@ -144,9 +144,9 @@
         var inp = document.getElementById("evTraceLookupInput");
         var explicitTraceItem = parseDeepLinkItem("trace", getUrlSelectedItem()) || corrParam;
         if (inp) {
+          // The box searches the list. Work that was opened shows its number beside its name instead.
           if (qParam) inp.value = qParam;
-          else if (explicitTraceItem) inp.value = explicitTraceItem;
-          else if (inp.value) inp.value = "";
+          else if (!explicitTraceItem && inp.value) inp.value = "";
         }
         if (corrParam && traceState.id !== corrParam) {
           changed = true;
@@ -560,8 +560,6 @@
         if (trMatchedKey && TRACES[trMatchedKey]) {
           traceState.id = trMatchedKey;
           traceState.spanIdx = resolveTraceSpanIndex(TRACES[trMatchedKey], sp);
-          var trInp = document.getElementById("evTraceLookupInput");
-          if (trInp && !trInp.value) trInp.value = trMatchedKey;
           setPanelDeepLinkNotice("trace", null);
           lastTraceRenderSig = "";
           renderTrace();

@@ -491,12 +491,15 @@
       if (!inputEl) return;
       var q = inputEl.value.trim();
       if (!q) {
-        setTraceLookupError("조회할 사건 추적 번호를 입력해 주세요. (예: corr-8a91f)");
+        setTraceLookupError("이름, 리소스, 추적 번호 가운데 하나를 넣어 주세요.");
         inputEl.focus();
         return;
       }
+      // A name or a resource of the list opens its newest work. Anything else is a number to look up.
+      var listed = TRACES[q] ? null : traceFirstFound();
+      if (listed) { listed.click(); return; }
       if (!/^[A-Za-z0-9._:-]{1,128}$/.test(q) || q.indexOf("..") !== -1) {
-        setTraceLookupError("형식 오류: 영문·숫자와 - _ . : 만 입력할 수 있습니다 (.. 불가).");
+        setTraceLookupError(evTx("목록에 맞는 작업이 없습니다. 더 오래된 작업은 추적 번호 전체로 찾습니다.", "No listed work matches. Older work is found by its whole tracking ID."));
         inputEl.focus();
         return;
       }
@@ -520,6 +523,7 @@
       traceLookupResetBtn.addEventListener("click", function () {
         var inp = document.getElementById("evTraceLookupInput");
         if (inp) inp.value = "";
+        traceView.q = "";
         setTraceLookupError("");
         setPanelDeepLinkNotice("trace", null);
         traceLookupResetBtn.hidden = true;
@@ -531,12 +535,10 @@
       });
     }
     document.getElementById("evTraceLookupInput").addEventListener("input", function (e) {
-      var v = e.target.value.trim();
-      if (!v || (/^[A-Za-z0-9._:-]{1,128}$/.test(v) && v.indexOf("..") === -1)) {
-        setTraceLookupError("");
-      } else {
-        setTraceLookupError("형식 오류: 영문·숫자와 - _ . : 만 입력할 수 있습니다.");
-      }
+      setTraceLookupError("");
+      traceView.q = e.target.value;
+      document.getElementById("evTraceCases").replaceChildren();
+      renderTraceCases();
     });
     document.getElementById("evTraceLookupInput").addEventListener("keydown", function (e) {
       if (e.key === "Enter") {

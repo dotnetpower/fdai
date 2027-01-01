@@ -237,6 +237,13 @@
       return cve ? `${cve} 취약점` : opsKo(OPS_RULE_TEXT, id);
     }
 
+    /** The English name of the same rule. */
+    function opsRuleNameEn(raw) {
+      const id = String(raw || "").trim().toLowerCase().replace(/^(?:rule:|analyzer:)/, "");
+      const cve = opsCveOfRule(id);
+      return cve ? `${cve} vulnerability` : (Object.prototype.hasOwnProperty.call(OPS_RULE_TEXT, id) && OPS_RULE_TEXT[id][1]) || "";
+    }
+
     /** CVE number of a vulnerability that Defender for Cloud reported, or "" for a rule. */
     function opsCveOfRule(raw) {
       const cve = String(raw || "").trim().match(/^(?:rule:)?defender\.cve\.(cve-\d{4}-\d+)$/i);

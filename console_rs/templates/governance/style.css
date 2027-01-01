@@ -540,6 +540,11 @@
     .act-message { font-weight: 600; }
     .act-failed:not([hidden]) { padding-top: 12px; border-top: 1px solid var(--cs-hairline); }
     .act-form { display: grid; gap: 8px; max-width: 640px; padding: 12px; border: 1px solid var(--cs-border-strong); border-radius: 8px; }
+    .act-draft > summary { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; list-style: none; }
+    .act-draft > summary::-webkit-details-marker { display: none; }
+    .act-draft > summary::after { content: ""; flex: 0 0 auto; width: 8px; height: 8px; margin-left: auto; margin-right: 4px; border: solid var(--cs-text-soft); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+    .act-draft[open] > summary::after { transform: rotate(225deg); }
+    .act-draft-body { display: grid; gap: 12px; padding: 4px 0 12px; }
     .act-form label, .act-pick label { font-weight: 600; }
     .act-form .cs-input { width: 100%; min-width: 0; height: auto; padding: 8px 10px; resize: vertical; }
     .act-error { color: var(--sig-sec-text); }

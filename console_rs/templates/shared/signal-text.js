@@ -33,7 +33,10 @@
     /** Name of a signal code such as "signal.drift", or null for any other code. */
     function fdaiSignalName(code) {
       const id = String(code || "").trim().toLowerCase();
-      return FDAI_SIGNALS.find(([start]) => id.startsWith(start))?.[1] || null;
+      const metric = FDAI_METRICS[id.replace(/^signal\.anomaly\./, "")];
+      const known = FDAI_SIGNALS.find(([start]) => id.startsWith(start));
+      if (known?.[0] === "signal." && metric) return [`평소와 다른 ${metric[0]}`, `Unusual ${metric[1].replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())}`];
+      return known?.[1] || null;
     }
 
     /** Topics that the agents discuss at set times. The stored title is a long working title. */
@@ -62,6 +65,8 @@
       clienterrors: ["클라이언트 오류", "Client errors", ""],
       servererrors: ["서버 오류", "Server errors", ""],
       serviceapilatency: ["서비스 응답 시간", "Service response time", "ms"],
+      averageresponsetime: ["평균 응답 시간", "Average response time", "ms"],
+      http5xx: ["서버 오류 응답", "Server error responses", ""],
     };
     function fdaiMetricReading(code, value) {
       const unit = FDAI_METRICS[code.toLowerCase()]?.[2] || "";
@@ -78,6 +83,8 @@
         [/^(\S+) reaches ([\d.]+)% in (\d+) hours?$/, (m) => [`약 ${m[3]}시간 뒤 ${metric(m[1])[0]} ${m[2]}% 예상`, `${metric(m[1])[1]} expected to reach ${m[2]}% in about ${hours(m[3])}`]],
         [/^(\S+) doubles in about (\d+) hours?$/, (m) => [`약 ${m[2]}시간 뒤 ${metric(m[1])[0]} 두 배 예상`, `${metric(m[1])[1]} expected to double in about ${hours(m[2])}`]],
         [/^(\S+) stayed below ([\d.]+)% while cost rose$/, (m) => [`비용이 늘었는데 ${metric(m[1])[0]} ${m[2]}% 미만`, `${metric(m[1])[1]} stayed below ${m[2]}% while the cost rose`]],
+        [/^(\S+) is at a critical level(?:: (-?[\d.]+))?$/, (m) => (m[2] ? [`${metric(m[1])[0]} ${fdaiMetricReading(m[1], m[2])}, 위험 수준`, `${metric(m[1])[1]} ${fdaiMetricReading(m[1], m[2])}, a critical level`] : [`${metric(m[1])[0]} 위험 수준`, `${metric(m[1])[1]} at a critical level`])],
+        [/^(.+) cost ([\d.]+) USD, usually ([\d.]+)(?:\. Below the alert minimum of ([\d.]+) USD a day)?$/, (m) => [`${m[1]} 하루 비용 ${m[2]}달러, 평소 ${m[3]}달러${m[4] ? ` (알림 기준 ${m[4]}달러보다 적음)` : ""}`, `${m[1]} cost ${m[2]} USD a day, usually ${m[3]} USD${m[4] ? ` (below the alert minimum of ${m[4]} USD)` : ""}`]],
         [/^(\d+) configuration changes within one hour$/, (m) => [`1시간 안에 설정이 ${m[1]}번 바뀜`, m[0]]],
         [/^Resilience score (\d+) of 100$/, (m) => [`복원력 점수 100점 중 ${m[1]}점`, m[0]]],
         [/^(\d+) of (\d+) verdicts would be different now$/, (m) => [`지난 판단 ${m[2]}건을 다시 확인해 ${m[1]}건이 달라짐`, `${m[1]} of ${m[2]} earlier decisions would be different now`]],

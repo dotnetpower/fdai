@@ -61,7 +61,7 @@
     const imNamedCount = (n) => gcTx(`리소스 ${gcNum(n)}개`, `${gcNum(n)} ${Number(n) === 1 ? "resource" : "resources"}`);
     const imContext = (kind, id) => ({ source_domain: "governance", source_panel: "blast-radius", entity_kind: kind, entity_id: id });
     const imMaps = (id) => gcLinks(
-      { panel: "ontology", label: gcTx("온톨로지 계통에서 보기", "View in the ontology"), href: selBuildUrl("ontology", id) },
+      { panel: "ontology", label: gcTx("연결된 리소스 보기", "See connected resources"), href: selBuildUrl("ontology", id) },
       { panel: "architecture", label: gcTx("시스템 구성도에서 경로 보기", "View in the system map"), href: selBuildUrl("architecture", id) });
     const imAffId = (r) => `blast-aff:${r.id}`;
 
@@ -155,7 +155,7 @@
         facts: [
           ...Object.entries(IM_STEPS).map(([hop, def]) => [`${gcT(def.name)} · ${gcT(def.what)}`, imNum(imCount(data, hop))]),
           [gcTx("영향을 받는 구독", "Subscriptions affected"), subs.length ? imNum(subs.length) : "", gcTx("구독을 알 수 있는 리소스가 없습니다", "No affected resource names its subscription")],
-          [gcTx("위치", "Location"), data.target_location || "", gcTx("이 종류의 리소스는 위치를 보고하지 않을 수 있습니다", "This kind of resource may not report a location")],
+          [gcTx("위치", "Location"), window.FdaiParts.region(data.target_location || ""), gcTx("이 종류의 리소스는 위치를 보고하지 않을 수 있습니다", "This kind of resource may not report a location")],
         ],
         sections: [
           subs.length > 1 ? { title: gcTx("구독별 개수", "Count by subscription"), facts: subs.slice().sort((a, b) => b.count - a.count).slice(0, 10).map((s) => [imSub(s.subscription_id), imNum(s.count)]) } : null,

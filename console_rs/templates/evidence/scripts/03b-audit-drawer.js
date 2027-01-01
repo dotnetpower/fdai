@@ -172,11 +172,11 @@
       var links = [];
       if (w.openSeq) links.push({ label: evTx("감사 기록 #" + w.openSeq + " 보기", "Open audit record #" + w.openSeq), onClick: function () { return openAuditSeq(w.openSeq, true); } });
       if ((w.panel === "hil-queue" || rec.approvalId || rec.cat === "approval") && !off("hil-queue")) {
-        links.push({ label: evTx("승인 대기 보기", "Open approvals"), href: buildPanelItemUrl("hil-queue", rec.approvalId ? "hil:" + rec.approvalId : "") });
+        links.push({ label: evTx("승인 요청 열기", "Open approvals"), href: buildPanelItemUrl("hil-queue", rec.approvalId ? "hil:" + rec.approvalId : hasCorr ? rec.corr : "") });
       }
       if (w.panel === "agents" && !off("agents")) links.push({ label: evTx("에이전트 현황 보기", "Open agents"), href: "/agents" });
       if (rec.incidentNumber && !off("incidents")) links.push({ label: evTx("장애 보기", "Open the incident"), href: buildPanelItemUrl("incidents", "incident:" + rec.incidentNumber) });
-      if (hasCorr && !off("trace")) links.push({ label: evTx("처리 단계 보기", "Show all steps"), onClick: function () { openTraceForCorr(rec.corr); } });
+      if (hasCorr && !off("trace")) links.push({ side: true, label: evTx("처리 단계 보기", "Show all steps"), onClick: function () { openTraceForCorr(rec.corr); } });
       if (hasCorr && !off("rca") && (rec.incidentNumber || /^(?:inc-|incident\.|rca\.)/.test(rec.action) || findRcaCaseForCorr(rec.corr))) {
         links.push({ label: evTx("원인 분석 보기", "Open root cause"), onClick: function () { setAuditDrawerOpen(false); openRcaForCorr(rec.corr); } });
       }

@@ -979,7 +979,7 @@
     "대응 타임라인 확인 후 개입 여부 결정": "Review response timeline to decide intervention",
     "대응 타임라인 확인 후 필요 시 운영 개입 또는 승인 요청 진행":
       "Review response timeline and proceed with intervention or approval if needed",
-    "대화 검색에서 보기 →": "View in Conversation Search →",
+    "대화 검색에서 보기": "View in Conversation Search",
     "데이터 없음": "No data",
     "데이터 없음 (미수집 · 0 대체 금지)": "No data (uncollected · never substitute 0)",
     "데이터 없음 (미측정)": "No data (not measured)",

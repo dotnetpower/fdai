@@ -241,7 +241,7 @@
       const why = runReason(r);
       const steps = [row.next ? opsTx(...row.next) : "", row.stuck ? opsTx("FDAI 서버(Core)가 실행 중인지 확인하세요.", "Check that the FDAI server (Core) is running.") : ""].filter(Boolean);
       const links = [
-        r.state === "awaiting_approval" ? taskLink("hil-queue", opsTx("승인 대기 보기", "Open the approval requests"), "/operations/hil-queue") : null,
+        r.state === "awaiting_approval" ? taskLink("hil-queue", opsTx("승인 요청 열기", "Open the approval request"), r.correlation_id ? `/operations/hil-queue?item=${encodeURIComponent(r.correlation_id)}` : "/operations/hil-queue") : null,
         r.state === "recommended" ? taskLink("rules", opsTx("운영 규칙 화면 열기", "Open the operating rules"), "/governance/rules") : null,
         r.correlation_id ? taskLink("trace", opsTx("실행 추적 보기", "Open the trace"), buildPanelItemUrl("trace", r.correlation_id)) : null,
       ].filter(Boolean);
@@ -524,8 +524,8 @@
       showToast(opsTx("취약점 목록을 최신으로 바꿨습니다.", "The vulnerability list is up to date."));
       TASK_SCREENS["scheduler-runs"].rows?.find?.((row) => row.id === JOB_CVE)?.open(null);
     }
+    const cveSync = () => ({ label: opsTx("지금 동기화", "Synchronise now"), onClick: syncCveFeed });
     const cveLinks = () => [
-      { label: opsTx("지금 동기화", "Synchronise now"), onClick: syncCveFeed },
       taskLink("rules", opsTx("CVE 목록 보기", "Open the CVE list"), "/governance/rules?framework=sec-cves&sec_rt=0"),
       taskLink(JOB_VULNERABILITY_DATA[0], opsTx("받는 간격 바꾸기", "Change how often it runs"), JOB_VULNERABILITY_DATA[1]),
     ].filter(Boolean);
@@ -533,13 +533,18 @@
     function openRegularJob(row, trigger) {
       const r = row.raw;
       const reasons = (Array.isArray(r.reason_codes) ? r.reason_codes : []).map(opsReasonText).filter(Boolean);
-      const links = row.id === JOB_CVE ? cveLinks() : row.link ? [taskLink(row.link[0], opsTx("결과를 쓰는 화면 열기", "Open the screen that uses it"), row.link[1])].filter(Boolean) : [];
       const steps = {
         failed: [opsTx("수집 범위와 권한을 확인하세요.", "Check the collection scope and the permissions.")],
         partial: [opsTx("읽지 못한 대상의 권한과 연결을 확인하세요.", "Check the permissions and the connection of what could not be read.")],
         late: [opsTx("FDAI 서버(Core)가 실행 중인지 확인하세요.", "Check that the FDAI server (Core) is running."), opsTx("일부러 꺼 둔 작업이면 그대로 두어도 됩니다.", "If the job was switched off on purpose, nothing has to be done.")],
       }[row.result] || [];
-      if (steps.length && row.id !== JOB_CVE && !row.planned) links.push(...[taskLink("scope", opsTx("수집 범위와 권한 보기", "Open the collection scope"), "/settings/scope")].filter(Boolean));
+      const links = row.id === JOB_CVE ? [steps.length ? cveSync() : null, ...cveLinks()].filter(Boolean) : row.link ? [taskLink(row.link[0], opsTx("결과를 쓰는 화면 열기", "Open the screen that uses it"), row.link[1])].filter(Boolean) : [];
+      if (steps.length && row.id !== JOB_CVE) {
+        // The screen that uses the result is not where the problem is solved.
+        links.forEach((l) => { l.side = true; });
+        const scope = row.planned ? null : taskLink("scope", opsTx("수집 범위와 권한 보기", "Open the collection scope"), "/settings/scope");
+        if (scope) links.unshift({ ...scope, side: row.result === "late" });
+      }
       return window.FdaiParts.drawer.open({
         id: row.id,
         title: row.name,
@@ -557,13 +562,14 @@
           reasons.length ? [opsTx("이유", "Reason"), reasons.join(", ")] : null,
         ].filter(Boolean),
         sections: [
+          row.id === JOB_CVE && !steps.length ? { title: opsTx("바로 실행", "Run it now"), node: domEl("div", { className: "fp-toolbar" }, window.FdaiParts.button(cveSync())) } : null,
           row.runs.length ? {
             title: opsTx("실행 이력", "Runs"), count: String(row.runs.length),
             list: row.runs.map((run) => ({ name: taskWhen(run.ms), sub: [run.job === JOB_CVE ? "" : run.name, run.say, jobTook(run.took)].filter(Boolean).join(" · "), badge: { text: opsTx(...run.state), tone: run.tone }, onOpen: (node) => run.open(node) })),
           } : null,
           opsDrawerTools({ job_id: row.id, name: row.name, result: row.result, last_run: r.last_run || r.started_at, duration_ms: Number.isFinite(row.took) ? row.took : null, detail: r }, opsTx("정기 작업", "Regular job"), row.name, row.id),
         ].filter(Boolean),
-        next: steps.length || links.length ? { steps, links } : null,
+        next: { text: steps.length ? "" : opsTx("할 일은 없습니다.", "Nothing needs to be done."), steps, links },
         refs: [[opsTx("작업 번호", "Job ID"), row.id], [opsTx("이유 코드", "Reason codes"), (r.reason_codes || []).join(", ")], [opsTx("오류 원문", "Error text"), r.error], [opsTx("대상 원본", "Target ID"), r.resource_ref]],
         context: { source_domain: "operations", source_panel: "scheduler-runs", entity_kind: "workflow", entity_id: row.id },
       }, trigger);
@@ -743,7 +749,7 @@
           Number(r.duration_ms) ? [opsTx("걸린 시간", "Time taken"), jobTook(Number(r.duration_ms))] : null,
         ].filter(Boolean),
         sections: [opsDrawerTools({ id: r.id, title: row.name, status: r.status, result: r.consensus_state, created_at: r.created_at }, row.kind, row.name, row.id)],
-        next: taskOff("agent-activity") ? null : { links: [{ label: opsTx("토론 내용 읽기", "Read the discussion"), href: `/agents/deliberations/${encodeURIComponent(r.id)}` }] },
+        next: taskOff("agent-activity") ? null : { text: r.status === "running" ? opsTx("결론이 날 때까지 기다리세요.", "Wait for the result.") : r.status === "held" || r.status === "aborted" ? opsTx("에이전트들이 무엇 때문에 결론을 내지 못했는지 읽어 보세요.", "Read why the agents reached no result.") : opsTx("할 일은 없습니다.", "Nothing needs to be done."), links: [{ label: opsTx("토론 내용 읽기", "Read the discussion"), href: `/agents/deliberations/${encodeURIComponent(r.id)}` }] },
         refs: [[opsTx("토론 번호", "Discussion ID"), r.id]],
         context: { source_domain: "operations", source_panel: "background-tasks", entity_kind: "workflow", entity_id: r.id },
       }, node);
@@ -950,7 +956,7 @@
           [opsTx("등록 시각", "Registered at"), taskWhen(row.ms)],
         ].filter(Boolean),
         sections: [opsDrawerTools({ definition_id: row.id, name: w.name, version: w.version, lifecycle: w.lifecycle, origin: w.origin }, opsTx("자동화 정의", "Automation"), row.name, row.id)],
-        next: { links: [
+        next: { text: opsTx("할 일은 없습니다.", "Nothing needs to be done."), links: [
           last ? taskLink("processes", opsTx("이전 실행 기록 보기", "Open the old run"), buildPanelItemUrl("processes", last.process_id)) : null,
           taskLink("workflow-builder", opsTx("자동화 만들기 화면 열기", "Open the automation builder"), "/governance/workflow-builder"),
         ].filter(Boolean) },
@@ -1033,7 +1039,7 @@
         id, raw: n, key, old, ms: taskMs(n.observed_at), vram, use, problems, measured, model, local, assess, cves,
         temp: num(n.temperature_c), watt: num(n.power_w), wattMax: num(n.power_limit_w), queue: num(n.queue_depth),
         name: /^GPU-[0-9a-f-]{8,}$/i.test(id) || !id ? model : id,
-        place: local ? opsTx("이 콘솔이 실행되는 컴퓨터", "The computer that runs this console") : [n.resource_group, n.location].filter(Boolean).join(" · "),
+        place: local ? opsTx("이 콘솔이 실행되는 컴퓨터", "The computer that runs this console") : [n.resource_group, window.FdaiParts.region(n.location)].filter(Boolean).join(" · "),
         tone: GPU_STATES[key][0], state: GPU_STATES[key][1], sub: ref, keys: [ref, n.key, n.model],
       };
       row.find = `${row.name} ${model}`;
@@ -1139,7 +1145,7 @@
         ].filter(Boolean),
         next: { steps, links: [
           row.key === "unread" ? { label: opsTx("수집기 연결 방법 보기", "How to connect the collector"), onClick: () => openGpuGuide(row, trigger) } : null,
-          nvidia ? { label: opsTx("드라이버 조회 미리보기", "Preview the driver check"), onClick: () => openGpuPreview(row, trigger) } : null,
+          nvidia ? { label: opsTx("드라이버 조회 미리보기", "Preview the driver check"), side: true, onClick: () => openGpuPreview(row, trigger) } : null,
           nvidia ? taskLink("rules", opsTx("NVIDIA 취약점 목록", "NVIDIA vulnerability list"), cves.governance_cve_url || "/governance/rules?view=security&search=NVIDIA") : null,
         ].filter(Boolean) },
         refs: [["GPU ID", row.id], [opsTx("리소스 원본", "Resource ID"), n.resource_ref]],

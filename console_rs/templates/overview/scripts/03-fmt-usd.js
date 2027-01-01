@@ -641,7 +641,7 @@
       }
 
       function applyLivePanelEmptyState(panelId, reasonText) {
-        const msg = reasonText || "실측 데이터가 수집되지 않았습니다 (0 또는 예제 대체 금지)";
+        const msg = reasonText || "아직 수집된 값이 없습니다";
         const isWait = msg.includes("조회 중") || msg.includes("확인 중");
         const stateLabel = isWait ? "조회 중" : "미측정";
         const globalSubEl = document.getElementById("ovGlobalSubFilter");
@@ -662,7 +662,7 @@
               title: `대시보드 · ${card.querySelector(".kpi-label")?.innerText || ""}`,
               meta: `Live 모드 · ${stateLabel}`,
               facts: `상태|${stateLabel};안내|${msg}`,
-              body: "Live 모드에서는 실측 수집기가 응답하지 않거나 데이터가 비어 있을 때 예제 값이나 0으로 대체하지 않습니다.",
+              body: "값을 모으지 못하면 0이나 예제 값으로 바꾸지 않고 비워 둡니다.",
             });
           });
           renderDashboardTodo(null, msg);

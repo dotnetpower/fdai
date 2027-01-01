@@ -880,7 +880,7 @@
       );
       return {
         eyebrow: "실측 상세",
-        screenRef: "/overview/dashboard?item=kpi:human",
+        screenRef: "/governance/approvals",
         dataSource: "/api/v1/overview/dashboard (Live 실시간)",
         primitives: ["3열 KPI", "0-Nesting 목록", "바로가기"],
         title: "담당자 확인 · 승인 대기 현황",
@@ -998,7 +998,7 @@
     },
     human: {
       eyebrow: "실측 상세",
-      screenRef: "/overview/dashboard?item=kpi:human",
+      screenRef: "/governance/approvals",
       dataSource: "오프라인 표본",
       primitives: ["3열 KPI", "0-Nesting 목록", "바로가기"],
       title: "담당자 확인 · 승인 대기 현황",

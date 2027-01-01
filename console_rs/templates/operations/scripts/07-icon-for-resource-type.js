@@ -631,12 +631,12 @@
           : isRuleConfirmed
           ? [
               { done: true, label: "장애 탐지 및 규칙 미준수 확인", owner: leadActorKo },
-              { done: true, label: "권장 조치안(Dry-Run · az CLI · Terraform) 준비", owner: "조치 가이드" },
-              { done: false, label: liteMode ? "조치 적용 및 상태 다시 확인" : "조치 적용 및 독립 효과 검증", owner: liteMode ? "운영자 · 상태 다시 확인" : "효과 검증기 · 운영 이력" },
+              { done: true, label: "권장 조치안 준비", owner: "조치 가이드" },
+              { done: false, label: liteMode ? "조치 적용 및 상태 다시 확인" : "조치한 뒤 문제가 사라졌는지 확인", owner: liteMode ? "운영자 · 상태 다시 확인" : "FDAI" },
             ]
           : [
               { done: true, label: "장애 목록 반영 확인", owner: leadActorKo },
-              { done: false, label: liteMode ? "조치 적용 및 상태 다시 확인" : "독립 효과 확인 및 종결", owner: liteMode ? "운영자 · 상태 다시 확인" : "효과 검증기 · 운영 이력" },
+              { done: false, label: liteMode ? "조치 적용 및 상태 다시 확인" : "문제가 사라졌는지 확인한 뒤 종결", owner: liteMode ? "운영자 · 상태 다시 확인" : "FDAI" },
             ];
         return {
           id,
@@ -814,6 +814,7 @@
           sevRank: { critical: 0, high: 1, medium: 2 }[sev] ?? 3,
           ttlMin,
           linkedInc: hasRealIncident ? corrId : null,
+          corr: corrId,
         };
         return { ...item, view: opsApprovalView(item) };
       });
@@ -1122,7 +1123,7 @@
           humanTitle,
           finding,
           listHint,
-          resource: `${repoLabel} · ${loc}`,
+          resource: `${vrSource(repoLabel)} · ${loc.replace(/^image\//, "")}`,
           icon: repoLabel === "container-image" ? "/azure-icons/container-registry.svg" : iconForResourceType(it.lang || it.weakness_class || repoLabel, loc),
           exposure,
           expLabel,

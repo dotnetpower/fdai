@@ -681,7 +681,7 @@
           const hasTick = Number.isFinite(tickNum) && tickNum > 0;
           const dAudit = Number(payload.delta_audit || 0);
           const dWm = Number(payload.delta_watermark || 0);
-          const seqTxt = payload.audit_latest_seq != null ? `감사 시퀀스 #${payload.audit_latest_seq}` : "실측 스트림 연결됨";
+          const seqTxt = payload.audit_latest_seq != null ? `감사 시퀀스 #${payload.audit_latest_seq}` : "실시간으로 연결됨";
           const deltaTxt = (dAudit > 0 || dWm > 0)
             ? `감사 +${dAudit}건 · 리소스 저널 +${dWm}건`
             : "신규 이상 없음 (정상 관측 유지)";

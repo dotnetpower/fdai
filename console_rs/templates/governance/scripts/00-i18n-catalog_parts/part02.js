@@ -326,7 +326,7 @@
     "FDAI가 실제로 바꿀 수 있는 일을 정하고, 문제가 생기면 모든 변경을 한 번에 멈춥니다.": "Decide what FDAI may change for real, and stop every change at once when something goes wrong.",
     "긴급 중지": "Emergency stop",
     "새 규칙 초안": "Drafted rules",
-    "같은 신호가 반복되지만 정해진 조치가 없어 만든 초안입니다. 사용할지 결정하세요.": "The same signal keeps appearing but no action is set for it. Decide whether to use each draft.",
+    "같은 신호가 반복됐지만 정해진 조치가 없습니다. 하나씩 열어 조치를 고르거나 버리세요.": "The same signal came back but no action is set for it. Open each one, then choose an action or discard it.",
     "예약된 Python 작업": "Scheduled Python tasks",
     "정한 시각마다 가상 머신에서 Python 작업을 실행하자고 요청합니다. 실행할 때마다 사람이 승인해야 하고, 예약 시각은 UTC입니다.": "At each set time, FDAI asks to run a Python task on a virtual machine. A person must approve every run, and the set times are UTC.",
     "자동화 조치 목록과 상세": "List of automatic actions and details",

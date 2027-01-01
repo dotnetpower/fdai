@@ -607,7 +607,10 @@
         if (work.href) row.href = work.href;
         else {
           row.type = "button";
-          if (work.incident) setDrawerAttrs(row, ovIncidentDrawerAttrs(work.incident));
+          if (work.incident) {
+            row.ovIncident = work.incident;
+            setDrawerAttrs(row, ovIncidentDrawerAttrs(work.incident));
+          }
         }
         const item = createEl("li");
         item.append(row);

@@ -133,7 +133,7 @@
                       badgeText: r.status,
                       badgeTone: r.tone,
                       techFacts: [["전송 ID", r.id]],
-                      footerLinks: [{ label: "대화 검색에서 보기 →", href: buildPanelItemUrl("conversation-search", r.rawConversationId || r.id) }],
+                      footerLinks: [{ label: "대화 검색에서 보기", href: buildPanelItemUrl("conversation-search", r.rawConversationId || r.id) }],
                     }
                   );
                 },

@@ -36,7 +36,7 @@
           ? [`${atKo}${name} 패키지에 알려진 취약점이 있습니다${score}.`, `The ${name} package${atEn} has a known vulnerability${score}.`]
           : [`${atKo}의존성에 알려진 취약점이 있습니다${score}.`, `A dependency${atEn} has a known vulnerability${score}.`];
         const fix = f.fixed
-          ? [`${f.pkg || "이 패키지"} 버전을 ${f.fixed} 이상으로 올리세요.`, `Upgrade ${f.pkg || "the package"} to ${f.fixed} or later.`]
+          ? [`${f.pkg ? `${f.pkg} 패키지를` : "이 패키지를"} ${f.fixed} 이상으로 올리세요.`, `Upgrade ${f.pkg || "the package"} to ${f.fixed} or later.`]
           : ["고친 버전이 수집되지 않았습니다. 취약점 공지에서 고친 버전을 확인하세요.", "No fixed version was collected. Check the advisory for one."];
         return {
           summary: [
@@ -224,8 +224,13 @@
         }],
         next: { steps: [
           opsPair(opsReadAlert({ category: row.category, title: "" }).next),
-          opsTx("'알림 개선 초안 만들기'에서 조건을 바꾼 초안을 검토하세요.", "Review a draft with a different condition under \"Draft an alert improvement\"."),
-        ] },
+          opsTx("같은 알림이 너무 자주 오면 알림을 보내는 조건을 바꾼 초안을 만들어 보세요.", "If it repeats too often, draft a different condition for it."),
+        ], links: [{ label: opsTx("알림 개선 초안 만들기", "Draft an alert improvement"), onClick: () => {
+          window.FdaiParts.drawer.close();
+          const pick = document.getElementById("aqRuleSelect");
+          if (pick && [...pick.options].some((o) => o.value === row.rule)) { pick.value = row.rule; updateAqPreview(); }
+          window.setTimeout(() => document.getElementById("aqDraftCard")?.scrollIntoView({ block: "center" }), 80);
+        } }] },
         refs: [[opsTx("종류 ID", "Kind ID"), row.category]],
         context: { source_domain: "operations", source_panel: "alert-quality", entity_kind: "metric", raw_reason: row.category },
       }, trigger);
@@ -319,6 +324,7 @@
       const recheck = opsTx("고친 뒤 다음 점검에서 판정이 바뀌는지 확인하세요.", "After the fix, check that the next evaluation changes the result.");
       const collect = opsTx("이 리소스의 설정이 수집되고 있는지 확인하세요. 판정이 없다는 것은 문제가 없다는 뜻이 아닙니다.", "Check that the settings of this resource are collected. No result does not mean that nothing is wrong.");
       const fixSteps = (code) => [/^missing_required_tag:/i.test(code || "") ? "" : opsPair(OPS_CHECK_FIRST), opsFixStep(code), recheck].filter(Boolean);
+      const fixLink = cur.rawRuleRef && !window.fdaiIsPanelDisabled?.("rules") ? [{ label: opsTx("고치는 방법 보기", "See how to fix it"), href: ruleFixHref(cur.rawRuleRef) }] : [];
       if (cur.isRuleGroup) {
         const members = Array.isArray(cur.members) ? cur.members : [];
         const bad = members.filter((m) => outcomeOf(m) === "violated");
@@ -346,7 +352,7 @@
             version,
           ].filter(Boolean),
           next: bad.length
-            ? { steps: fixSteps(code) }
+            ? { steps: fixSteps(code), links: fixLink }
             : rest ? { steps: [opsTx("판정하지 못한 리소스의 설정이 수집되고 있는지 확인하세요.", "Check that the settings of the resources that were not judged are collected.")] } : null,
           refs: [[opsTx("규칙 ID", "Rule ID"), cur.rawRuleRef]],
         };
@@ -373,7 +379,7 @@
         ].filter(Boolean),
         next: outcome === "compliant" ? null : {
           steps: outcome === "violated" ? fixSteps(cur.rawReasonCode) : [collect],
-          links: outcome === "violated" ? [{ label: opsTx("관련 장애 찾기", "Find related incidents"), href: buildPanelItemUrl("incidents", cur.resourceLeaf || cur.id) }] : [],
+          links: outcome === "violated" ? [...fixLink, { label: opsTx("관련 장애 찾기", "Find related incidents"), href: buildPanelItemUrl("incidents", cur.resourceLeaf || cur.id) }] : [],
         },
         refs: [[opsTx("규칙 ID", "Rule ID"), cur.rawRuleRef], [opsTx("대상 리소스 ID", "Target resource ID"), cur.rawResourceRef]],
       };
@@ -669,7 +675,7 @@
       const dryRun = opsTx(String(ctx.dry_run_summary || "").trim(), String(ctx.dry_run_summary_en || ctx.dry_run_summary || "").trim()) || (opsApprovalNotes(ctx).map((n) => opsTx(...n)).find((n) => /^(?:미리 실행해 본|The dry run)/.test(n)) || "");
       const guard = (name, said, tone = "live") => ({
         name, sub: said || none, missing: !said, check: !said,
-        badge: said ? { text: tone === "live" ? opsTx("기록됨", "Recorded") : opsTx("주의", "Take care"), tone } : { text: none, tone: "neutral" },
+        badge: said ? { text: tone === "live" ? opsTx("기록됨", "Recorded") : opsTx("주의", "Take care"), tone } : null,
       });
       // A new decision rule touches no resource, so only the record of it matters.
       const touches = kindId !== "rule";
@@ -834,6 +840,26 @@
       return list.length ? { actor, list } : null;
     }
 
+    /**
+     * Read-only commands for an incident of a whole subscription or of one account, or "". Such an incident has no
+     * single resource to show, so the commands read what was done around that time and the rights of the account.
+     */
+    function opsSubscriptionChecks(cur, subId) {
+      const acts = opsIncidentActs(cur.openedSummary);
+      const whole = /^(?:scope-[0-9a-f]+|\/subscriptions\/[^/]+\/?)$/i.test(String(cur.rawResource || ""));
+      if ((!acts && !whole) || !/^[0-9a-f-]{36}$/i.test(subId)) return "";
+      // The name comes from a record. Only a plain account name goes into a command that a person copies.
+      const who = acts && /^[\w.@+#-]+$/.test(acts.actor) ? acts.actor : "";
+      const from = cur.openedMs ? new Date(cur.openedMs - 7200000).toISOString().slice(0, 19) + "Z" : "";
+      const span = from ? ` --start-time ${from}` : " --offset 1d";
+      const shown = `--query "[].{time:eventTimestamp, who:caller, what:operationName.value, on:resourceId}" --output table`;
+      return [
+        who ? opsTx("# 이 계정이 그 무렵부터 한 일", "# What this account did from that time on") : opsTx("# 그 무렵부터 이 구독에서 바뀐 것", "# What changed in this subscription from that time on"),
+        `az monitor activity-log list --subscription "${subId}"${who ? ` --caller "${who}"` : ""}${span} \\\n  ${shown}`,
+        ...(who ? ["", opsTx("# 이 계정이 지금 가진 권한", "# The rights of this account now"), `az role assignment list --subscription "${subId}" --assignee "${who}" --all --output table`] : []),
+      ].join("\n");
+    }
+
     /** An incident in the parts of the detail drawer: summary, target, facts, cause, next step and IDs. */
     function opsIncidentView(cur, { plan, links }) {
       const resolved = cur.tone === "live" && !cur.isReclassified;
@@ -993,7 +1019,7 @@
       const cause = raw.action_kind === "incident.open" && raw.rule_id ? (liveSignalRule(raw.rule_id) ? opsTx(...liveSignalRule(raw.rule_id)) : hRule(raw.rule_id)) : "";
       return {
         title: t.humanTitle || t.title,
-        facts: [cause ? [opsTx("내용", "What was seen"), cause] : lead && t.reason && (incidentRecord || !isAzureRule(raw.rule_id)) && !/^(?:에이전트가 남긴 기록입니다|A record that an agent made)/.test(t.reason) && !/deliberation/.test(raw.action_kind) ? [opsTx("내용", "What was seen"), t.reason] : null, ["대상 리소스", t.targetHuman || t.target], raw.severity ? ["심각도", hSev(raw.severity)] : null, sub, time],
+        facts: [cause ? [opsTx("찾은 문제", "Problem"), cause] : lead && t.reason && (incidentRecord || !isAzureRule(raw.rule_id)) && !/^(?:에이전트가 남긴 기록입니다|A record that an agent made)/.test(t.reason) && !/deliberation/.test(raw.action_kind) ? [opsTx("확인한 것", "What was seen"), t.reason] : null, ["대상 리소스", t.targetHuman || t.target], raw.severity ? ["심각도", hSev(raw.severity)] : null, sub, time],
         summary: lead || t.reason || "",
       };
     }

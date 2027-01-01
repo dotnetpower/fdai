@@ -201,6 +201,17 @@ html[data-first-read] .fp-figure-value.is-unmeasured { width: 72px; height: 22px
 
 /* 10. Detail drawer: the block styles come from the drawer kit; only the steps and buttons are added here */
 button.fp-item-btn { display: block; width: 100%; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+/* The step stands out from everything that is only to read. Without a step it is one quiet line. */
+.ov-dr-rich > .ov-dr-section.is-next { margin: 4px 0 16px; padding: 12px 14px 14px; border: 1px solid transparent; border-radius: 8px; background: var(--sig-live-soft); }
+.ov-dr-rich > .ov-dr-section.is-next:first-child { margin-top: 0; }
+.ov-dr-rich > .ov-dr-section.is-next + .ov-dr-section { border-top: 0; padding-top: 0; }
+.ov-dr-section.is-next .ov-dr-sec-title { color: var(--sig-live-text); }
+.ov-dr-section.is-next .ov-dr-text, .ov-dr-section.is-next .ov-dr-steps { color: var(--cs-text); font-size: var(--fp-text-row); line-height: 1.6; word-break: keep-all; }
+.ov-dr-section.is-next .ov-dr-actions { margin: 6px 0 0; align-items: flex-start; }
+.ov-dr-section.is-next .ov-dr-action.is-primary { width: auto; max-width: 100%; min-height: 36px; padding: 6px 14px; background: var(--sig-live-text); color: var(--cs-card); font-weight: 600; }
+.ov-dr-section.is-next .ov-dr-action.is-primary:hover { background: color-mix(in srgb, var(--sig-live-text) 88%, var(--cs-text)); }
+.ov-dr-section.is-next .ov-dr-action.is-primary::after { color: inherit; opacity: 1; }
+.ov-dr-section.is-next .ov-dr-action.is-primary:focus-visible { outline: 2px solid var(--sig-live-text); outline-offset: 2px; }
 .fp-flow { list-style: none; margin: 0; padding: 0; }
 .fp-flow > li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 4px 0 8px 20px; }
 .fp-flow > li::before { content: ""; position: absolute; top: 9px; left: 4px; z-index: 1; width: 8px; height: 8px; border: 1.5px solid var(--cs-text-soft); border-radius: 50%; background: var(--cs-card); }
@@ -208,6 +219,9 @@ button.fp-item-btn { display: block; width: 100%; border: 0; background: none; f
 .fp-flow > .is-current::before { border-color: var(--sig-auto); background: var(--sig-auto); }
 .fp-flow strong { font-size: var(--fp-text-body); font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
 .fp-flow > .is-current strong { font-weight: 700; }
+.fp-flow-open { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; text-decoration: underline; text-decoration-color: var(--cs-hairline-strong); text-underline-offset: 3px; }
+.fp-flow-open:hover { text-decoration-color: currentColor; }
+.fp-flow-open:focus-visible { outline: 2px solid var(--sig-auto); outline-offset: 2px; }
 .fp-flow small { grid-column: 1; color: var(--cs-text-soft); font-size: var(--fp-text-meta); line-height: 1.45; overflow-wrap: anywhere; }
 .fp-flow time { grid-column: 2; grid-row: 1; color: var(--cs-text-soft); font-size: var(--fp-text-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
 

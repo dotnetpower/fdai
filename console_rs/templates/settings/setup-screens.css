@@ -76,7 +76,6 @@
 }
 
 /* Outside connections and the operation log */
-.sl-setup > .cs-subtabs { width: fit-content; max-width: 100%; overflow-x: auto; }
 .sl-setup .cs-subtabs button { font-family: inherit; }
 .sl-setup [data-diag-panel][hidden], .sl-setup [data-env-panel][hidden] { display: none; }
 .sl-diag-tab-badge { margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--sig-sec-soft); color: var(--sig-sec-text); font-size: var(--fp-text-meta); }
@@ -99,3 +98,4 @@
 .sl-health-record label { display: grid; gap: 4px; color: var(--cs-text-soft, inherit); }
 .sl-health-record label[hidden], .sl-health-record p:empty { display: none; }
 .sl-health-record p { margin: 0; }
+.sl-setup .settings-group > .card-head .insp-title { margin: 0; font-size: var(--fp-text-title); }

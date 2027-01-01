@@ -89,7 +89,7 @@
 
       const ovCtrlLinkTo = (kind) => ({
         audit: { label: ovCtrlTx("운영 이력에서 상세 확인", "See the audit record"), href: "/evidence/audit" },
-        queue: ovPanelOff("hil-queue") ? null : { label: ovCtrlTx("승인 대기열 열기", "Open the approval queue"), href: "/operations/hil-queue" },
+        queue: ovPanelOff("hil-queue") ? null : { label: ovCtrlTx("승인 요청 열기", "Open the approval requests"), href: "/operations/hil-queue" },
         rules: { label: ovCtrlTx("운영 규칙 정책에서 기준 확인", "See the rule in the rule catalog"), href: "/governance/rules" },
         resources: { label: ovCtrlTx("리소스 목록 열기", "Open the resources"), href: "/overview/resources" },
         cost: { label: ovCtrlTx("비용 거버넌스 열기", "Open cost governance"), href: "/overview/cost-governance?tab=outcomes" },
@@ -154,16 +154,16 @@
           waiting: () => ({
             title: ovCtrlTx("승인 대기", "Waiting for approval"),
             badge: [ovCtrlCount(wait.queued) || none, wait.queued ? "human" : "neutral"],
-            summary: wait.queued === null ? ovCtrlTx("승인 대기열을 읽지 못해 몇 건인지 알 수 없습니다.", "The approval queue could not be read, so the number is not known.")
+            summary: wait.queued === null ? ovCtrlTx("승인 요청을 읽지 못해 몇 건인지 알 수 없습니다.", "The approval queue could not be read, so the number is not known.")
               : !wait.all && !wait.queued ? ovCtrlTx("승인을 기다리는 조치가 없습니다.", "Nothing waits for approval.")
-              : ovCtrlTx(`승인 대기열에 ${fmtNum(wait.queued)}건이 있습니다. 한 번에 너무 많이 묻지 않도록 나머지는 차례를 기다립니다.`, `${fmtNum(wait.queued)} requests are in the approval queue. The others wait for their turn, so that you are not asked too much at once.`),
+              : ovCtrlTx(`승인을 기다리는 요청이 ${fmtNum(wait.queued)}건 있습니다. 한 번에 너무 많이 묻지 않도록 나머지는 차례를 기다립니다.`, `${fmtNum(wait.queued)} requests are in the approval queue. The others wait for their turn, so that you are not asked too much at once.`),
             facts: [
               [ovCtrlTx("대기열에 있는 요청", "In the queue"), ovCtrlCount(wait.queued)],
               [ovCtrlTx("차례를 기다리는 조치", "Waiting for their turn"), wait.all === null || wait.queued === null ? null : ovCtrlCount(Math.max(0, wait.all - wait.queued))],
               [ovCtrlTx("답 없이 기한 지남", "Expired without an answer"), ovCtrlCount(sig.hil_timeout_total)],
             ],
             sections: (p.waiting_by_action || []).length ? [{ title: ovCtrlTx("조치 종류별", "By kind of change"), count: ovCtrlCount(wait.all), list: ovCtrlActionRows(p.waiting_by_action) }] : [],
-            next: wait.queued ? { text: ovCtrlTx("승인 대기열에서 급한 요청부터 결정하세요.", "Decide on the urgent requests first."), links: [ovCtrlLinkTo("queue")].filter(Boolean) } : null,
+            next: wait.queued ? { text: ovCtrlTx("급한 요청부터 승인하거나 거절하세요.", "Decide on the urgent requests first."), links: [ovCtrlLinkTo("queue")].filter(Boolean) } : null,
           }),
           missing: () => {
             const left = data.undo?.missing_by_action || [];

@@ -224,7 +224,7 @@ test("the incident and chart point drawer has no Korean left in English mode", (
     "같은 규칙을 위반한 다른 리소스 (전체 위반 9개 중 일부)",
     "차트 구간에서 4번 감지됨 (11:03:22, 10:03:20, 09:03:19 …)",
     "이 규칙으로 평가한 리소스 2개",
-    "관찰 전용: FDAI가 설정을 직접 바꾸지 않습니다.",
+    "승인 요청 화면 열기",
   ]) assert.doesNotMatch(i18n.translate(ko), HANGUL, `${ko} => ${i18n.translate(ko)}`);
   assert.equal(i18n.translate("최근 감지 · AKS 비공개 클러스터 구성 기준 미준수 · aks-lab"), "Latest: AKS private cluster not met · aks-lab");
 });

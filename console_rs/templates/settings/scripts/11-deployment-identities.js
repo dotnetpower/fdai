@@ -12,6 +12,7 @@
   const byId = (id) => document.getElementById(id);
   const list = (v) => (Array.isArray(v) ? v : []);
   const FEW = 10;
+  const COLUMNS = 6;
   const state = { mode: "live", category: "all", statusFilter: "all", subscriptionId: "all", query: "", payload: null, error: null, all: false, abort: null };
   const isEn = () => (document.documentElement.lang || "").toLowerCase().startsWith("en");
   const badge = (s) => P.parts().badge(s.text, s.tone);
@@ -85,6 +86,20 @@
   // The update agent changes FDAI itself, never what FDAI watches.
   const canChange = (item) => (item.identity_kind === "none" ? t("없음", "None") : item.entry_id === "installed-agent" ? t("FDAI만 변경", "Only FDAI itself") : item.allows_target_write ? t("승인 후 가능", "After approval") : t("읽기만", "Read only"));
 
+  /* ---------- Real accounts ---------- */
+
+  // One entry for each managed identity that exists in Azure. The design tells what it is for.
+  const accountsOf = (items) => items.flatMap((item) => list(item.observed_instances).map((i) => ({ item, i, id: list(item.observed_instances).length > 1 ? `${item.id}|${low(i.principal_id || i.name)}` : item.id })));
+  const low = (v) => String(v || "").toLowerCase();
+  const subscriptionName = (ref) => window.fdaiSubscriptionName?.(ref) || "";
+  const refOf = (i) => i.resource_id || i.subscription_id || "";
+  const placeOf = (i) => subscriptionName(refOf(i)) || subscriptionName(i.subscription_id);
+  // The Azure portal opens the account itself. Its menu "Azure role assignments" lists every permission.
+  const portalOf = (i) => P.parts().portal(i.resource_id, "overview", P.data("iam")?.data?.self?.principal?.tenant_id);
+  const PORTAL = () => t("Azure Portal에서 권한 확인", "Check the permissions in the Azure portal");
+  const PORTAL_HINT = () => t("열린 화면의 왼쪽 메뉴에서 'Azure 역할 할당'을 누르면 이 계정의 모든 권한이 나옵니다.", "On the page that opens, “Azure role assignments” in the left menu lists every permission of this account.");
+  const ICON = () => window.fdaiResolveAzureIcon?.("managed-identity", "", "") || "";
+
   /* ---------- Permissions to give or take back ---------- */
 
   const gaps = () => window.fdaiAccessGaps;
@@ -115,9 +130,9 @@
   }
 
   // The permissions of one account that can be changed, for its drawer.
-  function gapsOf(item) {
+  function gapsOf(instances) {
     const data = gaps()?.state().data;
-    const ids = new Set(list(item.observed_instances).map((i) => String(i.principal_id || "").toLowerCase()));
+    const ids = new Set(instances.map((i) => low(i.principal_id)));
     return [...list(data?.missing), ...list(data?.removable)].filter((r) => list(r.parts).some((p) => ids.has(String(p.principal).toLowerCase())));
   }
 
@@ -127,13 +142,13 @@
 
   function drawFigures() {
     const d = state.payload, sum = d?.summary || {}, wait = !d && !state.error;
-    const verdict = { PASS: t("가능", "Ready"), WARN: t("보완 권장", "Improve first"), BLOCK: t("보류 권장", "Hold") }[d?.readiness_verdict] || "";
     const alerts = d && measured() ? sum.alert_identities_count ?? alertsOf(d) : null;
+    const inUse = d && measured() ? sum.observed_fdai_mi_count ?? accountsOf(list(d.identities)).length : null;
     const strange = d && measured() ? Number(sum.unmatched_high_priv_count || 0) : null;
     const used = sum.max_subscription_role_assignments ?? sum.total_subscription_role_assignments;
     P.figures("slIamIdFigures", [
-      { label: t("운영 배포", "Production deployment"), loading: wait, value: verdict, alert: d?.readiness_verdict === "BLOCK" || d?.readiness_verdict === "WARN", note: d && d.posture_score_100 != null && verdict ? t(`안전 점수 100점 중 ${d.posture_score_100}점`, `Safety score ${d.posture_score_100} of 100`) : "" },
-      { label: t("확인할 FDAI 계정", "FDAI accounts to check"), loading: wait, value: alerts ?? "", unit: t("개", ""), alert: alerts > 0, note: alerts == null ? "" : t(`설계한 계정 ${num(sum.total_manifest_identities ?? 0)}개 중`, `of ${num(sum.total_manifest_identities ?? 0)} planned accounts`) },
+      { label: t("Azure에 있는 계정", "Accounts in Azure"), loading: wait, value: inUse ?? "", unit: t("개", ""), note: inUse == null ? "" : t(`구독 ${num(list(sum.distinct_subscriptions).length)}개`, `in ${num(list(sum.distinct_subscriptions).length)} subscriptions`) },
+      { label: t("확인할 계정", "Accounts to check"), loading: wait, value: alerts ?? "", unit: t("개", ""), alert: alerts > 0, note: alerts == null ? "" : alerts ? t("권한이 설계와 다름", "Permissions differ from the design") : t("모두 설계와 같음", "All match the design") },
       { label: t("권한이 큰 미등록 관리 ID", "Unknown identities with wide permissions"), loading: wait, value: strange ?? "", unit: t("개", ""), alert: strange > 0, note: strange == null ? "" : strange ? t("설계에 없는데 변경 권한이 있음", "They can change resources but are not in the design") : t("없음", "None") },
       { label: t("역할 할당", "Role assignments"), loading: wait, value: measured() && used != null ? num(used) : "", alert: Number(sum.role_assignment_utilization_pct) >= 80, note: measured() && used != null ? [t(`구독 한도 ${num(sum.role_assignment_limit ?? 4000)}개 중 가장 많은 구독`, `Fullest subscription, limit ${num(sum.role_assignment_limit ?? 4000)}`), sum.role_assignments_truncated ? t("일부만 읽음", "read in part") : ""].filter(Boolean).join(" · ") : "" },
     ]);
@@ -157,7 +172,10 @@
     if (!box) return;
     const d = state.payload;
     const at = d?.evidence_freshness?.last_synced_at_utc;
-    setText("slIamIdFreshnessBadge", at ? t(`${P.when(at)} 기준`, `As of ${P.when(at)}`) : "");
+    const bad = list(d?.security_invariants).filter((inv) => inv.status === "fail" || inv.status === "warn").length;
+    setText("slIamIdFreshnessBadge", !d ? "" : [!measured() ? t("미측정", "Not measured") : bad ? t(`확인할 것 ${num(bad)}개`, `${num(bad)} to check`) : t("모두 정상", "All OK"), d.posture_score_100 != null && measured() ? t(`안전 점수 ${d.posture_score_100}/100`, `Safety score ${d.posture_score_100}/100`) : "", at ? t(`${P.when(at)} 기준`, `As of ${P.when(at)}`) : ""].filter(Boolean).join(" · "));
+    const fold = byId("slIamIdReadinessCard");
+    if (fold && bad && !state.checksOpened) { state.checksOpened = true; fold.open = true; }
     if (!d) return void box.replaceChildren(state.error ? P.parts().failure(state.error, () => hydrate()) : P.parts().loading(3));
     const order = { fail: 0, warn: 1, pass: 3 };
     const rows = list(d.security_invariants).slice().sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2));
@@ -174,48 +192,85 @@
       .map(([item]) => item);
   }
 
+  function accountCell(name, small, icon) {
+    const box = el("span", "sl-two-line sl-account", P.parts().resource({ name, icon }));
+    if (small) box.append(el("small", "", small));
+    return el("td", "", box);
+  }
+
+  function accountRow({ item, i, id }) {
+    const roles = roleNames(i.roles).map(roleName), href = portalOf(i);
+    const tr = el("tr", "sl-selectable");
+    tr.setAttribute("data-sl-item-id", `iam-identity:${id}`);
+    tr.setAttribute("data-iam-identity-id", item.id);
+    tr.tabIndex = 0;
+    const place = el("td", "", el("span", "sl-two-line", el("span", "", placeOf(i) || t("구독 이름 확인 안 됨", "Subscription not known")), el("small", "", i.resource_group || "")));
+    const has = el("td", "", el("span", "sl-two-line", el("span", "", roles.length ? t(`역할 ${roles.length}개`, `${roles.length} ${roles.length === 1 ? "role" : "roles"}`) : t("없음", "None")), el("small", "", roles.length > 2 ? t(`${roles.slice(0, 2).join(", ")} 외 ${roles.length - 2}개`, `${roles.slice(0, 2).join(", ")} and ${roles.length - 2} more`) : roles.join(", "))));
+    has.title = roles.join(", ");
+    const portal = href ? P.parts().button({ label: "Azure Portal", href, hint: PORTAL_HINT() }) : "-";
+    if (href) {
+      portal.classList.add("cs-btn-sm");
+      portal.target = "_blank";
+      portal.rel = "noopener noreferrer";
+      portal.setAttribute("aria-label", t(`${i.name}의 권한을 Azure Portal에서 확인`, `Check the permissions of ${i.name} in the Azure portal`));
+    }
+    const change = el("td", "cell-muted", canChange(item));
+    change.dataset.label = t("변경 권한", "Can change");
+    tr.append(accountCell(i.name, nameOf(item), ICON()), place, change, has, el("td", "", badge(statusOf(item.verification_status))), el("td", "", portal));
+    return tr;
+  }
+
+  // Before the deployment there is no account yet, so the design stands in the list.
+  function designRow(item) {
+    const needed = roleNames(item.expected_roles);
+    const tr = el("tr", "sl-selectable");
+    tr.setAttribute("data-sl-item-id", `iam-identity:${item.id}`);
+    tr.setAttribute("data-iam-identity-id", item.id);
+    tr.tabIndex = 0;
+    tr.append(accountCell(nameOf(item), item.name_pattern, ICON()), el("td", "cell-muted", categoryName(item.category)), el("td", "cell-muted", canChange(item)), el("td", "", needed.length ? t(`${needed.length}개 필요`, `${needed.length} needed`) : t("없음", "None")), el("td", "", badge(statusOf(item.verification_status))), el("td", "", "-"));
+    return tr;
+  }
+
   function drawTable() {
     const body = byId("slIamIdentitiesTbody");
     if (!body) return;
     const whole = (node) => {
       const td = el("td", "", node);
-      td.colSpan = 6;
+      td.colSpan = COLUMNS;
       body.replaceChildren(el("tr", "", td));
     };
     const d = state.payload;
     setText("slIamIdTotalCount", "");
+    drawNotDeployed();
     if (!d) return void whole(state.error ? P.parts().failure(state.error, () => hydrate()) : P.parts().loading(3));
-    const rows = shownItems();
+    const items = shownItems(), rows = measured() ? accountsOf(items).map((a) => () => accountRow(a)) : items.map((item) => () => designRow(item));
     setText("slIamIdTotalCount", P.count(rows.length));
     if (!rows.length) return void whole(P.parts().state("empty", { title: t("조건에 맞는 계정이 없습니다", "No account matches") }));
     const shown = state.all || rows.length <= FEW + 2 ? rows : rows.slice(0, FEW);
-    body.replaceChildren(...shown.map((item) => {
-      const needed = roleNames(item.expected_roles), actual = roleNames(item.actual_assignments);
-      const tr = el("tr", "sl-selectable");
-      tr.setAttribute("data-sl-item-id", `iam-identity:${item.id}`);
-      tr.setAttribute("data-iam-identity-id", item.id);
-      tr.tabIndex = 0;
-      const real = item.identity_kind === "none" ? t("필요 없음", "Not needed") : !measured() ? t("미측정", "Not measured") : !item.observed_count ? "-" : P.count(actual.length);
-      const needs = el("td", "cell-num", needed.length ? P.count(needed.length) : t("없음", "None"));
-      needs.title = needed.join(", ");
-      const has = el("td", "cell-num", real);
-      has.title = actual.map(roleName).join(", ");
-      tr.append(
-        el("td", "", el("span", "sl-two-line", el("strong", "", nameOf(item)), el("small", "", [item.name_pattern, item.installation].filter(Boolean).join(" · ")))),
-        el("td", "cell-muted", [categoryName(item.category), list(item.assigned_agents).join(", ")].filter(Boolean).join(" · ")),
-        el("td", "cell-muted", canChange(item)), needs, has,
-        el("td", "", badge(statusOf(item.verification_status))),
-      );
-      return tr;
-    }));
+    body.replaceChildren(...shown.map((make) => make()));
     if (shown.length < rows.length) {
       const more = el("button", "fp-more", t(`모두 보기 (남은 ${rows.length - shown.length}개)`, `Show all (${rows.length - shown.length} more)`));
       more.type = "button";
       more.addEventListener("click", () => { state.all = true; drawTable(); });
       const td = el("td", "sl-more-cell", more);
-      td.colSpan = 6;
+      td.colSpan = COLUMNS;
       body.append(el("tr", "", td));
     }
+  }
+
+  // Planned accounts that do not exist in Azure. They are no problem, so they stay folded.
+  function drawNotDeployed() {
+    const fold = byId("slIamIdPlannedWrap"), box = byId("slIamIdPlannedBody");
+    if (!fold || !box) return;
+    const rows = measured() ? shownItems().filter((item) => !list(item.observed_instances).length) : [];
+    fold.hidden = !rows.length;
+    setText("slIamIdPlannedCount", rows.length ? P.count(rows.length) : "");
+    if (state.statusFilter === "not_deployed" && rows.length) fold.open = true;
+    if (!rows.length) return void box.replaceChildren();
+    box.replaceChildren(P.parts().list(rows.map((item) => {
+      const needed = roleNames(item.expected_roles).length;
+      return { title: nameOf(item), sub: [categoryName(item.category), needed ? t(`배포하면 권한 ${needed}개 부여`, `${needed} permissions on deployment`) : t("권한이 필요 없음", "Needs no permission")].join(" · "), onOpen: (trigger) => openItem(`iam-identity:${low(item.id)}`, trigger) };
+    }), { page: FEW }));
   }
 
   const riskOf = (u) => (u.risk_level === "critical" ? { text: t("큰 권한", "Wide permissions"), tone: "sec" } : u.risk_level === "warning" ? { text: t("확인 필요", "Check"), tone: "sre" } : { text: t("참고", "For information"), tone: "neutral" });
@@ -229,7 +284,7 @@
     wrap.hidden = !rows.length;
     setText("slIamIdUnmatchedMeta", P.count(rows.length));
     if (!rows.length) return void box.replaceChildren();
-    const node = P.parts().list(rows.map((u) => ({ badge: badge(riskOf(u)), title: u.name, sub: list(u.observed_roles).map(roleName).join(", ") || t("역할 없음", "No role"), end: u.resource_group || "", onOpen: (trigger) => openItem(`iam-unmatched:${strangeKey(u)}`, trigger) })), { page: FEW });
+    const node = P.parts().list(rows.map((u) => ({ badge: badge(riskOf(u)), title: u.name, sub: list(u.observed_roles).map(roleName).join(", ") || t("역할 없음", "No role"), end: [u.resource_group, subscriptionName(u.subscription_id)].filter(Boolean).join(" · "), onOpen: (trigger) => openItem(`iam-unmatched:${strangeKey(u)}`, trigger) })), { page: FEW });
     box.replaceChildren(node);
   }
 
@@ -247,7 +302,7 @@
         tr.setAttribute("aria-selected", String(on));
         const bad = [[r.over_privileged_identities, t("금지된 권한", "forbidden")], [r.missing_role_identities, t("권한 없음", "missing")], [r.scope_escalated_identities, t("넓은 범위", "too wide")], [r.unmatched_high_priv_count, t("미등록 큰 권한", "unknown and wide")]].filter(([n]) => n).map(([n, word]) => `${word} ${num(n)}`);
         const quota = { text: `${num(r.role_assignment_count ?? 0)} / ${num(r.role_assignment_limit ?? 4000)}`, tone: r.quota_status === "critical" ? "sec" : r.quota_status === "warning" ? "sre" : "neutral" };
-        tr.append(el("td", "cell-mono", r.subscription_id), el("td", "cell-num", num(r.observed_mi_count ?? 0)), el("td", "", badge(quota)), el("td", "cell-muted", bad.length ? bad.join(" · ") : t("확인할 것 없음", "Nothing to check")));
+        tr.append(el("td", "", subscriptionName(r.subscription_id) || r.subscription_id), el("td", "cell-num", num(r.observed_mi_count ?? 0)), el("td", "", badge(quota)), el("td", "cell-muted", bad.length ? bad.join(" · ") : t("확인할 것 없음", "Nothing to check")));
         return tr;
       }));
     }
@@ -255,7 +310,7 @@
     if (!select) return;
     const ids = list(state.payload?.summary?.distinct_subscriptions);
     const option = (value, label) => Object.assign(el("option", "", label), { value });
-    select.replaceChildren(option("all", t("모든 구독", "All subscriptions")), ...ids.map((id) => option(id, id)));
+    select.replaceChildren(option("all", t("모든 구독", "All subscriptions")), ...ids.map((id) => option(id, subscriptionName(id) || id)));
     select.value = ids.includes(state.subscriptionId) ? state.subscriptionId : "all";
   }
 
@@ -275,7 +330,7 @@
 
   function command(title, text) {
     if (!text) return null;
-    const pre = el("pre", "cs-code-pre", text);
+    const pre = el("pre", "fp-copy-text", text);
     const btn = P.parts().button({ label: t("명령 복사", "Copy the command"), onClick: async () => { const ok = await copyText(text); btn.textContent = ok ? t("복사했습니다", "Copied") : t("복사하지 못했습니다", "Could not copy"); } });
     return { title, node: el("div", "sl-command", pre, btn) };
   }
@@ -301,6 +356,8 @@
       const pending = item.verification_status === "not_deployed" && r.status === "missing_required";
       return {
         name: roleName(r.role_name),
+        granted: !["missing_required", "optional_not_assigned"].includes(r.status),
+        purpose: planned ? (isEn() ? r.purpose_en : r.purpose_ko) : "",
         badge: NOT_USED[r.optional_flag] && r.status === "optional_not_assigned" ? { text: t(...NOT_USED[r.optional_flag]), tone: "neutral" } : pending ? { text: t("배포하면 부여", "Granted on deployment"), tone: "neutral" } : diffOf(r.status),
         sub: [planned ? (isEn() ? r.purpose_en : r.purpose_ko) : "", planned ? t(`설계 ${scopeName(r.expected_scope_kind)}`, `Planned: ${scopeName(r.expected_scope_kind)}`) : "", where ? t(`실제 ${where}`, `Actual: ${where}`) : ""].filter(Boolean).join(" · "),
       };
@@ -311,11 +368,36 @@
   const entraCheck = (instances) => instances.filter((i) => i.principal_id).slice(0, 20)
     .map((i) => `az rest --method get --url "https://graph.microsoft.com/v1.0/roleManagement/directory/roleAssignments?\\$filter=principalId eq '${i.principal_id}'&\\$expand=roleDefinition" --query "value[].roleDefinition.displayName"`).join("\n");
 
-  function describeIdentity(id) {
-    const item = list(state.payload?.identities).find((i) => String(i.id).toLowerCase() === id);
+  // The permissions of an account. One that can be changed opens where an Owner gives it or takes it back.
+  function permissionRows(item, changeable) {
+    const left = [...changeable], sameRole = (r, name) => low(gaps().roleText(r)) === low(name);
+    const edit = (r) => ({ onOpen: (trigger) => gaps().openRow(r, trigger) });
+    const act = (r) => (r.change === "revoke" ? t("눌러서 회수", "Press to take it back") : t("눌러서 처리", "Press to solve it"));
+    const rows = compared(item).flatMap((row) => {
+      const hits = row.granted === false ? left.filter((r) => r.change !== "revoke" && sameRole(r, row.name)) : left.filter((r) => r.change === "revoke" && sameRole(r, row.name));
+      if (!hits.length) return [row];
+      hits.forEach((r) => left.splice(left.indexOf(r), 1));
+      return hits.map((r) => ({ ...row, sub: [hits.length > 1 ? row.purpose : row.sub, hits.length > 1 ? gaps().words(r.place) : "", act(r)].filter(Boolean).join(" · "), ...edit(r) }));
+    });
+    return [...left.map((r) => ({ name: gaps().roleText(r), badge: gaps().badgeOf(r), sub: [gaps().words(r.place), gaps().words(r.effect), act(r)].filter(Boolean).join(" · "), ...edit(r) })), ...rows];
+  }
+
+  // Commands are for an administrator who checks without the portal, so they stay folded.
+  function commandsFold(commands) {
+    const shown = commands.filter(Boolean);
+    if (!shown.length) return null;
+    const fold = el("details", "sl-commands", el("summary", "", t("명령 보기", "Show the commands")), ...shown.map((c) => el("div", "", el("p", "ov-dr-text is-soft", c.title), c.node)));
+    return { title: t("명령으로 확인하기", "Check with commands"), node: fold };
+  }
+
+  function describeIdentity(key) {
+    const [id, principal] = key.split("|");
+    const item = list(state.payload?.identities).find((i) => low(i.id) === id);
     if (!item) return null;
+    const all = list(item.observed_instances);
+    const mine = principal ? all.filter((i) => low(i.principal_id || i.name) === principal) : all;
+    const real = mine.length === 1 ? mine[0] : null;
     const status = statusOf(item.verification_status);
-    const needed = roleNames(item.expected_roles), actual = roleNames(item.actual_assignments);
     const missing = list(item.missing_required_roles), wide = list(item.scope_escalations), extra = list(item.unexpected_roles), bad = list(item.forbidden_hits);
     const problem = [
       bad.length ? t(`금지된 권한이 있습니다: ${roleNames(bad).join(", ")}.`, `It has a forbidden permission: ${roleNames(bad).join(", ")}.`) : "",
@@ -323,38 +405,44 @@
       wide.length ? t(`설계보다 넓은 범위의 권한이 있습니다: ${roleNames(wide).join(", ")}.`, `A permission reaches further than planned: ${roleNames(wide).join(", ")}.`) : "",
       extra.length ? t(`설계에 없는 권한이 있습니다: ${roleNames(extra).map(roleName).join(", ")}.`, `Permissions outside the design: ${roleNames(extra).map(roleName).join(", ")}.`) : "",
     ].filter(Boolean);
-    const instances = list(item.observed_instances);
     // The installer gives these again. A line that starts with # is a note, not a command.
     const repair = String(item.remediation_cli || "").startsWith("#") ? "" : item.remediation_cli;
-    const rows = compared(item), changeable = gapsOf(item);
-    const unread = measured() ? t("구독에서 찾지 못함", "not found in the subscriptions") : t("실제 권한을 읽지 못함", "the real permissions were not read");
+    const changeable = gapsOf(mine), rows = permissionRows(item, changeable);
+    const urgent = changeable.filter((r) => !["console", "optional"].includes(r.reason));
+    const href = real ? portalOf(real) : "";
+    // The link stands above the permissions in every state, because "지금 할 일" has no button when all is well.
+    const portal = href ? P.parts().button({ label: PORTAL(), href }) : null;
+    if (portal) Object.assign(portal, { target: "_blank", rel: "noopener noreferrer" });
+    const what = isEn() ? item.summary_en : item.summary_ko;
     return {
-      title: nameOf(item),
+      title: real ? real.name : nameOf(item),
       badge: status,
-      meta: [categoryName(item.category), list(item.assigned_agents).join(", "), item.installation].filter(Boolean).join(" · "),
-      summary: problem.length ? problem.join(" ") : (isEn() ? item.summary_en : item.summary_ko),
+      meta: [real ? nameOf(item) : "", t("관리 ID", "Managed identity")].filter(Boolean).join(" · "),
+      summary: problem.length ? [problem.join(" "), what] : what,
+      targets: mine.map((i) => ({ name: i.name, icon: ICON(), ref: refOf(i) })),
+      next: status.rank >= 4 ? null
+        : urgent.length === 1 ? { text: gaps().words(urgent[0].effect), links: [{ label: urgent[0].change === "revoke" ? t(`${gaps().roleText(urgent[0])} 권한 회수하기`, `Take back ${gaps().roleText(urgent[0])}`) : t(`${gaps().roleText(urgent[0])} 권한 처리하기`, `Solve ${gaps().roleText(urgent[0])}`), onClick: () => gaps().openRow(urgent[0], byId("slIamIdentitiesTbody")) }] }
+        : urgent.length ? { text: t("아래 권한 목록에서 바꿀 권한을 누르세요. 소유자가 본인의 Azure 로그인으로 처리합니다.", "Press the permission to change in the list below. An Owner does it with their own Azure sign-in.") }
+        : !repair ? { text: t("Hub에서 업데이트를 다시 실행하면 설치 프로그램이 부족한 권한을 다시 확인하고, 주지 못한 권한을 이 화면에 알려 줍니다.", "Run the update in the Hub again. The installer checks the permissions again and lists here what it could not give.") }
+        : { text: t("권한 관리자가 아래 '명령으로 확인하기'의 명령을 검토한 뒤 직접 실행하세요.", "An administrator reviews the command under “Check with commands” and runs it.") },
       facts: [
         [t("변경 권한", "Can change"), canChange(item)],
-        [t("필요한 권한", "Needed"), needed.length ? P.count(needed.length) : t("없음", "None")],
-        [t("실제 권한", "Actual"), item.identity_kind === "none" ? t("필요 없음", "Not needed") : item.observed_count ? P.count(actual.length) : "", unread],
-        [t("찾은 관리 ID", "Identities found"), item.identity_kind === "none" ? t("필요 없음", "Not needed") : measured() ? P.count(item.observed_count || 0) : "", unread],
+        [t("하는 일", "What it does"), categoryName(item.category)],
+        [t("쓰는 에이전트", "Used by"), list(item.assigned_agents).join(", ")],
         [t("가지면 안 되는 역할", "Must not have"), list(item.forbidden_roles).join(", "), t("정하지 않음", "none was set")],
       ],
       sections: [
+        { title: t("Azure에서 확인", "Check in Azure"), text: PORTAL_HINT(), node: portal && el("div", "toolbar-inline", portal), hidden: !portal },
+        { title: t("권한", "Permissions"), count: rows.length || undefined, list: rows, empty: item.identity_kind === "none" ? t("권한이 필요 없습니다.", "It needs no permission.") : t("받은 권한이 없습니다.", "It holds no permission.") },
         { title: t("따로 쓰는 이유", "Why it is separate"), text: isEn() ? item.separation_rationale_en : item.separation_rationale_ko },
-        { title: t("권한 비교", "Permissions compared"), count: rows.length || undefined, list: rows },
-        { title: t("찾은 관리 ID", "Identities found"), count: instances.length || undefined, list: instances.map((i) => ({ name: i.name, sub: [i.resource_group, roleNames(i.roles).map(roleName).join(", "), list(i.roles).some((r) => r.via_group) ? t("읽기 그룹으로 받은 권한 포함", "partly through the reader group") : ""].filter(Boolean).join(" · ") })) },
-        { title: t("콘솔에서 바꿀 수 있는 권한", "Permissions that can be changed here"), count: changeable.length || undefined, list: changeable.map((r) => ({ name: gaps().roleText(r), badge: gaps().badgeOf(r), sub: [gaps().words(r.place), gaps().words(r.effect)].filter(Boolean).join(" · "), onOpen: (trigger) => gaps().openRow(r, trigger) })) },
-        command(t("Azure에서 직접 확인하는 명령", "Command to check it in Azure"), item.verify_cli),
-        command(t("Entra 관리자 역할을 확인하는 명령 (결과가 비어 있어야 정상)", "Command to check administrator roles in Entra (an empty result is right)"), entraCheck(instances)),
-        command(t("고칠 때 쓰는 명령 (검토 후 직접 실행)", "Command to fix it (review it and run it yourself)"), repair),
-      ].filter((s) => s && (s.text || s.node || s.list?.length)),
-      next: status.rank >= 4 ? null : changeable.length
-        ? { text: t("아래 '콘솔에서 바꿀 수 있는 권한'을 누르면 소유자가 본인의 Azure 로그인으로 처리합니다.", "Press a permission under “Permissions that can be changed here”. An Owner changes it with their own Azure sign-in.") }
-        : !repair ? { text: t("Hub에서 업데이트를 다시 실행하면 설치 프로그램이 부족한 권한을 다시 확인하고, 주지 못한 권한을 이 화면에 알려 줍니다.", "Run the update in the Hub again. The installer checks the permissions again and lists here what it could not give.") }
-        : { text: t("권한 관리자가 아래 명령을 검토한 뒤 직접 실행하세요.", "An administrator reviews the command below and runs it.") },
-      refs: [[t("이름 규칙", "Name pattern"), item.name_pattern], [t("Terraform 위치", "Terraform source"), item.terraform_module], [t("켜는 설정", "Setting that turns it on"), item.enable_flag], ...instances.flatMap((i) => [[t(`${i.name} 주체 ID`, `${i.name} principal ID`), i.principal_id], [t(`${i.name} 구독 ID`, `${i.name} subscription ID`), i.subscription_id]])],
-      context: { entity_kind: "setting", actor: item.name_pattern },
+        commandsFold([
+          command(t("이 계정의 권한 보기", "Show the permissions of this account"), item.verify_cli),
+          command(t("Entra 관리자 역할 보기 (결과가 비어 있어야 정상)", "Show administrator roles in Entra (an empty result is right)"), entraCheck(mine)),
+          command(t("고치기 (검토한 뒤 직접 실행)", "Fix it (review it and run it yourself)"), repair),
+        ]),
+      ].filter((s) => s && !s.hidden && (s.text || s.node || s.list?.length || s.empty)),
+      refs: [[t("이름 규칙", "Name pattern"), item.name_pattern], [t("Terraform 위치", "Terraform source"), item.terraform_module], [t("켜는 설정", "Setting that turns it on"), item.enable_flag], ...mine.flatMap((i) => [[t("주체 ID", "Principal ID"), i.principal_id], [t("클라이언트 ID", "Client ID"), i.client_id]])],
+      context: { entity_kind: "setting", actor: real ? real.name : item.name_pattern },
     };
   }
 
@@ -365,11 +453,12 @@
       title: u.name,
       badge: riskOf(u),
       meta: t("설계에 없는 관리 ID", "Managed identity not in the design"),
+      targets: [{ name: u.name, icon: ICON(), ref: refOf(u) }],
       summary: u.risk_level === "critical" ? t("이름은 FDAI 계정처럼 보이지만 설계에 없고, 리소스를 바꿀 수 있는 큰 권한이 있습니다.", "It is named like an FDAI account but is not in the design, and it has wide permissions.") : t("이름은 FDAI 계정처럼 보이지만 설계에 없습니다.", "It is named like an FDAI account but is not in the design."),
-      facts: [[t("역할", "Roles"), list(u.observed_roles).map(roleName).join(", "), t("할당한 역할이 없음", "no role is assigned")], [t("리소스 그룹", "Resource group"), u.resource_group]],
-      sections: [command(t("Azure에서 직접 확인하는 명령", "Command to check it in Azure"), u.verify_cli)].filter(Boolean),
-      next: { steps: [t("누가 만든 관리 ID인지 확인하세요.", "Find out who created it."), t("쓰지 않으면 Azure에서 권한을 회수하거나 지우세요.", "If nobody uses it, remove its permissions or delete it in Azure.")] },
-      refs: [[t("주체 ID", "Principal ID"), u.principal_id], [t("구독 ID", "Subscription ID"), u.subscription_id]],
+      facts: [[t("역할", "Roles"), list(u.observed_roles).map(roleName).join(", "), t("할당한 역할이 없음", "no role is assigned")]],
+      sections: [commandsFold([command(t("이 계정의 권한 보기", "Show the permissions of this account"), u.verify_cli)])].filter(Boolean),
+      next: { steps: [t("누가 만든 관리 ID인지 확인하세요.", "Find out who created it."), t("쓰지 않으면 Azure에서 권한을 회수하거나 지우세요.", "If nobody uses it, remove its permissions or delete it in Azure.")], links: portalOf(u) ? [{ label: PORTAL(), href: portalOf(u) }] : [] },
+      refs: [[t("주체 ID", "Principal ID"), u.principal_id]],
       context: { entity_kind: "azure_resource", actor: u.name },
     };
   }
@@ -453,8 +542,11 @@
     });
     document.querySelector('[data-iam-subtab="iam-identities"]')?.addEventListener("click", () => { if (!state.payload) hydrate(); });
     draw();
+    named();
   }
 
+  // Subscription names can arrive after the accounts.
+  const named = () => window.fdaiSubscriptionsRead?.().then(() => { if (state.payload && P.parts()) draw(); });
   window.fdaiSettingsDeploymentIdentities = { hydrate, describe, redraw: draw };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bindEvents, { once: true });
   else bindEvents();

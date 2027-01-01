@@ -258,7 +258,7 @@
     function owOpen(name, trigger, edit) {
       const row = owRows().find((r) => r.name === name);
       if (!row) return false;
-      const unknown = owUnknown(row);
+      const unknown = owUnknown(row), idle = !unknown.length && row.state !== "none" && row.state !== "solo";
       const say = {
         none: gcTx("맡은 사람이 없습니다.", "Nobody is responsible for it."),
         solo: gcTx(`${row.primary} 님 혼자 맡고 있습니다. 자리에 없을 때 대신할 백업이 없습니다.`, `Only ${row.primary} is responsible. Nobody stands in when they are away.`),
@@ -279,12 +279,15 @@
           row.saved ? [gcTx("저장한 때", "Saved at"), gcWhen(row.saved.updated_at)] : null,
         ].filter(Boolean),
         sections: [
-          { title: row.primary ? gcTx("담당자 매핑 편집", "Change the owner") : gcTx("담당자 지정 · 편집", "Set the owner"), node: owForm([row.name], row, () => owOpen(name)) },
+          { title: row.primary ? gcTx("담당자 바꾸기", "Change the owner") : gcTx("담당자 정하기", "Set the owner"), node: owForm([row.name], row, () => owOpen(name)) },
           { title: gcTx("교대 인수인계", "Shift handover"), node: owHandoverSection(row) },
         ],
         next: {
-          text: row.state === "none" ? gcTx("위에서 담당자를 정하세요.", "Set the owner above.") : unknown.length ? gcTx("이름이 맞는지 확인하고, 다르면 고쳐 저장하세요.", "Check the name and correct it if it is wrong.") : row.state === "solo" ? gcTx("백업 담당자를 정하세요.", "Set a backup.") : gcTx("할 일은 없습니다.", "Nothing needs to be done."),
-          links: gcLinks({ panel: "agent-activity", label: gcTx("작업 이력 보기", "Show its work"), href: Sel.buildUrl("agent-activity", "", { agent: row.name }) }, { panel: "settings-iam", label: gcTx("콘솔 계정 보기", "Show the Console accounts"), href: "/settings/iam" }),
+          text: row.state === "none" ? gcTx("아래에서 담당자를 정하세요.", "Set the owner below.") : unknown.length ? gcTx("이름이 맞는지 확인하고, 다르면 고쳐 저장하세요.", "Check the name and correct it if it is wrong.") : row.state === "solo" ? gcTx("백업 담당자를 정하세요.", "Set a backup.") : gcTx("할 일은 없습니다.", "Nothing needs to be done."),
+          links: [
+            // With an owner in place there is nothing to do. The form to change it stands below.
+            ...(idle ? [] : [{ label: gcTx(row.primary ? "담당자 바꾸기" : "담당자 정하기", row.primary ? "Change the owner" : "Set the owner"), onClick: () => { const box = document.getElementById("hoEditPrimary"); box?.scrollIntoView({ block: "center" }); box?.focus(); } }]),
+            ...gcLinks({ panel: "agent-activity", label: gcTx("작업 이력 보기", "Show its work"), href: Sel.buildUrl("agent-activity", "", { agent: row.name }) }, { panel: "settings-iam", label: gcTx("콘솔 계정 보기", "Show the Console accounts"), href: "/settings/iam" })],
         },
         refs: [[gcTx("에이전트 이름", "Agent name"), row.name], [gcTx("담당자 기록 버전", "Version of the owner record"), owScreen.state.data.revision]],
         context: owContext(row.agent.id),

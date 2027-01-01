@@ -812,7 +812,7 @@
       const step = (n, st, badge, tn, who) => ({ n, st, badge, tone: tn, who });
       const end = OPS_INCIDENT_ENDINGS[ending] || OPS_INCIDENT_ENDINGS.unknown;
       const none = "기록 없음";
-      const verifier = "효과 검증기 · 운영 이력";
+      const verifier = "FDAI";
       const guide = "운영자 · CLI/Terraform";
       const recheck = "상태 다시 확인 · 자동 수집";
       const checked = (n) => (end.verified
@@ -859,7 +859,7 @@
         "장애 요약": "Incident summary", "장애, 리소스 검색": "Search incident or resource",
         "키보드로 옮기기: j/k, ↑/↓, Enter": "Move with the keyboard: j/k, ↑/↓, Enter",
         "브리핑, JSONL 내보내기": "Briefing, JSONL export", "고른 장애 한꺼번에 처리": "Work on the chosen incidents together",
-        "기록 없음": "No record", "검증 기록 없음": "No check recorded", "해결 여부 재확인": "Confirm that it is resolved", "운영자": "Operator",
+        "기록 없음": "No record", "검증 기록 없음": "No check recorded", "해결 여부 재확인": "Confirm that it is resolved", "조치한 뒤 문제가 사라졌는지 확인": "Check after the fix that the problem is gone", "문제가 사라졌는지 확인한 뒤 종결": "Close it once the problem is gone", "권장 조치안 준비": "Recommended fix prepared", "운영자": "Operator",
         "모두 선택": "Select all", "미해결 먼저": "Open first", "조치·승인": "Fix and approval", "해소 재검증": "Re-verify resolution", "권장안 준비": "Proposal ready",
         "긴급 (바로 대응)": "Critical (respond now)", "높음 (먼저 조사)": "High (investigate first)", "보통 (업무 시간에 처리)": "Medium (during working hours)", "낮음 (지켜보기)": "Low (keep an eye on it)",
         "해결 확인": "How it was resolved", "후속 조치": "Follow-up", "■ 3. 해결 확인 및 후속 조치": "■ 3. How It Was Resolved & Follow-Up",

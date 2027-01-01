@@ -589,7 +589,7 @@ fn overview_deeplink_filter_sync_and_canonical_route_invariants() {
         "href: \"/operations/hil-queue\"",
         "href: \"/evidence/audit\"",
         "href: \"/overview/cost-governance\"",
-        "href: \"/operations/code-security\"",
+        "\"code-security\": \"/operations/code-security\"",
         "function normalizeResStatusParam(",
         "function syncResFiltersFromUrl(",
         "function syncResFiltersToUrl(",
@@ -597,7 +597,6 @@ fn overview_deeplink_filter_sync_and_canonical_route_invariants() {
         "unobserved",
         "liveHydratedPanels",
         "fromHydration",
-        "window.fdaiCodeHighlight",
         "window.fdaiOpenChatWithPrompt",
         "id=\"fdaiDrawerTitle\"",
         "id=\"fdaiDrawerMeta\"",
@@ -874,9 +873,9 @@ fn observed_azure_resources_kpi_binds_azure_count_not_total_ontology_rows() {
         "Live pulse must not overwrite the Azure resource KPI with ontology_resources_total"
     );
     assert!(
-        TEMPLATE.contains("Azure 리소스 ${fmtNum(azRes)}개 · 온톨로지 객체 ${fmtNum(data.observed_resources)}개")
-            && TEMPLATE.contains("Azure 리소스 ${fmtNum(azTot)}개 · 온톨로지 객체 ${fmtNum(obsTot)}개"),
-        "Drawer metadata must clearly distinguish Azure resources from total ontology objects"
+        TEMPLATE.contains("const total = num(\"azure_resources\");")
+            && TEMPLATE.contains("title: ovTx(\"관측 중인 Azure 리소스\""),
+        "The drawer of the card must count Azure resources and say so, never the total of ontology objects"
     );
 }
 

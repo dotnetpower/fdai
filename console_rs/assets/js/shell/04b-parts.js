@@ -273,6 +273,33 @@
     window.fdaiSubscriptionsRead = where.load;
     if (document.querySelector(".panel-view")) where.load();
 
+    /* Address in the Azure portal: portal(ref, "overview" | "users"). "users" is "Access control (IAM)". ref is a
+       resource ID, a stored resource ID or a management group. "" when the subscription is not known. */
+    function portal(ref, page = "overview", tenant = "") {
+      const at = `https://portal.azure.com/#@${/^[\w.-]+$/.test(tenant) ? tenant : ""}/resource`, id = String(ref ?? "").trim();
+      if (/^\/providers\/Microsoft\.Management\/managementGroups\/[\w.()-]+$/i.test(id)) return `${at}${id}/${page}`;
+      const sub = where.idOf(id);
+      if (!sub) return "";
+      const rest = id.replace(/^(\/subscriptions\/[^/]+|scope-[^/]+)/i, "").replace(/^\/resource-groups?\//i, "/resourceGroups/");
+      // A part of a resource, such as one secret, has no page of its own.
+      return `${at}/subscriptions/${sub}${rest.replace(/(\/providers\/[^/]+\/[^/]+\/[^/]+)\/.+$/i, "$1")}/${page}`;
+    }
+
+    /* Name of an Azure region as people know it: region("koreacentral"). An unknown code stays as it is. */
+    const REGIONS = {
+      koreacentral: ["한국 중부", "Korea Central"], koreasouth: ["한국 남부", "Korea South"], japaneast: ["일본 동부", "Japan East"], japanwest: ["일본 서부", "Japan West"],
+      eastus: ["미국 동부", "East US"], eastus2: ["미국 동부 2", "East US 2"], westus: ["미국 서부", "West US"], westus2: ["미국 서부 2", "West US 2"], westus3: ["미국 서부 3", "West US 3"],
+      centralus: ["미국 중부", "Central US"], northcentralus: ["미국 중북부", "North Central US"], southcentralus: ["미국 중남부", "South Central US"], westcentralus: ["미국 중서부", "West Central US"],
+      canadacentral: ["캐나다 중부", "Canada Central"], canadaeast: ["캐나다 동부", "Canada East"], brazilsouth: ["브라질 남부", "Brazil South"],
+      northeurope: ["북유럽", "North Europe"], westeurope: ["서유럽", "West Europe"], uksouth: ["영국 남부", "UK South"], ukwest: ["영국 서부", "UK West"], francecentral: ["프랑스 중부", "France Central"],
+      germanywestcentral: ["독일 중서부", "Germany West Central"], swedencentral: ["스웨덴 중부", "Sweden Central"], norwayeast: ["노르웨이 동부", "Norway East"], switzerlandnorth: ["스위스 북부", "Switzerland North"],
+      italynorth: ["이탈리아 북부", "Italy North"], polandcentral: ["폴란드 중부", "Poland Central"], spaincentral: ["스페인 중부", "Spain Central"],
+      southeastasia: ["동남아시아", "Southeast Asia"], eastasia: ["동아시아", "East Asia"], australiaeast: ["호주 동부", "Australia East"], australiasoutheast: ["호주 남동부", "Australia Southeast"],
+      centralindia: ["인도 중부", "Central India"], southindia: ["인도 남부", "South India"], uaenorth: ["아랍에미리트 북부", "UAE North"], southafricanorth: ["남아프리카 북부", "South Africa North"],
+      global: ["지역 구분 없음", "Global"],
+    };
+    const region = (code) => { const key = String(code ?? "").toLowerCase().replace(/\s+/g, ""); return Object.hasOwn(REGIONS, key) ? tx(...REGIONS[key]) : clean(code); };
+
     /* Resource name with its icon: resource({ name, type, icon, ref }) */
     function resource({ name, type, icon, ref }) {
       const src = safeHref(icon) || (typeof window.fdaiResolveAzureIcon === "function" ? safeHref(window.fdaiResolveAzureIcon(type || "", name || "", ref || "")) : "");
@@ -287,7 +314,7 @@
       return box;
     }
 
-    /* List row: row({ badge, title, sub, end, href | onOpen }). badge is a node or null. */
+    /* List row: row({ badge, title, sub, end, href | onOpen }). badge is a node or null, end a text or a node. */
     function row({ badge: mark = null, title, sub, end, href, onOpen }) {
       const safe = safeHref(href);
       const opens = typeof onOpen === "function";
@@ -295,7 +322,7 @@
       if (mark) node.append(el("span", "fp-row-badge", mark));
       const text = el("span", "fp-row-text", el("strong", "", title instanceof Node ? title : clean(title) || tx("이름 없음", "Unnamed")));
       if (clean(sub)) text.append(el("small", "", clean(sub)));
-      node.append(text, el("span", "fp-row-end", clean(end)));
+      node.append(text, el("span", "fp-row-end", end instanceof Node ? end : clean(end)));
       if (opens || safe) {
         const chev = el("i", "fp-chev");
         chev.setAttribute("aria-hidden", "true");
@@ -386,8 +413,11 @@
     }
 
     /* Detail drawer. One reading order for every screen:
-         summary, target, what to do, content, steps so far, related screens, references (closed).
-       What to do comes before the content, so a long list never hides it.
+         summary, the one target, what to do, content, steps so far, related screens, references (closed).
+       What to do comes before the content, and before a list of several targets, so a long list never hides it.
+       Its first link is the button of the step. Beside "nothing to do" and beside a decision at the bottom
+       no link is a button: they all lead to related screens. Mark a first link that does not do the
+       step, such as the raw record, with side: true, so it never becomes the button.
        drawer.open({
          id, title, badge: { text, tone }, meta, summary,
          targets: [{ name, type, icon, sub, href, ref }],   ref: the Azure resource ID. It opens the resource screen
@@ -396,7 +426,7 @@
                            Without it the refs of the list items are used; null leaves the section out.
          facts: [[label, value, why it is missing]] (the first six show, the rest open on request), sections: [{ title, count, link, facts, text, list, node }],
                                                             A list item with a ref says its resource group, and its subscription when the list has several.
-         flow: [{ title, text, time, current }],
+         flow: [{ title, text, time, current, onOpen }],   onOpen: the step opens its own record
          next: { text, steps: [], links: [{ label, href | onClick }] }, or null when nothing has to be done,
          foot: a node that stays at the bottom while the details scroll, such as the buttons of a decision,
          refs: [[label, value]], jump: { label, href }, ask,
@@ -583,7 +613,14 @@
 
       function flowList(steps) {
         return el("ol", "fp-flow", ...steps.filter((s) => clean(s.title)).map((s) => {
-          const li = el("li", s.current ? "is-current" : "", el("strong", "", clean(s.title)));
+          const name = el("strong", "", clean(s.title));
+          if (typeof s.onOpen === "function") {
+            const open = el("button", "fp-flow-open", clean(s.title));
+            open.type = "button";
+            open.addEventListener("click", () => s.onOpen(open));
+            name.replaceChildren(open);
+          }
+          const li = el("li", s.current ? "is-current" : "", name);
           if (s.current) li.setAttribute("aria-current", "step");
           if (clean(s.text)) li.append(el("small", "", clean(s.text)));
           if (clean(s.time)) li.append(el("time", "", clean(s.time)));
@@ -609,15 +646,26 @@
         }));
       }
 
-      // The first link belongs to the step. The others lead to more about the item, at the end.
-      function nextSection(next) {
-        const links = usable(next.links).slice(0, 1);
+      const NOTHING_TO_DO = /할 일[은이] 없습니다|nothing (?:needs to be done|to (?:do|fix))/i;
+      const isIdle = (next) => !(next.steps || []).some(clean) && NOTHING_TO_DO.test(clean(next.text));
+
+      // The button of the step. Beside "nothing to do" or the decision at the bottom, a button would ask
+      // for something else, so every link then leads to more about the item, at the end.
+      const stepLinks = (view) => (!view.next || view.foot || isIdle(view.next) ? [] : usable(view.next.links).slice(0, 1).filter((l) => !l.side));
+
+      function nextSection(next, links) {
         const steps = (next.steps || []).map(clean).filter(Boolean);
         const say = clean(next.text) === steps[0] ? null : text(next.text);
         if (!say && !steps.length && !links.length) return null;
+        const idle = isIdle(next);
         const sec = section(tx("지금 할 일", "What to do now"), { block: "actions" }, say);
+        sec.classList.add(idle ? "is-idle" : "is-next");
         if (steps.length) sec.append(el("ul", "ov-dr-steps", ...steps.map((s) => el("li", "", s))));
-        if (links.length) sec.append(linkRows(links));
+        if (links.length) {
+          const rows = linkRows(links);
+          rows.firstChild.classList.add("is-primary");
+          sec.append(rows);
+        }
         return sec;
       }
 
@@ -689,14 +737,16 @@
         if (summary.length) blocks.push(section(tx("요약", "Summary"), { block: "summary" }, ...summary));
         const targets = (view.targets || []).filter((t) => t && clean(t.name)).map((t) => ({ ...t, href: t.href || resourceHref(t.ref) }));
         const placeRefs = [];
+        const next = view.next === undefined ? null : nextSection(view.next || { text: tx("할 일은 없습니다.", "Nothing needs to be done.") }, stepLinks(view));
+        // One target says what the step is about. A list of them would push the step out of sight.
+        if (next && targets.length !== 1) blocks.push(next);
         if (targets.length) blocks.push(targetSection(targets, placeRefs));
         // Without one target, the resources in the lists say which subscriptions this is about.
         const listed = targets.length ? [] : (view.sections || []).flatMap((s) => (s?.list || []).map((i) => i?.ref)).filter(Boolean);
         // A list of subscriptions says it already.
         const places = view.where !== null && !(listed.length && listed.every(where.isSubscription)) && whereSection(view.where || listed);
         if (places) blocks.push(places);
-        const next = view.next === undefined ? null : nextSection(view.next || { text: tx("할 일은 없습니다.", "Nothing needs to be done.") });
-        if (next) blocks.push(next);
+        if (next && targets.length === 1) blocks.push(next);
         const facts = factGrid(view.facts || [], view.title, refs);
         if (facts) blocks.push(section(tx("내용", "Details"), {}, facts));
         const read = view.checked?.at && [...(facts?.querySelectorAll(".ov-dr-stat") || [])].find((row) => row.firstChild.textContent === view.checked.label);
@@ -714,7 +764,7 @@
         }
         const steps = (view.flow || []).filter((s) => s && clean(s.title));
         if (steps.length) blocks.push(section(tx("처리 과정", "Steps so far"), {}, flowList(steps)));
-        const more = usable(view.next?.links).slice(1);
+        const more = usable(view.next?.links).slice(stepLinks(view).length);
         if (more.length) blocks.push(section(tx("관련 화면", "Related screens"), { block: "links" }, linkRows(more)));
         if (!blocks.length) blocks.push(state("empty", { title: tx("기록된 상세 내용이 없습니다", "No details were recorded") }));
         const tech = references(refs.concat(view.refs || [], placeRefs));
@@ -914,7 +964,7 @@
       return { open, isOpen, close, closeThen, onLink, syncLink, bindRow, freshen };
     })();
 
-    return { tx, badge, severity, button, link, row, list, card, figure, figures, chips, resource, where, state, loading, failure, fetchJson, runBusy, drawer };
+    return { tx, badge, severity, button, link, row, list, card, figure, figures, chips, resource, where, region, state, loading, failure, fetchJson, runBusy, portal, drawer };
   })();
   window.FdaiParts = FdaiParts;
   // </fdai-parts>

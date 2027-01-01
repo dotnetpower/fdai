@@ -205,7 +205,7 @@
     function withAuditWords(rec) {
       var w = evRecordWords({
         kind: rec.action, entry: rec.raw.entry, ruleId: rec.ruleId,
-        target: rec.targetRef && rec.targetRef !== "*.rego" ? evRecordTarget(rec.targetRef, rec.targetLabel) : "",
+        target: rec.targetRef ? evRecordTarget(rec.targetRef, rec.targetLabel) : "",
         actionLabel: rec.actionType ? evNameOf(hzRemediationAction(rec.actionType), rec.actionType) : "",
         watchOnly: rec.mode === "관찰 전용"
       });

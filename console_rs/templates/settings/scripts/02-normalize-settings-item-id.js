@@ -78,9 +78,29 @@
         markSelectedElement(el);
         return true;
       }
+      // A row with its own control is changed where it stands, so a link leads there and opens nothing.
+      const control = settingsRowControl(el);
+      if (control) {
+        window.fdaiV1Selection?.focusItemElement?.(el);
+        control.focus({ preventScroll: true });
+        return true;
+      }
       openSettingsItemDrawer(el, { focus: true, push: false, auto: true, source: "deeplink" });
       return true;
     }
+
+    // The control of a settings row, or null for a row that opens its details.
+    function settingsRowControl(el) {
+      if (!el?.matches?.(".settings-row[data-sl-item-id]:not(.sl-selectable)")) return null;
+      return [...el.querySelectorAll("select, input, [role='switch'], .seg-group button[aria-pressed='true'], .seg-group button.is-active")].find((c) => !c.disabled && c.offsetParent) || null;
+    }
+
+    // A press on the words of a setting leads to its control. It never changes the value by itself.
+    document.addEventListener("click", (ev) => {
+      if (window.getSelection?.().toString().trim()) return;
+      if (ev.target?.closest?.("button, a, input, select, textarea, label, summary, pre, code")) return;
+      settingsRowControl(ev.target?.closest?.(".panel-view .settings-row[data-sl-item-id]"))?.focus();
+    });
 
     // R055: Open floating detail drawer ONLY on genuine inspectable .sl-selectable rows/cards (never ordinary form rows)
     document.addEventListener("click", (ev) => {

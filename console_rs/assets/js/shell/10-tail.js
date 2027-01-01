@@ -286,7 +286,7 @@
         ["compute.container-app-environment|microsoft.app/managedenvironments", "컨테이너 앱 환경", "Container Apps environment"],
         ["managed-certificate", "관리 인증서", "Managed certificate"],
         ["compute.function", "함수 앱", "Function app"],
-        ["compute.web-app", "웹 앱", "Web app"],
+        ["compute.web-app|microsoft.web/sites", "App Service 앱", "App Service app"],
         ["app-service-plan|microsoft.web/serverfarms", "App Service 요금제", "App Service plan"],
         ["kubernetes-cluster|microsoft.containerservice/managedclusters", "Kubernetes 클러스터 (AKS)", "Kubernetes cluster (AKS)"],
         ["kubernetes-node-pool|microsoft.containerservice/managedclusters/agentpools", "AKS 노드 풀", "AKS node pool"],

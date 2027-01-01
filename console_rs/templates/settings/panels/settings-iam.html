@@ -1,7 +1,6 @@
 <section class="panel-view" data-parts data-panel-id="settings-iam" data-hub-root="settings-iam" data-panel-title="사용자 · 권한" data-panel-summary="사람과 에이전트의 역할, 권한 요청, 담당자, Azure 권한" hidden>
 <div class="settings-body sl-body-wide sl-setup sl-people">
 <p class="sl-notice" id="slIamBadge" role="status" data-i18n-skip hidden></p>
-<div id="slIamFigures" data-i18n-skip></div>
 <div class="sl-tabs-row">
 <div class="cs-subtabs" role="tablist" aria-label="사용자와 권한 나누어 보기" id="slIamSubtabs">
 <button type="button" role="tab" class="cs-subtab is-active" aria-selected="true" aria-controls="slIamPanel-actors" data-iam-subtab="iam-actors"><span data-i18n-en="People and roles">사용자와 역할</span></button>
@@ -20,6 +19,7 @@
 </details>
 </div>
 <div id="slIamPanel-actors" role="tabpanel" data-iam-subpanel="iam-actors" class="fp-stack">
+<div id="slIamFigures" data-i18n-skip></div>
 <section class="fp-card" id="slIamAssignUserCard" hidden>
 <div class="fp-card-head">
 <h3 data-i18n-en="Give a role">역할 부여</h3>
@@ -522,24 +522,6 @@ vm_forensic_inspection_mode    = "off"</pre>
 </div>
 <div id="slIamIdExtraBody" data-i18n-skip></div>
 </section>
-<section class="fp-card" id="slIamIdReadinessCard">
-<div class="fp-card-head">
-<h3 data-i18n-en="Permission safety checks">권한 안전 점검</h3>
-<span class="fp-count" id="slIamIdFreshnessBadge" data-i18n-skip></span>
-<div class="sl-card-tools">
-<button type="button" class="cs-btn cs-btn-sm" id="slIamIdRefreshBtn" data-action-surface="none" data-i18n-en="Check again">다시 확인</button>
-<details class="sl-tools">
-<summary class="cs-btn is-quiet" data-i18n-en="More">더 보기</summary>
-<div class="sl-tools-menu">
-<button type="button" class="cs-btn is-quiet" id="slIamIdExportCsvBtn" data-action-surface="download" data-i18n-en="Save as CSV">CSV로 저장</button>
-<button type="button" class="cs-btn is-quiet" id="slIamIdExportJsonBtn" data-action-surface="download" data-i18n-en="Save as JSON">JSON으로 저장</button>
-<button type="button" class="cs-btn is-quiet" id="slIamIdCopyDigestBtn" data-action-surface="none" data-i18n-en="Copy the audit checksum">감사용 확인값 복사</button>
-</div>
-</details>
-</div>
-</div>
-<div id="slIamIdInvariantsGrid" data-i18n-skip></div>
-</section>
 <section class="fp-card" id="slIamIdentitiesSection">
 <div class="fp-card-head">
 <h3 id="slIamIdTitle" data-i18n-en="Azure accounts that FDAI uses">FDAI가 쓰는 Azure 계정</h3>
@@ -553,6 +535,15 @@ vm_forensic_inspection_mode    = "off"</pre>
 <option value="live" selected data-i18n-en="Compare with real permissions">실제 권한과 비교</option>
 <option value="blueprint" data-i18n-en="Only the design before deployment">배포 전 설계만 보기</option>
 </select>
+<button type="button" class="cs-btn cs-btn-sm" id="slIamIdRefreshBtn" data-action-surface="none" data-i18n-en="Check again">다시 확인</button>
+<details class="sl-tools">
+<summary class="cs-btn is-quiet" data-i18n-en="More">더 보기</summary>
+<div class="sl-tools-menu">
+<button type="button" class="cs-btn is-quiet" id="slIamIdExportCsvBtn" data-action-surface="download" data-i18n-en="Save as CSV">CSV로 저장</button>
+<button type="button" class="cs-btn is-quiet" id="slIamIdExportJsonBtn" data-action-surface="download" data-i18n-en="Save as JSON">JSON으로 저장</button>
+<button type="button" class="cs-btn is-quiet" id="slIamIdCopyDigestBtn" data-action-surface="none" data-i18n-en="Copy the audit checksum">감사용 확인값 복사</button>
+</div>
+</details>
 </div>
 </div>
 <div class="sl-filter-row" id="slIamIdFilterBar">
@@ -581,7 +572,7 @@ vm_forensic_inspection_mode    = "off"</pre>
 </div>
 <div class="table-wrap">
 <table class="cs-table" id="slIamIdentitiesTable" aria-label="FDAI가 쓰는 Azure 계정과 권한">
-<thead><tr><th scope="col" data-i18n-en="Account">계정</th><th scope="col" data-i18n-en="What it does">하는 일</th><th scope="col" data-i18n-en="Can change">변경 권한</th><th scope="col" class="col-num" data-i18n-en="Needed">필요한 권한</th><th scope="col" class="col-num" data-i18n-en="Actual">실제 권한</th><th scope="col" data-i18n-en="State">상태</th></tr></thead>
+<thead><tr><th scope="col" data-i18n-en="Account">계정</th><th scope="col" data-i18n-en="Place">위치</th><th scope="col" data-i18n-en="Can change">변경 권한</th><th scope="col" data-i18n-en="Permissions">권한</th><th scope="col" data-i18n-en="State">상태</th><th scope="col" data-i18n-en="Check in Azure">Azure에서 확인</th></tr></thead>
 <tbody id="slIamIdentitiesTbody">
 <tr><td colspan="6" class="cell-muted"><span data-wait="rows">불러오는 중</span></td></tr>
 </tbody>
@@ -595,6 +586,14 @@ vm_forensic_inspection_mode    = "off"</pre>
 </div>
 <div id="slIamIdUnmatchedBody" data-i18n-skip></div>
 </section>
+<details class="fp-card sl-fold" id="slIamIdPlannedWrap" hidden>
+<summary class="fp-card-head"><h3 data-i18n-en="Accounts not deployed yet">아직 배포하지 않은 계정</h3><span class="fp-count" id="slIamIdPlannedCount" data-i18n-skip></span></summary>
+<div id="slIamIdPlannedBody" data-i18n-skip></div>
+</details>
+<details class="fp-card sl-fold" id="slIamIdReadinessCard">
+<summary class="fp-card-head"><h3 data-i18n-en="Permission safety checks">권한 안전 점검</h3><span class="fp-count" id="slIamIdFreshnessBadge" data-i18n-skip></span></summary>
+<div id="slIamIdInvariantsGrid" data-i18n-skip></div>
+</details>
 <details class="fp-card sl-fold" id="slIamIdSubMatrixWrap" hidden>
 <summary class="fp-card-head"><h3 data-i18n-en="By subscription">구독별 현황</h3><span class="fp-count" id="slIamIdSubMatrixMeta" data-i18n-skip></span></summary>
 <div class="table-wrap">
@@ -628,11 +627,11 @@ vm_forensic_inspection_mode    = "off"</pre>
 <h3 data-i18n-en="Safety rules that cannot be turned off">끌 수 없는 안전 규칙</h3>
 </div>
 <div class="sl-rows">
-<div class="settings-row sl-selectable" data-sl-item-id="iam-policy:approver-executor-split" tabindex="0">
+<div class="settings-row" data-sl-item-id="iam-policy:approver-executor-split">
 <div><strong data-i18n-en="Approving and running are separate">승인하는 사람과 실행하는 계정 분리</strong><div class="wb-item-sub" data-i18n-en="A person approves; a separate, isolated account runs the action.">사람이 승인하고, 실행은 따로 격리된 계정이 합니다.</div></div>
 <span class="fp-badge tone-live" data-i18n-en="Always on">항상 켜짐</span>
 </div>
-<div class="settings-row sl-selectable" id="slIamSelfApprovalNotice" data-sl-item-id="iam-policy:no-self-approval" tabindex="0">
+<div class="settings-row" id="slIamSelfApprovalNotice" data-sl-item-id="iam-policy:no-self-approval">
 <div><strong data-i18n-en="Nobody approves their own request">본인 요청은 본인이 승인할 수 없음</strong><div class="wb-item-sub" data-i18n-en="Blocked on the screen and on the server. Another Owner has to review it.">화면과 서버에서 모두 막습니다. 다른 소유자가 검토해야 합니다.</div></div>
 <span class="fp-badge tone-live" data-i18n-en="Always on">항상 켜짐</span>
 </div>

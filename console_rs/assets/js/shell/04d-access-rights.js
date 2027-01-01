@@ -47,7 +47,8 @@
 
     function scopeOf(r) {
       const over = /\/managementgroups\/([^/]+)/i.exec(r.scope || r.id)?.[1];
-      if (over) return tx(`관리 그룹 ${UUID.test(over) ? `${over.slice(0, 8)}…` : over}`, `Management group ${UUID.test(over) ? `${over.slice(0, 8)}…` : over}`);
+      // Azure gives the group at the top the ID of the tenant; every other one has a name.
+      if (over) return UUID.test(over) ? tx("최상위 관리 그룹", "Root management group") : tx(`관리 그룹 ${over}`, `Management group ${over}`);
       if (r.scope === "/") return tx("조직 전체", "Whole organization");
       const [, group, path] = /^[^/]+(?:\/resource-group\/([^/]+))?(?:\/providers\/(.+))?$/i.exec(r.base) || [];
       // "kv-app · db-password": the secret of a vault belongs to that vault.

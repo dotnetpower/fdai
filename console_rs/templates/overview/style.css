@@ -1388,15 +1388,6 @@
       outline-offset: 2px;
     }
 
-    /* <ov-drawer-blocks> block visuals are owned by the shared <fdai-drawer-kit> in fdai-console-shared.css; only overview-owned behaviour stays here */
-    details.drawer-tech-details:not([open]) > .ov-dr-evidence-extra { display: none; }
-    @media (prefers-reduced-motion: reduce) {
-      .ov-dr-action { transition: none; }
-      .ov-dr-skeleton .cs-skeleton { animation: none; }
-      .ov-dr-item, .ov-dr-item-chev, .ov-dr-kpi-cell { transition: none; }
-    }
-    /* </ov-drawer-blocks> */
-
     /* Accessible hit-target minimums for overview table row actions and domain bars */
     .panel-view tbody tr.adv-click-row td button.adv-rec-btn {
       min-height: 24px;
@@ -1698,32 +1689,8 @@
     .ov-dr-text.is-soft { color: var(--cs-text-soft); }
     .ov-dr-text[data-drawer-block="summary"] { margin-bottom: 14px; }
     .panel-view[data-panel-id="dashboard"] .chart-box > .domain-bars { padding-top: 14px; }
-    .ov-flow { list-style: none; margin: 0; padding: 0; }
-    .ov-flow > li { position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 0 0 4px 20px; }
-    .ov-flow > li::before {
-      content: "";
-      position: absolute;
-      top: 10px;
-      left: 4px;
-      z-index: 1;
-      box-sizing: border-box;
-      width: 8px;
-      height: 8px;
-      border: 1.5px solid var(--cs-text-soft);
-      border-radius: 50%;
-      background: var(--cs-card);
-    }
-    .ov-flow > li:not(:last-child)::after { content: ""; position: absolute; top: 18px; bottom: -10px; left: 7.5px; width: 1px; background: var(--cs-hairline-strong); }
-    .ov-flow > .is-current::before { border-color: var(--sig-auto); background: var(--sig-auto); }
-    .ov-flow > .is-gap { padding-block: 7px; font-size: 12px; color: var(--cs-text-soft); }
-    .ov-flow > .is-gap::before { border-style: dotted; }
-    .ov-flow-step { flex: 1; min-width: 0; padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: var(--cs-text); font: inherit; text-align: left; }
-    button.ov-flow-step { cursor: pointer; }
-    button.ov-flow-step:hover { background: var(--cs-hover-tint); }
-    .ov-flow-step > strong { margin-right: 8px; font-size: 13px; font-weight: 500; line-height: 1.45; }
-    .ov-flow > .is-current strong { font-weight: 700; }
-    .ov-flow-step > small { font-size: 12px; color: var(--cs-text-soft); }
-    .ov-flow time { padding-top: 5px; font-size: 12px; color: var(--cs-text-soft); font-variant-numeric: tabular-nums; }
+    .ov-fix-request { display: grid; gap: 8px; justify-items: start; }
+    .ov-fix-request > p:empty { display: none; }
     /* </ov-dash-home> */
 
     /* <ov-lists> Lists, bars and tables of the screens built on the shared parts */
@@ -1818,7 +1785,7 @@
     .ov-res-canvas { position: absolute; inset: 0; }
     .ov-res-zoom:empty { display: none; }
     .ov-res-zoom { display: flex; overflow: hidden; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-card); }
-    .ov-res-zoom button + button { border-left: 1px solid var(--cs-hairline-soft); }
+    .ov-res-zoom :is(button, .fp-zoom-note) + button { border-left: 1px solid var(--cs-hairline-soft); }
     .ov-res-zoom button { flex: 0 0 auto; white-space: nowrap; min-width: 40px; height: 34px; padding: 0 10px; border: 0; background: none; color: var(--cs-text); font: inherit; cursor: pointer; }
     .ov-res-zoom button:hover { background: var(--cs-hover-tint); }
     .ov-res-zoom button:focus-visible { outline: 2px solid var(--sig-live); outline-offset: -2px; }
@@ -1852,6 +1819,10 @@
       .ov-res-stage { order: -1; height: 60vh; min-height: 360px; }
       .ov-res-stage:has(> .is-3d) { height: 44vh; min-height: 320px; }
       .ov-res-zoom button { min-width: 34px; padding: 0 8px; }
+      .ov-res-zoom { flex-wrap: wrap; }
+      .ov-res-zoom .fp-zoom-note { flex: 1 0 100%; padding: 5px 10px; border-bottom: 1px solid var(--cs-hairline-soft); text-align: center; }
+      .ov-res-zoom .fp-zoom-note + button { border-left: 0; }
+      .ov-res-zoom button { flex-grow: 1; }
       #ovResProblems .fp-row { grid-template-columns: minmax(0, 1fr) auto; }
       #ovResProblems .fp-row > * { grid-row: auto; grid-column: 1; justify-self: start; min-width: 0; }
       #ovResProblems .fp-row > .fp-chev { grid-row: 1 / span 3; grid-column: 2; align-self: center; }

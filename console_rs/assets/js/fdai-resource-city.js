@@ -238,6 +238,7 @@ void main(){ float a = (pow(1. - abs(v_p.x), 2.2) * .55 + smoothstep(.22, 0., ab
         gl.uniform3fv(k.u("u_back"), hex(look.back)); const wide = Math.max(land.w, land.h); gl.uniform2f(k.u("u_fog"), at.d + wide * 0.55, at.d + wide * 2.2); gl.uniform1f(k.u("u_shade"), look === LOOK.light ? 0.5 : 1);
       }
       function draw() {
+        if (hover >= 0 && tip.at !== JSON.stringify(at)) hint(-1); // the map moved on: another resource may be under the pointer
         setup(); gl.viewport(0, 0, base.width, base.height); gl.clearColor(...hex(look.back), 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         const { cube, slab, beam } = parts, far = look.far.flatMap(hex);
         shared(slab); for (const [u, c] of [["u_sub", look.sub], ["u_group", look.group], ["u_line", look.line], ["u_hot", look.hot]]) gl.uniform3fv(slab.u(u), hex(c));
@@ -332,8 +333,9 @@ void main(){ float a = (pow(1. - abs(v_p.x), 2.2) * .55 + smoothstep(.22, 0., ab
       const inside = (e) => { const r = host.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
       host.addEventListener("wheel", (e) => {
         if (e.target.closest(".rmap-float") || !D) return;
-        const d = e.deltaY * (e.deltaMode ? 33 : 1); if (d > 0 && !e.ctrlKey && aim.d >= home().d * 1.02) return; // at the far end the page scrolls on
-        e.preventDefault(); zoom(Math.exp(-d * (e.ctrlKey ? 0.006 : 0.0022)), ...inside(e), Math.abs(d) < 40 ? 18 : 70);
+        if (!e.ctrlKey && !e.metaKey) { window.FdaiParts?.zoomFlash(host); return; } // without the key the page scrolls, as on every diagram
+        e.preventDefault(); window.FdaiParts?.zoomKnown();
+        const d = e.deltaY * (e.deltaMode ? 33 : 1), touchpad = Math.abs(d) < 40; zoom(Math.exp(-d * (touchpad ? 0.006 : 0.0022)), ...inside(e), touchpad ? 18 : 70);
       }, { passive: false });
       host.addEventListener("contextmenu", (e) => { if (!e.target.closest(".rmap-float")) e.preventDefault(); });
       host.addEventListener("pointerdown", (e) => { if (e.button === 1 || e.target.closest(".rmap-float, button")) return; fingers.set(e.pointerId, [e.clientX, e.clientY]); if (fingers.size === 1) { moved = 0; turning = e.button === 2 || e.shiftKey; } gap = 0; host.focus({ preventScroll: true }); });
@@ -349,7 +351,7 @@ void main(){ float a = (pow(1. - abs(v_p.x), 2.2) * .55 + smoothstep(.22, 0., ab
       function hint(n, x, y) {
         if (n < 0) { tip.hidden = true; hover = -1; host.classList.remove("is-over"); return; }
         if (n !== hover) { hover = n; const { g } = cubeOf(n); tip.replaceChildren(node("b", "", { textContent: D.name(n) }), node("span", "", { textContent: `${D.kind(n)} · ${D.note(n)}` }), node("small", "", { textContent: `${g.sub.name} / ${g.name}` })); tip.hidden = false; host.classList.add("is-over"); tip.size = [tip.offsetWidth, tip.offsetHeight]; }
-        const [w, h] = tip.size; tip.style.transform = `translate(${x + 18 + w > W ? x - w - 12 : x + 18}px,${y + 18 + h > H ? y - h - 12 : y + 18}px)`;
+        tip.at = JSON.stringify(at); const [w, h] = tip.size; tip.style.transform = `translate(${x + 18 + w > W ? x - w - 12 : x + 18}px,${y + 18 + h > H ? y - h - 12 : y + 18}px)`;
       }
       let asked = null; host.addEventListener("pointermove", (e) => {
         if (e.pointerType === "touch" || fingers.size || !D) return; if (e.target.closest(".rmap-float, button")) { asked = null; return hint(-1); }

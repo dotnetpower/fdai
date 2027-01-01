@@ -176,7 +176,7 @@
       /* ---- Detail panels ---- */
       const ovCostManage = () => ({ label: ovCostTx("Azure Cost Management에서 분석", "Analyze in Azure Cost Management"), href: "https://portal.azure.com/#view/Microsoft_Azure_CostManagement/Menu/~/costanalysis" });
       const ovCostBudgetLink = () => (ovPanelOff("promotion-gates") ? null : { label: ovCostTx("월 예산 정하기", "Set a monthly budget"), href: "/governance/promotion-gates#actBudgets" });
-      const ovCostQueueLink = () => (ovPanelOff("hil-queue") ? null : { label: ovCostTx("승인 대기열 열기", "Open the approval queue"), href: "/operations/hil-queue" });
+      const ovCostQueueLink = () => (ovPanelOff("hil-queue") ? null : { label: ovCostTx("승인 요청 열기", "Open the approval requests"), href: "/operations/hil-queue" });
       const ovCostLinks = (...links) => links.filter(Boolean);
       const ovCostUnknown = () => ovCostTx("비용 기록이 아직 없습니다", "No costs are stored yet");
       const ovCostSettledNote = (s) => ovCostTx(`Azure가 최근 이틀 금액을 계속 고치므로 ${ovCostDate(s.settled_until)}까지만 더합니다.`, `Azure still changes the newest two days, so the sum stops at ${ovCostDate(s.settled_until)}.`);
@@ -505,15 +505,16 @@
       function ovCostOpenCase(c, trigger) {
         const st = ovCostCaseState(c);
         const name = c.resource_name || String(c.resource_ref || "").split("/").pop();
+        const why = fdaiAgentSentence(c.reason), ask = ovCostQueueLink();
         return window.FdaiParts.drawer.open({
           id: `cost-case:${c.run_id}`,
           title: ovActionName(c.action_type),
           badge: { text: ovCostTx(st[0], st[1]), tone: st[2] },
           meta: ovHumanize.timestamp(c.recorded_at),
           summary: ovCostTx(`비용을 줄이려고 ${name}에 제안한 변경입니다.`, `A change proposed for ${name} to lower its cost.`),
-          targets: name ? [{ name, type: ovHumanize.resourceType(c.resource_ref), href: ovBuildItemUrl("resources", c.resource_ref) }] : [],
-          facts: [[ovCostTx("상태", "State"), ovCostTx(st[0], st[1])], [ovCostTx("이유", "Reason"), c.reason], [ovCostTx("마지막 기록", "Last record"), ovHumanize.timestamp(c.recorded_at)]],
-          next: c.state === "awaiting_approval" ? { text: ovCostTx("승인 대기열에서 내용을 확인하고 결정하세요.", "Review and decide in the approval queue."), links: ovCostLinks(ovCostQueueLink()) } : null,
+          targets: name ? [{ name, type: ovHumanize.resourceType(c.resource_ref), ref: c.resource_ref, href: ovBuildItemUrl("resources", c.resource_ref) }] : [],
+          facts: [[ovCostTx("상태", "State"), ovCostTx(st[0], st[1])], [ovCostTx("이유", "Reason"), why ? ovCostTx(...why) : c.reason], [ovCostTx("마지막 기록", "Last record"), ovHumanize.timestamp(c.recorded_at)]],
+          next: c.state === "awaiting_approval" ? { text: ovCostTx("줄여도 되는지 확인하고 승인하거나 거절하세요.", "Check that it can be made smaller, then approve or reject it."), links: ovCostLinks(ask && { ...ask, label: ovCostTx("승인 요청 열기", "Open the approval request"), href: ask.href + (c.correlation_id ? `?item=${encodeURIComponent(c.correlation_id)}` : "") }) } : null,
           refs: [[ovCostTx("실행 ID", "Run ID"), c.run_id]],
           context: { entity_kind: "cost_governance" },
         }, trigger);

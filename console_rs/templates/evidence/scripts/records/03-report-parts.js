@@ -37,8 +37,8 @@
     /** Where the things behind a number of a report are listed. */
     const RP_PLACES = [
       [/코드 보안|취약점|CVE/, "code-security", ["코드 보안 열기", "Open Code security"]],
-      [/승인/, "hil-queue", ["승인 대기 열기", "Open Approvals"]],
-      [/장애|안정성/, "incidents", ["장애 대응 현황", "Open Incidents"]],
+      [/승인/, "hil-queue", ["승인 요청 열기", "Open Approvals"]],
+      [/장애|안정성/, "incidents", ["장애 대응 열기", "Open Incidents"]],
       [/주의 항목|노출|사전 점검|설정 준수/, "configuration-baselines", ["구성 기준 점검 열기", "Open Configuration baselines"]],
       [/Entra/, "audit", ["운영 이력 열기", "Open the history"]],
       [/비용/, "cost-governance", ["비용 관리 열기", "Open Cost governance"]],
@@ -57,19 +57,20 @@
     const rpOpen = (view, trigger) => window.FdaiParts.drawer.open({ context: rpContext(), ...view }, trigger);
 
     function rpOpenDecision(dec, trigger) {
-      const waits = dec.kind === "승인 대기";
+      const waits = dec.kind === "승인 대기", incident = /INC-\d+/.exec(dec.title || "")?.[0];
       return rpOpen({
         title: evTr(dec.title),
         badge: { text: evTr(dec.kind), tone: "human" },
         summary: waits ? gcTx("승인할 때까지 FDAI는 아무것도 바꾸지 않습니다.", "FDAI changes nothing until this is approved.") : evTr(dec.reason),
         facts: [
           [gcTx("심각도", "Severity"), evTr(dec.severity), gcTx("기록이 없습니다", "Not recorded")],
-          [gcTx("이유", "Reason"), evTr(dec.reason)],
+          waits ? [gcTx("이유", "Reason"), evTr(dec.reason)] : null,
           [gcTx("영향", "Impact"), evTr(dec.impact), gcTx("기록이 없습니다", "Not recorded")],
           [gcTx("담당", "Owner"), evTr(dec.owner)],
-          [gcTx("기한", "Due"), rpWhen(dec.dueAt)],
-        ],
-        next: { text: waits ? gcTx("내용을 보고 승인하거나 거절하세요.", "Read it, then approve or reject it.") : gcTx("담당자를 정하고 확인하세요.", "Choose an owner and check it."), links: waits ? rpPlaces("승인") : rpPlaces(dec.title, dec.reason) },
+          [incident ? gcTx("생긴 때", "Opened at") : gcTx("기한", "Due"), rpWhen(dec.dueAt)],
+        ].filter(Boolean),
+        next: { text: waits ? gcTx("내용을 보고 승인하거나 거절하세요.", "Read it, then approve or reject it.") : incident ? gcTx("담당자를 정하고 원인을 확인하세요.", "Choose an owner and find the cause.") : gcTx("목록에서 급한 것부터 고칠 순서를 정하세요.", "Open the list and decide what to fix first."),
+          links: waits ? rpPlaces("승인") : incident ? gcLinks({ panel: "incidents", href: buildPanelItemUrl("incidents", incident), label: gcTx("이 장애 대응하기", "Work on this incident") }) : rpPlaces(dec.title, dec.reason) },
       }, trigger);
     }
     /** Names of the records that a retention policy covers. The server sends the stored codes. */
@@ -101,7 +102,7 @@
           [gcTx("담당", "Handled by"), evTr(row.owner)],
           [gcTx("확인한 때", "Checked at"), rpWhen(row.asOf)],
         ],
-        next: { links: rpPlaces(row.item, row.owner) },
+        next: { text: gcTx("자세한 항목은 아래 화면에서 확인하세요.", "See the items on the screen below."), links: rpPlaces(row.item, row.owner) },
         refs: row.code ? [[gcTx("기록 이름", "Stored name"), row.code]] : [],
       }, trigger);
     }
@@ -127,7 +128,7 @@
           [gcTx("범위", "Scope"), evTr(card.scopeLabel), gcTx("기록이 없습니다", "Not recorded")],
           card.ratio == null ? null : [gcTx("비율", "Share"), card.ratioLabel ? evTr(card.ratioLabel) : gcPct(card.ratio, 1)],
         ].filter(Boolean),
-        next: { links: rpPlaces(card.area, card.headline) },
+        next: { text: gcTx("자세한 항목은 아래 화면에서 확인하세요.", "See the items on the screen below."), links: rpPlaces(card.area, card.headline) },
       }, trigger);
     }
     /** A scheduled report mail. */
@@ -200,7 +201,7 @@
           [gcTx("지금", "Now"), unread ? "" : evTr(`${gcNum(bar.value)}${bar.unit || ""}`), gcTx("읽지 못했습니다", "Could not be read")],
           [gcTx("참고", "Note"), evTr(bar.note || ""), gcTx("기록이 없습니다", "Not recorded")],
         ],
-        next: { links: rpPlaces(label) },
+        next: { text: gcTx("자세한 항목은 아래 화면에서 확인하세요.", "See the items on the screen below."), links: rpPlaces(label) },
       }, trigger);
     }
     /** The scheduled mails and the login checks run outside this script block. */

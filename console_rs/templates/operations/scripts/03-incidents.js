@@ -1306,6 +1306,7 @@ fi`,
       }
 
       // Fallback for any other Azure or non-Azure incident
+      const around = opsSubscriptionChecks(cur, subId);
       return {
         title: `${cur.title} 권장 시정 조치 계획`,
         actionType: cur.ruleId ? `remediate.${String(cur.ruleId).replace(/[^a-z0-9._-]/gi, "_")}` : "operations.incident.remediate",
@@ -1317,12 +1318,14 @@ fi`,
         blastRadius: blast,
         before: [opsTx(`- ${opsIncidentTarget(cur).name || resLeaf}: ${cur.status}`, `- ${opsIncidentTarget(cur).name || resLeaf}: ${opsEnOf(cur.status)}`)],
         after: [`+ 목표 상태: 기준선 준수 및 독립 효과 검증 통과`],
-        cliCmd: armId
-          ? `# 대상 리소스 상태 점검 (읽기 전용)\naz resource show --ids "${armId}" --output table`
+        cliCmd: around
+          ? around
+          : armId
+          ? `${opsTx("# 대상 리소스 상태 점검 (읽기 전용)", "# Show the resource (read only)")}\naz resource show --ids "${armId}" --output table`
           : isHashedResourceName(resLeaf)
-          ? `# 저장된 대상 이름(${resLeaf})은 해시 값이라 리소스를 검색할 수 없습니다. 구독과 상태를 확인하세요 (읽기 전용)\naz account list --query "[].{name:name, id:id, state:state}" -o table`
-          : `# 대상(${resLeaf}) 리소스 검색 (읽기 전용)\naz resource list${subId !== "<subscription-id>" ? ` --subscription "${subId}"` : ""} --query "[?contains(name, '${resLeaf}')].{name:name, type:type, rg:resourceGroup}" -o table`,
-        terraformHcl: `# 대상(${resLeaf}) 설정이 기준과 다른지 확인\nterraform plan -refresh-only`,
+          ? `${opsTx("# 저장된 대상 이름이 해시 값이라 리소스를 검색할 수 없습니다. 구독과 상태를 확인하세요 (읽기 전용)", "# The stored name is a hash, so the resource cannot be searched. Check the subscriptions (read only)")}\naz account list --query "[].{name:name, id:id, state:state}" -o table`
+          : `${opsTx(`# 대상(${resLeaf}) 리소스 검색 (읽기 전용)`, `# Search the resource ${resLeaf} (read only)`)}\naz resource list${subId !== "<subscription-id>" ? ` --subscription "${subId}"` : ""} --query "[?contains(name, '${resLeaf}')].{name:name, type:type, rg:resourceGroup}" -o table`,
+        terraformHcl: around ? "" : `${opsTx(`# 대상(${resLeaf}) 설정이 기준과 다른지 확인`, `# Check whether ${resLeaf} differs from the code`)}\nterraform plan -refresh-only`,
       };
     }
 

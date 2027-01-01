@@ -100,7 +100,7 @@ body:has([data-page-refresh]) :is([data-panel-refresh], #fs#fs) { display: none;
   .content-wrap :is(.fp-chip, #fs#fs) { min-height: 44px; }
   .content-wrap .seg-group > :is(.seg-btn, #fs#fs) { min-height: 40px; }
   .content-wrap :is(.search-wrap, #fs#fs) { flex: 1 1 100%; width: 100%; }
-  :is(.fp-tabs, .ops-tabs, .cs-subtabs, #fs#fs):not([hidden]) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  :is(.fp-tabs, .ops-tabs, .cs-subtabs, #fs#fs):not([hidden]) { flex-wrap: nowrap; overflow: auto hidden; scrollbar-width: none; }
   :is(.fp-tabs, .ops-tabs, .cs-subtabs, #fs#fs) > button { flex: 0 0 auto; min-height: 44px; }
   .page-head-actions > :is(select[data-sub-filter], #fs#fs) { flex: 1 1 140px; width: auto; max-width: 100%; }
   .page-head-actions > :is(.cs-btn, #fs#fs) { flex: 1 1 auto; justify-content: center; }

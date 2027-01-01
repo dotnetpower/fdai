@@ -151,6 +151,8 @@ and keyboard, and `drawer.onLink` reopens the item from a shared address. The pa
 3. **대상 (`targets`):** give each resource its Azure resource ID as `ref`, also in lists. The drawer then
    shows the **subscription name** and the resource group by itself. Never print the ID in the text.
 4. **지금 할 일 (`next`):** one sentence and a direct button, or `null` when nothing has to be done.
+   It stands out as a tinted block. Name the button after what it does ("승인 요청 열기"), and link to the exact
+   item, not to the top of another screen. With several targets it comes before them.
 5. **내용 (`facts`):** the six most useful first, equal to the clicked row. A missing one says why.
 6. **처리 과정 (`flow`):** only steps with a record. A step that did not happen is not "완료".
 7. **추적 정보 (`refs`):** folded, for rule IDs and raw values.

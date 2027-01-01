@@ -182,7 +182,7 @@
       function nextOf(entry, state) {
         const see = THREAT[entry.trend_id]?.see;
         if (see) return { text: tr("고칠 취약점이 있는지 확인하세요.", "Check whether there is something to fix."), links: [{ label: tr(see[1], see[2]), href: see[0] }] };
-        if (state === "gap" || state === "some") return { text: tr("필요한 기록을 켜면 이 상태가 저절로 바뀝니다.", "Turn on the needed records. This state then changes by itself."), links: [{ label: tr("켜야 보이는 관제", "Turn on to detect"), onClick: () => {
+        if (state === "gap" || state === "some") return { text: tr("필요한 기록을 켜면 이 상태가 저절로 바뀝니다.", "Turn on the needed records. This state then changes by itself."), links: [{ label: tr("켜야 할 기록 보기", "See the records to turn on"), onClick: () => {
           window.FdaiParts.drawer.close();
           window.setTimeout(() => document.getElementById("mandatoryReadinessCard")?.scrollIntoView({ block: "start" }), 80);
         } }] };
@@ -209,13 +209,15 @@
             [tr("구독", "Subscription"), window.FdaiParts?.where?.subscription(entry.subscription_id) || ""],
             ...(observed ? [[tr("사용하는 기록", "Record source"), humanizeEvidenceSource(entry.evidence_source).replace(/^[^(]+\((.+)\)$/, "$1")], [tr("마지막 기록", "Last record"), lagText(entry.freshness_lag_secs)]] : []),
             [tr("FDAI가 할 수 있는 일", "What FDAI may do"), autonomyText(spec.default_autonomy)],
+          ],
+          sections: ids.length ? [{ title: tr("관련 관제", "Controls"), count: String(ids.length), list: ids.map((id) => ({ name: controlName(id), badge: badgeOf(id), href: `/governance/rules?tab=watch&item=${id}` })) }] : [],
+          next: nextOf(entry, state),
+          refs: [
+            [tr("위협 번호", "Threat number"), id], [tr("분류 이름", "Category name"), spec.slug],
             [tr("실행 방법", "Runs through"), humanizeExecPath(spec.execution_path)],
             [tr("조치 결과 확인", "Result check"), spec.requires_independent_effect_check === false ? tr("권장만 하므로 필요 없음", "Not needed, advice only") : tr("별도 에이전트가 확인", "Checked by another agent")],
             [tr("담당 에이전트", "Agents"), Array.isArray(spec.primary_agents) ? spec.primary_agents.join(", ") : ""],
           ],
-          sections: ids.length ? [{ title: tr("관련 관제", "Controls"), count: String(ids.length), list: ids.map((id) => ({ name: controlName(id), badge: badgeOf(id), href: `/governance/rules?tab=watch&item=${id}` })) }] : [],
-          next: nextOf(entry, state),
-          refs: [[tr("위협 번호", "Threat number"), id], [tr("분류 이름", "Category name"), spec.slug]],
           context: { source_domain: "operations", source_panel: "detection-readiness", entity_kind: "capability", trend_id: id, detection_state: state },
         }, from);
       }

@@ -156,7 +156,9 @@
         const refs = Array.isArray(r.violated_resources) ? r.violated_resources : [];
         const id = String(r.id || "");
         const isCode = id.startsWith("code-security:");
-        const rulesLink = { label: isCode ? ovOutTx("코드 보안 열기", "Open code security") : ovOutTx("운영 규칙 카탈로그 열기", "Open the rule catalog"), href: isCode || result !== "record" ? r.href || ovBuildItemUrl("rules", id) : "/governance/rules" };
+        const rulesLink = isCode ? { label: ovOutTx("코드 보안 열기", "Open code security"), href: r.href || ovBuildItemUrl("rules", id) }
+          : result === "record" ? { label: ovOutTx("운영 규칙 열기", "Open the operating rules"), href: "/governance/rules" }
+            : { label: result === "violated" ? ovOutTx("고치는 방법 보기", "See how to fix it") : ovOutTx("이 규칙 자세히 보기", "Open this rule"), href: result === "violated" ? ruleFixHref(id) : r.href || ovBuildItemUrl("rules", id) };
         const audit = { label: ovOutTx("감사 기록에서 규칙 실행 이력 확인", "Check the runs in the audit record"), href: ovBuildItemUrl("audit", id) };
         const base = {
           id,
@@ -225,13 +227,13 @@
       /* An edition without the approval queue has no page to send the reader to. */
       const ovOutAskNext = () => (ovPanelOff("hil-queue")
         ? { text: ovOutTx("승인 요청이 처리된 과정은 운영 이력에서 확인하세요.", "See in the audit record how the requests were handled."), links: [{ label: ovOutTx("운영 이력 보기", "View the audit record"), href: "/evidence/audit" }] }
-        : { text: ovOutTx("답을 기다리는 요청이 있는지 승인 대기열에서 확인하세요.", "Check the approval queue for requests that still wait."), links: [{ label: ovOutTx("승인 대기열 열기", "Open the approval queue"), href: "/operations/hil-queue" }] });
+        : { text: ovOutTx("답을 기다리는 요청이 있는지 확인하세요.", "Check whether a request still waits for an answer."), links: [{ label: ovOutTx("승인 요청 열기", "Open the approval requests"), href: "/operations/hil-queue" }] });
 
       function ovOutOpenFigure(kind, trigger) {
         const data = liveOutData || {};
         const rows = ovOutRows(data);
         const t = ovRuleTotals(rows);
-        const rules = { label: ovOutTx("운영 규칙 카탈로그 열기", "Open the rule catalog"), href: "/governance/rules" };
+        const rules = { label: ovOutTx("위반한 규칙 모두 보기", "See every violated rule"), href: "/governance/rules?tab=todo" };
         const worst = ovOutWorst(rows);
         const worstSection = worst.length ? [{ title: ovOutTx("위반이 많은 규칙", "Rules with the most violations"), count: ovOutCount(worst.length, "개", ""), list: worst.map(ovOutRuleRow) }] : [];
         const id = `outcome-kpi:${kind}:${ovOutPeriodName()}`;
