@@ -161,6 +161,9 @@ async fn an_act_of_another_installation_joins_its_one_alert_and_an_unknown_one_s
         let found = |group: &str| finding("al-08", &act(group).path, T0);
         state.enqueue_findings(&[found(group), found(&elsewhere)]).await;
         assert_eq!(state.dispatch_log.lock().await.pending, [found(&elsewhere)], "its row is gone, so it has its own alert");
+        let log = state.dispatch_log.lock().await;
+        assert!(is_told(&log, &found(group)) && !is_told(&log, &found("/subscriptions/x/resourcegroups/rg-new")), "a look at the past must not tell it again");
+        drop(log);
         let alerts = "SELECT string_agg(concat_ws('|', value->>'category', lower(value->>'severity'), substring(value->>'observation' from 'acts=.*')), ' ') FROM state_kv WHERE key LIKE 'runtime:operational-alert:%'";
         assert_eq!(db.scalar(alerts).await, "fdai_other_installation|critical|acts=ai-account:1]");
     })

@@ -618,6 +618,22 @@ async fn stencil_policy_enforces_fail_closed_routes_apis_redirects_and_html_inje
 }
 
 #[tokio::test]
+async fn an_installation_without_an_edition_opens_alert_links() -> Result<(), Box<dyn std::error::Error>> {
+    let app = build_router(test_state());
+    for (page, opened) in [
+        ("/operations/live?alert=alt-01", Some("/operations/alert-quality?item=alt-01")),
+        ("/governance/rules?alert=alt-01", Some("/operations/alert-quality?item=alt-01")),
+        ("/operations/change-calendar?alert=alt-01", None),
+        ("/operations/live", None),
+    ] {
+        let resp = app.clone().oneshot(Request::builder().uri(page).body(Body::empty())?).await?;
+        let location = resp.headers().get(header::LOCATION).map(|v| v.to_str()).transpose()?;
+        assert_eq!(location, opened, "{page}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn every_builtin_edition_opens_alert_links_and_the_apis_its_panels_read(
 ) -> Result<(), Box<dyn std::error::Error>> {
     for edition in [
@@ -638,6 +654,7 @@ async fn every_builtin_edition_opens_alert_links_and_the_apis_its_panels_read(
             },
         )?;
         let has_risk = policy.is_panel_enabled("vulnerability-risk");
+        let opens_alerts = policy.is_panel_enabled("alert-quality");
         let app = build_router(test_state().with_stencil(policy));
         // Every route `build_console_alert_deep_link` can produce.
         for route in [
@@ -658,7 +675,11 @@ async fn every_builtin_edition_opens_alert_links_and_the_apis_its_panels_read(
                 }
                 assert_eq!(resp.status(), StatusCode::TEMPORARY_REDIRECT, "{edition}: {uri}");
                 uri = resp.headers()[header::LOCATION].to_str()?.to_string();
-                assert!(uri.ends_with("?alert=alt-01"), "{edition}: {uri}");
+                if opens_alerts {
+                    assert_eq!(uri, "/operations/alert-quality?item=alt-01", "{edition}: {route}");
+                } else {
+                    assert!(uri.ends_with("?alert=alt-01"), "{edition}: {uri}");
+                }
             }
             assert!(uri.is_empty(), "{edition}: {route} never opens a page");
         }
@@ -682,9 +703,9 @@ async fn every_builtin_edition_opens_alert_links_and_the_apis_its_panels_read(
 
 #[test]
 fn alert_link_id_accepts_only_dispatcher_ids() {
-    assert_eq!(alert_link_id(Some("x=1&alert=alt_01-A")), Some("alt_01-A"));
+    assert_eq!(stencil::alert_link_id(Some("x=1&alert=alt_01-A")), Some("alt_01-A"));
     for bad in [None, Some("x=1"), Some("alert="), Some("alert=a%0d%0ab"), Some("alert=//evil.example")] {
-        assert_eq!(alert_link_id(bad), None);
+        assert_eq!(stencil::alert_link_id(bad), None);
     }
 }
 

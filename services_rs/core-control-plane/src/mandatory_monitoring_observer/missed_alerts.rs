@@ -25,7 +25,7 @@ use super::activity_log_direct::{read_past, DirectReadTarget, SOURCE_ACTIVITY_LO
 use super::attack_chain::{alert_kind_of, alert_resource_of};
 use super::collectors::{format_iso_utc, map_activity_rows_to_arm_events};
 use super::joined_alerts::{control, evidence, target};
-use super::own_installation::own_acts;
+use super::own_installation::{is_told, own_acts};
 use super::persistence::MISSED_ALERTS_BLOB_KEY;
 use super::source_windows::MAX_CATCH_UP_MS;
 use super::{current_unix_ms, finding_dispatch_digest, MandatoryMonitoringObserverState, MandatoryTelemetrySource, ROLLING_ARM_EVENT_TTL_MS};
@@ -393,7 +393,7 @@ impl MandatoryMonitoringObserverState {
                 findings.retain(is_about_an_act);
                 let own = own_acts(self.persistence.pg_config(), &part.installation, &findings, now_ms).await;
                 let log = self.dispatch_log.lock().await;
-                let told: Vec<MandatoryControlFinding> = findings.iter().filter(|f| log.knows(&finding_dispatch_digest(f))).cloned().collect();
+                let told: Vec<MandatoryControlFinding> = findings.iter().filter(|f| is_told(&log, f)).cloned().collect();
                 drop(log);
                 for (at, f) in findings.into_iter().enumerate() {
                     if own.contains(&at) || told.iter().any(|known| is_same_act(known, &f)) {
@@ -422,7 +422,7 @@ impl MandatoryMonitoringObserverState {
         let told = load_told(&mut client, sub).await?;
         // Nobody else tells anything until this is settled.
         let mut log = self.dispatch_log.lock().await;
-        missed.retain(|f| !log.knows(&finding_dispatch_digest(f)) && !told.iter().any(|alert| alert.covers(f)));
+        missed.retain(|f| !is_told(&log, f) && !told.iter().any(|alert| alert.covers(f)));
         if missed.is_empty() {
             return Ok(());
         }

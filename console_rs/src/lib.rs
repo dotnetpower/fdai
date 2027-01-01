@@ -433,11 +433,15 @@ async fn enforce_stencil_menu_gate(
     req: Request<Body>,
     next: Next,
 ) -> Response {
+    let path = req.uri().path().to_string();
+    // Links in messages open their alert in every installation, also in one without an edition.
+    if let Some(screen) = state.stencil.alert_link_screen(&path, req.uri().query()) {
+        return Redirect::temporary(&screen).into_response();
+    }
     if !state.stencil.active {
         return next.run(req).await;
     }
 
-    let path = req.uri().path().to_string();
     let accepts_json = path.starts_with("/api/")
         || req
             .headers()
@@ -474,10 +478,6 @@ async fn enforce_stencil_menu_gate(
             }
             stencil::RouteStencilTarget::PanelPage { panel_id } => {
                 if !state.stencil.is_panel_enabled(&panel_id) {
-                    if let Some(alert) = alert_link_id(req.uri().query()) {
-                        let landing = shell::canonical_panel_path(state.stencil.alert_fallback_panel());
-                        return Redirect::temporary(&format!("{landing}?alert={alert}")).into_response();
-                    }
                     return stencil_blocked_response(
                         StatusCode::NOT_FOUND,
                         &panel_id,
@@ -643,19 +643,6 @@ async fn compress_gzip_response(req: Request<Body>, next: Next) -> Response {
         }
     }
     Response::from_parts(parts, Body::from(bytes))
-}
-
-/// Returns the alert id of an alert deep link (`?alert=<id>`), accepting only the characters the
-/// alert dispatcher emits.
-fn alert_link_id(query: Option<&str>) -> Option<&str> {
-    query?
-        .split('&')
-        .find_map(|pair| pair.strip_prefix("alert="))
-        .filter(|id| {
-            !id.is_empty()
-                && id.len() <= 64
-                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        })
 }
 
 fn stencil_blocked_response(
