@@ -42,6 +42,7 @@ mod source_freshness;
 pub use source_freshness::compute_dynamic_source_freshness;
 mod action_runs;
 pub use action_runs::fetch_processes;
+pub(crate) use action_runs::lined_up_sql;
 pub(crate) mod regular_jobs;
 pub(crate) mod background_tasks;
 pub(crate) mod investigations;

@@ -364,6 +364,12 @@ async fn effect_is_visible(tx: &mut AgentTx<'_>, run: &Value) -> Result<Option<b
     value_is_visible(tx, run, planned).await
 }
 
+/// When the inventory was read completely the last time, in Unix seconds, or 0.
+async fn inventory_read_s(tx: &mut AgentTx<'_>) -> Result<i64, String> {
+    let observed = shared_setting(tx, crate::azure_inventory_observer::OBSERVER_STATUS_KV_KEY).await?;
+    Ok(observed.and_then(|value| value["synced_epoch_ms"].as_i64()).unwrap_or(0) / 1000)
+}
+
 /// Whether the inventory shows the value that the executor wrote.
 async fn value_is_visible(
     tx: &mut AgentTx<'_>,
@@ -374,8 +380,12 @@ async fn value_is_visible(
     let (Ok(Some(change)), false) = (planned, run["value_after"].is_null()) else {
         return Ok(None);
     };
+    let inventory_read_s = inventory_read_s(tx).await?;
     let Some(row) = super::cost::seen(tx, resource).await? else {
-        return Ok(None);
+        // For a deleted resource, a newer inventory without it is the proof.
+        let since = run["executed_s"].as_i64().unwrap_or(tx.now_s);
+        let gone = change.when_gone().filter(|_| inventory_read_s > since);
+        return Ok(gone.map(|value| Change::shows(&value, &run["value_after"])));
     };
     Ok(change.observed(&row).map(|value| Change::shows(&value, &run["value_after"])))
 }
@@ -590,8 +600,7 @@ async fn check_undos(tx: &mut AgentTx<'_>) -> Result<(), String> {
     if watches.is_empty() {
         return Ok(());
     }
-    let observed = shared_setting(tx, crate::azure_inventory_observer::OBSERVER_STATUS_KV_KEY).await?;
-    let synced_s = observed.and_then(|value| value["synced_epoch_ms"].as_i64()).unwrap_or(0) / 1000;
+    let synced_s = inventory_read_s(tx).await?;
     for (key, run) in watches {
         let undone_s = run["undone_s"].as_i64().unwrap_or(0);
         let resource = text(&run, "resource_ref").to_string();

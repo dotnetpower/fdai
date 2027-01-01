@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: remediate.enable-purge-protection
-version: 1.0.0
+version: 1.1.0
 operation: enable
 interfaces:
 - ControlPlane
@@ -19,9 +19,6 @@ preconditions:
 - kind: graph_fresh_within_seconds
   value: 600
 - kind: no_conflicting_open_action_on_resource
-- kind: resource_property_equals
-  property: purge_protection_enabled
-  value: false
 stop_conditions:
 - kind: provider_api_error_streak
   count: 2
@@ -30,14 +27,13 @@ stop_conditions:
 blast_radius:
   computation: static_enum
   static_bucket: resource
-description: Turn on purge protection on a secret-store. Marked irreversible because once
-  purge protection is on, the provider does NOT allow turning it off - a subsequent removal
-  would require recreating the vault (out of this ActionType's scope). Risk-gate MUST route
-  this to HIL+quorum until the promotion gate is measured on the frozen scenario set.
+description: Turn on purge protection of a key vault, so that nobody can delete it for good
+  before its waiting time ends. Nobody can turn it off again, not even Microsoft, so there is no
+  rollback.
 category: remediation
 trigger_kind:
-  kind: rule_violation
-execution_path: pr_native
+  kind: both
+execution_path: direct_api
 ceiling_by_tier:
   t0:
     max_autonomy: enforce_hil
@@ -50,7 +46,7 @@ ceiling_by_tier:
     min_role: approver
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.enable-purge-protection@1.0.0
-  content_hash: sha256:5bf22746ab002c3d3f5f0b806898d470e1e3d749b6671f4167a71a2ea0bf89eb
+  resolved_ref: action-type:remediate.enable-purge-protection@1.1.0
+  content_hash: sha256:f3348b86db05ad387eae21427b35d2f5511120e01eb9045bfcff71c51a51de5f
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

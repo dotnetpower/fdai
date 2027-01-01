@@ -49,6 +49,7 @@
             if (window.fdaiSettingsAzureScope?.hydrate) {
               scopeJobs.push(window.fdaiSettingsAzureScope.hydrate());
             }
+            if (force) scopeJobs.push(window.fdaiSettingsSetupStart?.reread(fromPulse));
             if (scopeJobs.length) await Promise.allSettled(scopeJobs);
           }
           else if (pid === "settings-models") await hydrateModelsPanel();

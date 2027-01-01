@@ -626,138 +626,17 @@ pub(super) fn extract_recorded_state_3axis(
     })
 }
 
-pub(super) fn resolve_applicable_actions_for_resource_type(rt: &str) -> Vec<Value> {
-    let low = rt.to_ascii_lowercase();
-    let mut actions: Vec<(&str, &str, &str)> = Vec::new();
-    if low.contains("kubernetes") || low.contains("managedclusters") || low.contains("aks") {
-        actions.push((
-            "remediate.restrict-network-access",
-            "프라이빗 클러스터·네트워크 접근 제한",
-            "A3",
-        ));
-        actions.push((
-            "remediate.enable-rbac",
-            "Azure RBAC 클러스터 인가 활성화",
-            "A2",
-        ));
-        actions.push((
-            "remediate.enable-diagnostic-settings",
-            "컨트롤 플레인 감사 로그 진단 설정",
-            "A1",
-        ));
-        actions.push((
-            "remediate.enable-zone-redundancy",
-            "노드 풀 다중 가용 영역 확장",
-            "A3",
-        ));
-    } else if low.contains("storage") || low.contains("object-storage") {
-        actions.push((
-            "remediate.disable-public-access",
-            "익명 공용 Blob 접근 차단",
-            "A2",
-        ));
-        actions.push((
-            "remediate.restrict-network-access",
-            "프라이빗 엔드포인트 격리 구성",
-            "A3",
-        ));
-        actions.push((
-            "remediate.set-tls-policy",
-            "HTTPS 전용 · 최소 TLS 1.2 강제",
-            "A2",
-        ));
-        actions.push((
-            "remediate.enable-backup-protection",
-            "Blob 소프트 삭제·버전 보호 활성화",
-            "A1",
-        ));
-    } else if low.contains("postgres")
-        || low.contains("sql")
-        || low.contains("cosmos")
-        || low.contains("database")
-    {
-        actions.push((
-            "remediate.restrict-network-access",
-            "데이터베이스 공용 접근 차단 · 사설 연결",
-            "A3",
-        ));
-        actions.push((
-            "remediate.set-tls-policy",
-            "강제 SSL/TLS 1.2 이상 정책 적용",
-            "A2",
-        ));
-        actions.push((
-            "remediate.enable-backup-protection",
-            "지역 중복 백업·PITR 보존 정책 강화",
-            "A2",
-        ));
-    } else if low.contains("keyvault") || low.contains("secret-store") {
-        actions.push((
-            "remediate.enable-rbac",
-            "Key Vault RBAC 권한 모델 전환",
-            "A2",
-        ));
-        actions.push((
-            "remediate.restrict-network-access",
-            "방화벽·프라이빗 엔드포인트 경계 강화",
-            "A3",
-        ));
-        actions.push((
-            "remediate.enable-backup-protection",
-            "일시 삭제·영구 삭제 보호(Purge Protection)",
-            "A2",
-        ));
-    } else if low.contains("managedidentity")
-        || low.contains("roleassignment")
-        || low.contains("authorization")
-    {
-        actions.push((
-            "remediate.right-size-role",
-            "과도 권한 회수 · 최소 권한 역할 조정",
-            "A3",
-        ));
-    } else if low.contains("network")
-        || low.contains("nsg")
-        || low.contains("vnet")
-        || low.contains("subnet")
-        || low.contains("firewall")
-    {
-        actions.push((
-            "remediate.restrict-network-access",
-            "고위험 인바운드 포트 차단 · NSG 경계 강화",
-            "A3",
-        ));
-        actions.push((
-            "remediate.enable-diagnostic-settings",
-            "네트워크 흐름·방화벽 로그 수집 활성화",
-            "A1",
-        ));
-    } else {
-        actions.push((
-            "remediate.tag-add",
-            "필수 거버넌스 태그(owner/environment) 표준화",
-            "A1",
-        ));
-        actions.push((
-            "remediate.enable-diagnostic-settings",
-            "진단 설정·감사 로그 수집 연결",
-            "A1",
-        ));
-    }
-    actions
-        .into_iter()
-        .map(|(act_id, title_ko, risk)| {
-            json!({
-                "action_type": act_id,
-                "title_ko": title_ko,
-                "risk_class": risk,
-                "mode": "Shadow",
-                "requires_hil_approval": true,
-                "safeguards_required": 7,
-                "execution_authority": false
-            })
+/// What FDAI can change on this resource after an approval, and whether somebody saw it work on Azure.
+pub(super) fn possible_actions(resource: &str) -> Vec<Value> {
+    let resource = resource.trim_start_matches("resource:");
+    let named = |action: &str| {
+        json!({
+            "action_type": action,
+            "proof": fdai_agents::proof::of(action, resource),
+            "execution_authority": false
         })
-        .collect()
+    };
+    fdai_agents::change::possible(resource).into_iter().map(named).collect()
 }
 
 pub(super) fn extract_ancestor_candidate_ids(raw: &str) -> Vec<String> {
@@ -1321,7 +1200,7 @@ pub async fn fetch_ontology_instances_explore(
         recorded_state["freshness_seconds"] = json!(reads.age_secs(&root_id));
         recorded_state["stale"] = json!(reads.is_late(&root_id));
     }
-    let applicable_actions = resolve_applicable_actions_for_resource_type(&root_rt_str);
+    let applicable_actions = possible_actions(&root_id);
 
     let governance_context = match (root_findings_res, root_rules_res) {
         (Ok(findings), Ok(outcomes)) => super::rule_standing::rule_standing(&findings.rows, &outcomes.rows),

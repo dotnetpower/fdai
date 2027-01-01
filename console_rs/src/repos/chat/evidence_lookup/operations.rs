@@ -409,7 +409,8 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
          WHERE (key LIKE 'console\\_v1:operations:hil\\_decision:%' \
                 OR (key LIKE 'hil\\_park:%' AND value->>'status' <> 'pending')){filter} GROUP BY 1 ORDER BY 2 DESC, 1"
     );
-    let Ok(read) = db.query_many_readonly(&[&pending, &decided, &all_waiting, &asked, &outcomes]).await else {
+    let lined_up = crate::repos::operations::lined_up_sql();
+    let Ok(read) = db.query_many_readonly(&[&pending, &decided, &all_waiting, &asked, &outcomes, &lined_up]).await else {
         return result.failed();
     };
     let waiting = &read[0].rows;
@@ -429,6 +430,14 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
             lookup.names.iter().chain(&of_targets).cloned().collect::<Vec<_>>().join(", "), rows_total(waiting, 9), read[2].rows.first().map_or_else(String::new, |r| cell_str(r, 0))
         )
     });
+    let lined_up = rows_total(&read[5].rows, 0);
+    if lined_up > 0 {
+        result.lines.push(format!(
+            "Besides these, {lined_up} more changes of all kinds wait in line, and nobody has been asked about them yet, because FDAI keeps only 20 questions \
+             open at once. The screens call the first number 승인 대기 (Waits for approval) and this one 요청 순서 대기 (Not asked yet). Give both numbers \
+             with these names when the question is how many wait."
+        ));
+    }
     for (i, r) in waiting.iter().enumerate() {
         let target = cell_str(r, 3);
         result.lines.push(format!(

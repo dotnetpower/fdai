@@ -81,6 +81,16 @@
     };
     // Screens whose scripts live in another scope of the page, such as the ontology, take it from the window.
     if (typeof window !== "undefined") window.fdaiRuleFixHref = ruleFixHref;
+    /** What FDAI can do itself, as [Korean, English]. `proof` tells that somebody saw the change work on Azure test resources. */
+    const changeAbility = (can, proof) => {
+      if (!can) return ["직접 조치", "Do it yourself"];
+      if (!proof?.on) return ["실행 가능, Azure에서 시험한 기록 없음", "FDAI can do it, not tested on Azure yet"];
+      const day = window.fdaiTime.day(proof.on);
+      return proof.seen === "undone"
+        ? [`Azure에서 증명됨: 변경과 되돌리기 (${day})`, `Proven on Azure: the change and its undo (${day})`]
+        : [`Azure에서 증명됨: 변경, 되돌리기 없음 (${day})`, `Proven on Azure: the change, which has no undo (${day})`];
+    };
+    if (typeof window !== "undefined") window.fdaiChangeAbility = changeAbility;
     if (typeof window !== "undefined") (window.__FDAI_I18N_DOMAIN_CATALOGS__ ||= []).push(Object.fromEntries(REPORTED.filter((entry) => entry.length > 2).map((entry) => entry[4])));
 
     // Mandatory monitoring: the states of a check, the most urgent first, and what each one means.

@@ -151,7 +151,7 @@
             <div class="fdisc-live"><h3 data-fdisc="feedTitle"></h3><ul data-fdisc="feed"></ul></div>
           </div>
         </div>
-        <div class="fdisc-foot"><span data-fdisc="note"></span><a class="cs-btn" data-fdisc="past" href="/operations/change-history" hidden>${label("지난 변경 기록 채우기", "Fill in past changes")}</a><a class="cs-btn" data-fdisc="setup" href="/governance/rules?tab=watch" hidden>${label("탐지에 필요한 설정 하기", "Set up what detection needs")}</a><button type="button" class="cs-btn" data-fdisc="go"></button></div>
+        <div class="fdisc-foot"><span data-fdisc="note"></span><a class="cs-btn" data-fdisc="past" href="/operations/change-history" hidden>${label("지난 변경 기록 채우기", "Fill in past changes")}</a><a class="cs-btn" data-fdisc="setup" href="/settings/scope?tab=setup" hidden>${label("FDAI 준비하기", "Get FDAI ready")}</a><button type="button" class="cs-btn" data-fdisc="go"></button></div>
         <div class="fdisc-tip" data-fdisc="tip" hidden></div><div class="fdisc-say" data-fdisc="say" aria-live="polite" aria-atomic="true"></div>`;
       rows.clear();
       feedKey = "";

@@ -10,7 +10,11 @@ use crate::waf_gateway::{self, DEPLOY, NETWORK, SERVERS};
 use crate::waf_rules::{self, Effect, Mitigation, POLICY as WAF_POLICY};
 use crate::workload::{self, Workload, MOST_REPLICAS, PAUSED};
 use crate::revision::{self, REVISION, ROLLBACK};
-use crate::{open_port, python_task};
+use crate::network_rule::{self, DELETE as DELETE_RULE, UPSERT as UPSERT_RULE};
+use crate::redundancy::Copies as Redundancy;
+use crate::role_grant::{self, ACTION as NARROW_ROLE, IDENTITY as MANAGED_IDENTITY};
+use crate::spare_disk::{self, DISK, REMOVE};
+use crate::{app_size, diagnostics, open_port, python_task};
 use serde_json::{json, Value};
 
 /// Only a resource with this tag may take part in a drill.
@@ -40,6 +44,9 @@ const REGISTRY: &str = "microsoft.containerregistry/registries";
 const NSG: &str = "microsoft.network/networksecuritygroups";
 const CONTAINER_APP: &str = "microsoft.app/containerapps";
 const WEB_APP: &str = "microsoft.web/sites";
+const CLUSTER: &str = "microsoft.containerservice/managedclusters";
+
+const ZONES: &str = "remediate.enable-zone-redundancy";
 
 /// Nobody can undo a restart, but it keeps the data and the settings.
 pub const RESTART: &str = "ops.restart-service";
@@ -54,6 +61,11 @@ pub const REPLICA_COUNT: &str = "replica_count";
 const BLOBS: &str = "/blobServices/default";
 const TLS_ONLY: &str = "/configurations/require_secure_transport";
 const ENCRYPTION: &str = "/transparentDataEncryption/current";
+/// Nobody can turn this off again, not even Microsoft.
+const PURGE_PROTECTION: &str = "/properties/enablePurgeProtection";
+/// Where Core puts the role assignments of the subscription beside the row of an identity, because Azure
+/// keeps them as resources of their own.
+pub const ROLES_OF_THE_SUBSCRIPTION: &str = "fdaiRoleAssignments";
 /// The inventory keeps this value beside the properties of the machine.
 const IDENTITY: &str = "/identity/type";
 
@@ -93,10 +105,22 @@ pub enum Change {
     /// Deploys an application gateway with these rules in front of web servers of a virtual network.
     /// `servers` are their paths below the subscription.
     WafGateway { against: Vec<&'static Mitigation>, effect: Effect, servers: Vec<String> },
+    /// Sends the logs of a resource to this workspace, and turns on the audit of a SQL database.
+    Diagnostics { part: &'static str, workspace: String, audited: bool },
     /// Adds or removes instances.
     Capacity { api: &'static str, step: i64, write: Write },
     /// Raises or lowers the number of replicas that a container app always keeps.
     Replicas { step: i64 },
+    /// Gives a container app half of its size.
+    AppSize,
+    /// Protects a database against the loss of a zone or a region.
+    Redundancy(Redundancy),
+    /// Deletes a disk that no machine uses, and keeps a snapshot of it.
+    SpareDisk,
+    /// Writes one rule of a network security group, or deletes it when there is no `wanted`.
+    NetworkRule { name: String, wanted: Option<Value> },
+    /// Takes one role on the subscription away from a managed identity.
+    RoleGrant { assignment: String },
     /// Returns a container app to one of its earlier revisions.
     Revision { to: String },
     /// Replaces every running replica of a container app that is older than the request.
@@ -126,6 +150,14 @@ pub const EXECUTABLE_ACTIONS: &[&str] = &[
     "remediate.enable-encryption",
     "remediate.enable-tde",
     "remediate.assign-identity",
+    diagnostics::ENABLE,
+    ZONES,
+    "remediate.enable-purge-protection",
+    "remediate.right-size",
+    REMOVE,
+    NARROW_ROLE,
+    UPSERT_RULE,
+    DELETE_RULE,
     "ops.start-vm",
     "ops.deallocate-vm",
     "ops.scale-out",
@@ -201,6 +233,9 @@ pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<C
         ("remediate.enable-rbac", VAULT) => {
             setting(vault, "/properties/enableRbacAuthorization", json!(true), json!(false))
         }
+        ("remediate.enable-purge-protection", VAULT) => {
+            setting(vault, PURGE_PROTECTION, json!(true), json!(false))
+        }
         ("remediate.restrict-network-access", VAULT) => {
             setting(vault, "/properties/publicNetworkAccess", json!("Disabled"), json!("Enabled"))
         }
@@ -241,6 +276,32 @@ pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<C
             let days = days(parameters, "min_retention_days", 35)?;
             setting(server, "/properties/backup/backupRetentionDays", json!(days), json!(7))
         }
+        (diagnostics::ENABLE, kind) => {
+            let Some((part, _)) = diagnostics::logs(kind) else {
+                return Ok(None);
+            };
+            // Without a workspace there is no place for the logs, and a person has to make one first.
+            if parameters[diagnostics::WORKSPACE].is_null() {
+                return Ok(None);
+            }
+            let workspace = diagnostics::destination(parameters)?;
+            Change::Diagnostics { part, workspace, audited: diagnostics::has_audit(kind) }
+        }
+        (ZONES, POSTGRES) => Change::Redundancy(Redundancy::Standby),
+        (ZONES, SQL_DATABASE) => Change::Redundancy(Redundancy::Zones),
+        ("remediate.enable-backup-protection", SQL_DATABASE) => Change::Redundancy(Redundancy::Backups),
+        ("remediate.right-size", CONTAINER_APP) => Change::AppSize,
+        ("remediate.right-size", _) => return Ok(capacity(&kind, -1)),
+        (REMOVE, DISK) => Change::SpareDisk,
+        // The rule cannot name the role. Core adds it when there is exactly one, and otherwise a person
+        // has to choose.
+        (NARROW_ROLE, MANAGED_IDENTITY) if parameters[role_grant::ASSIGNMENT].is_null() => return Ok(None),
+        (NARROW_ROLE, MANAGED_IDENTITY) => Change::RoleGrant { assignment: role_grant::assignment(parameters)? },
+        (UPSERT_RULE, NSG) => Change::NetworkRule {
+            name: network_rule::name(parameters)?,
+            wanted: Some(network_rule::wanted(parameters)?),
+        },
+        (DELETE_RULE, NSG) => Change::NetworkRule { name: network_rule::name(parameters)?, wanted: None },
         (waf_rules::ADD, WAF_POLICY) => {
             let (against, effect) = waf_rules::wanted(parameters)?;
             Change::WafRules { against, effect }
@@ -308,9 +369,26 @@ pub fn example_parameters(action: &str, resource: &str) -> Value {
             let scope = resource.split('/').next().unwrap_or("");
             json!({"cves": cves, "effect": "log", "servers": [format!("{scope}{}", any_path(VM))]})
         }
+        diagnostics::ENABLE => example_workspace(resource.split('/').next().unwrap_or("")),
+        NARROW_ROLE => example_role(),
+        UPSERT_RULE => json!({network_rule::NAME: "x", network_rule::RULE: {
+            "access": "Deny", "direction": "Inbound", "protocol": "*", "priority": 4096,
+            "source_address_prefix": "*", "source_port_range": "*",
+            "destination_address_prefix": "*", "destination_port_range": "*"}}),
+        DELETE_RULE => json!({network_rule::NAME: "x"}),
         ROLLBACK => json!({REVISION: format!("{}--x", resource.rsplit('/').next().unwrap_or(""))}),
         _ => dated(action, &json!({}), 1),
     }
+}
+
+/// Some workspace, for a question that does not depend on which one it is.
+fn example_workspace(scope: &str) -> Value {
+    json!({diagnostics::WORKSPACE: format!("{scope}{}", any_path(diagnostics::WORKSPACES))})
+}
+
+/// Some role, for the same kind of question.
+fn example_role() -> Value {
+    json!({role_grant::ASSIGNMENT: "00000000-0000-0000-0000-000000000000"})
 }
 
 /// What can change on an app inside a cluster. Its other settings belong to the team that deploys it.
@@ -355,7 +433,7 @@ pub fn dated(action: &str, parameters: &Value, asked_at_s: i64) -> Value {
 /// judgment of the agents.
 #[must_use]
 pub fn chosen_by_person(action: &str) -> bool {
-    matches!(action, waf_rules::ADD | DEPLOY | ROLLBACK)
+    matches!(action, waf_rules::ADD | DEPLOY | ROLLBACK | UPSERT_RULE | DELETE_RULE | NARROW_ROLE)
 }
 
 /// The actions that a person can ask for on this resource without any further value. Experiments and
@@ -368,8 +446,18 @@ pub fn requestable(resource: &str) -> Vec<&'static str> {
     }
     let fits = |action: &str| {
         !action.starts_with("tool.")
+            // For instances, a smaller size is the same as one instance fewer.
+            && !(action == "remediate.right-size" && azure_type(resource) != CONTAINER_APP)
             && matches!(plan(action, resource, &dated(action, &json!({}), 1)), Ok(Some(_)))
     };
+    EXECUTABLE_ACTIONS.iter().copied().filter(|action| fits(action)).collect()
+}
+
+/// Every action that the executor can carry out on this resource, also those that need a value first.
+#[must_use]
+pub fn possible(resource: &str) -> Vec<&'static str> {
+    let given = &json!({"in_transit": true, role_grant::ASSIGNMENT: ""});
+    let fits = |action: &str| !matches!(plan(action, resource, &given), Ok(None));
     EXECUTABLE_ACTIONS.iter().copied().filter(|action| fits(action)).collect()
 }
 
@@ -390,6 +478,9 @@ const RULE_TYPES: &[(&str, &str)] = &[
     ("compute.container-app", CONTAINER_APP),
     ("compute.web-app", WEB_APP),
     ("compute.function", WEB_APP),
+    ("kubernetes-cluster", CLUSTER),
+    ("disk", DISK),
+    ("managed-identity", MANAGED_IDENTITY),
 ];
 
 /// The Azure types on which the executor can carry out this action. A tag fits every type, so the
@@ -397,7 +488,8 @@ const RULE_TYPES: &[(&str, &str)] = &[
 #[must_use]
 pub fn targets(action: &str) -> Vec<&'static str> {
     let kinds = RULE_TYPES.iter().map(|(_, kind)| *kind).chain([NETWORK, WAF_POLICY, crate::workload::DEPLOYMENT]);
-    let able = kinds.filter(|kind| !matches!(plan(action, &any_path(kind), &json!({"in_transit": true})), Ok(None)));
+    let given = json!({"in_transit": true, role_grant::ASSIGNMENT: "", diagnostics::WORKSPACE: any_path(diagnostics::WORKSPACES)});
+    let able = kinds.filter(|kind| !matches!(plan(action, &any_path(kind), &given), Ok(None)));
     let mut able: Vec<&str> = able.collect();
     able.sort_unstable();
     able.dedup();
@@ -418,8 +510,19 @@ pub fn abilities() -> String {
 /// the rule only detects and a person makes the change.
 #[must_use]
 pub fn carries_out(action: &str, rule_type: &str, parameters: &Value) -> bool {
-    let kind = RULE_TYPES.iter().find(|(name, _)| *name == rule_type).map_or("", |(_, kind)| kind);
-    matches!(plan(action, &any_path(kind), parameters), Ok(Some(_)))
+    // A rule cannot know the workspace of an installation or the name of a role, so Core adds them.
+    let example = match action {
+        diagnostics::ENABLE => example_workspace(""),
+        NARROW_ROLE => example_role(),
+        _ => Value::Null,
+    };
+    let parameters = if example.is_null() { parameters } else { &example };
+    matches!(plan(action, &path_for_rule(rule_type), parameters), Ok(Some(_)))
+}
+
+/// A path of some resource of the type that a rule names.
+pub(crate) fn path_for_rule(rule_type: &str) -> String {
+    any_path(RULE_TYPES.iter().find(|(name, _)| *name == rule_type).map_or("", |(_, kind)| kind))
 }
 
 /// A path of some resource of this provider type.
@@ -553,6 +656,12 @@ impl Change {
             Self::OpenPort { port } => open_port::closed(current, *port)?,
             Self::WafRules { against, effect } => waf_rules::goal(current, against, *effect)?,
             Self::WafGateway { .. } => waf_gateway::goal(current)?,
+            Self::Diagnostics { .. } => diagnostics::goal(current),
+            Self::AppSize => app_size::goal(current)?,
+            Self::Redundancy(copies) => copies.goal(current)?,
+            Self::SpareDisk => spare_disk::goal(current)?,
+            Self::NetworkRule { wanted, .. } => network_rule::goal(current, wanted.as_ref())?,
+            Self::RoleGrant { .. } => role_grant::goal(current)?,
             Self::Capacity { step, .. } => {
                 let now = current.as_i64().ok_or("the_resource_shows_no_instance_count")?;
                 let next = now + step;
@@ -634,6 +743,12 @@ impl Change {
             }
             // The other subnets of the network are none of our business.
             Self::WafGateway { .. } => json!({"gateway": before["gateway"]}),
+            Self::Diagnostics { .. } => diagnostics::restored(before),
+            Self::AppSize => app_size::restored(before),
+            Self::Redundancy(copies) => copies.restored(before),
+            Self::SpareDisk => spare_disk::restored(before),
+            Self::NetworkRule { .. } => network_rule::restored(before),
+            Self::RoleGrant { .. } => role_grant::restored(before),
             Self::Copies { .. } => json!({"replicas": before["replicas"]}),
             Self::Revision { .. } => revision::restored(before),
             _ => before.clone(),
@@ -646,6 +761,7 @@ impl Change {
         match self {
             Self::WafGateway { .. } => !value["gateway"].is_null(),
             Self::Revision { to } => revision::is_own_failure(value, to),
+            Self::Diagnostics { .. } => value["fdai"] == true && value["audit"] == false,
             _ => false,
         }
     }
@@ -654,7 +770,8 @@ impl Change {
     #[must_use]
     pub fn must_not_repeat(&self) -> bool {
         // An app notes the time of the request, so asking twice restarts it once.
-        !matches!(self, Self::Rollout { .. }) && (matches!(self, Self::Failover) || self.is_forward_only())
+        // Turning a protection on twice turns it on once.
+        !matches!(self, Self::Rollout { .. } | Self::Setting { .. }) && (matches!(self, Self::Failover) || self.is_forward_only())
     }
 
     /// Whether nothing can bring the state before the change back.
@@ -663,13 +780,14 @@ impl Change {
         matches!(
             self,
             Self::Task { .. } | Self::Restart { .. } | Self::Reboot { .. } | Self::Rollout { .. }
+                | Self::Setting { pointer: PURGE_PROTECTION, .. }
         )
     }
 
     /// Whether another identity can see the result, in the inventory or in the cluster of an app.
     #[must_use]
     pub fn leaves_a_trace(&self) -> bool {
-        !self.is_forward_only() || matches!(self, Self::Rollout { .. })
+        !self.is_forward_only() || matches!(self, Self::Rollout { .. } | Self::Setting { .. })
     }
 
     /// Whether Azure finished the work without reaching the goal.
@@ -682,14 +800,25 @@ impl Change {
     /// Another value then comes from somebody else.
     #[must_use]
     pub fn changes_at_once(&self) -> bool {
-        !matches!(self, Self::Power { .. } | Self::Failover | Self::WafGateway { .. }) && !self.is_forward_only()
+        !matches!(self, Self::Power { .. } | Self::Failover | Self::WafGateway { .. } | Self::Diagnostics { .. }
+            | Self::Redundancy(_) | Self::SpareDisk)
+            && !self.is_forward_only()
     }
 
-    /// Whether the resource shows exactly this value.
+    /// The value that remains when the inventory no longer has the resource.
+    #[must_use]
+    pub fn when_gone(&self) -> Option<Value> {
+        matches!(self, Self::SpareDisk).then(spare_disk::gone)
+    }
+
+    /// Whether the resource shows exactly this value. A field that starts with `_` is only a note for
+    /// the executor.
     #[must_use]
     pub fn shows(current: &Value, value: &Value) -> bool {
         match value {
-            Value::Object(wanted) => wanted.iter().all(|(name, value)| &current[name] == value),
+            Value::Object(wanted) => {
+                wanted.iter().all(|(name, value)| name.starts_with('_') || &current[name] == value)
+            }
             _ => current == value,
         }
     }
@@ -703,11 +832,20 @@ impl Change {
         let what = match self {
             // Azure keeps the tags of every resource in the same way.
             Self::Tag { .. } => return Some(String::from("tag")),
+            Self::Setting { pointer: PURGE_PROTECTION, .. } => return None,
             Self::Setting { part, pointer, .. } => format!("setting{part}{pointer}"),
             Self::PublicNetwork { .. } => String::from("public-network"),
             Self::OpenPort { .. } => String::from("open-port"),
             Self::WafRules { .. } => String::from("waf-rules"),
             Self::WafGateway { .. } => String::from("waf-gateway"),
+            Self::Diagnostics { .. } => String::from("diagnostics"),
+            Self::AppSize => String::from("size"),
+            Self::Redundancy(copies) => String::from(copies.name()),
+            Self::SpareDisk => String::from("delete-disk"),
+            Self::NetworkRule { wanted, .. } => {
+                String::from(if wanted.is_some() { "write-rule" } else { "delete-rule" })
+            }
+            Self::RoleGrant { .. } => String::from("role"),
             Self::Capacity { step, .. } => {
                 String::from(if *step > 0 { "capacity-up" } else { "capacity-down" })
             }
@@ -747,6 +885,12 @@ impl Change {
             }
             Self::WafRules { .. } => String::from("the firewall rules"),
             Self::WafGateway { .. } => String::from("the application gateway in front of the web servers"),
+            Self::Diagnostics { .. } => String::from("the logs"),
+            Self::AppSize => String::from("the size of the app"),
+            Self::Redundancy(copies) => String::from(copies.subject()),
+            Self::SpareDisk => String::from("the disk"),
+            Self::NetworkRule { name, .. } => format!("the security rule {name}"),
+            Self::RoleGrant { .. } => String::from("the role of the identity"),
             Self::Capacity { .. } => String::from("instance count"),
             Self::Replicas { .. } | Self::Copies { .. } => String::from("replica count"),
             Self::Restart { .. } | Self::Rollout { .. } => String::from("running replicas"),
@@ -782,7 +926,24 @@ impl Change {
             }
             Self::OpenPort { port } => open_port::rules(&raw["securityRules"], *port),
             Self::WafRules { against, .. } => waf_rules::state(raw, against),
+            Self::AppSize => app_size::state(raw),
+            Self::Redundancy(copies) => copies.state(row),
+            Self::SpareDisk => {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?;
+                spare_disk::state(row, i64::try_from(now.as_secs()).ok()?)
+            }
+            Self::NetworkRule { name, wanted } => network_rule::state(&raw["securityRules"], name, wanted.as_ref()),
+            Self::RoleGrant { assignment } => {
+                let all = row[ROLES_OF_THE_SUBSCRIPTION].as_array()?;
+                Some(role_grant::state(all, assignment, raw["principalId"].as_str()?))
+            }
             Self::WafGateway { .. } => waf_gateway::state(raw),
+            Self::Diagnostics { audited, .. } => {
+                let seen = &raw["fdaiObservedSettings"];
+                let names = seen["diagnostic_settings"].as_array()?.iter().filter_map(|one| one["name"].as_str());
+                let audit = if *audited { Some(seen["audit_enabled"].as_bool()?) } else { None };
+                Some(diagnostics::state(names, audit))
+            }
             Self::Capacity { .. } => {
                 // Azure shows the new count at once, even when it could not add the instance.
                 let failed = raw["provisioningState"] == "Failed";
@@ -816,6 +977,12 @@ impl Change {
                 None => json!("none"),
             },
             Self::Revision { to } => json!(revision::in_words(value, to)),
+            Self::AppSize => json!(app_size::in_words(value)),
+            Self::Redundancy(copies) => copies.in_words(value),
+            Self::SpareDisk => json!(spare_disk::in_words(value)),
+            Self::NetworkRule { .. } => json!(network_rule::in_words(value)),
+            Self::RoleGrant { .. } => json!(role_grant::in_words(value)),
+            Self::Diagnostics { workspace, .. } => json!(diagnostics::in_words(value, workspace)),
             _ => value.clone(),
         }
     }
@@ -833,7 +1000,11 @@ impl Change {
                     _ => seen["blob_soft_delete_enabled"].is_boolean(),
                 }
             }
-            Self::OpenPort { .. } => row["properties"]["securityRules"].is_array(),
+            Self::OpenPort { .. } | Self::NetworkRule { .. } => row["properties"]["securityRules"].is_array(),
+            Self::Diagnostics { audited, .. } => {
+                let seen = &row["properties"]["fdaiObservedSettings"];
+                seen["diagnostic_settings"].is_array() && (!audited || seen["audit_enabled"].is_boolean())
+            }
             _ => true,
         }
     }
@@ -925,7 +1096,7 @@ mod tests {
         let scale_set = at("microsoft.compute/virtualmachinescalesets");
         assert_eq!(requestable(&scale_set), ["ops.scale-out", "ops.scale-in"]);
         let app = at(CONTAINER_APP);
-        assert_eq!(requestable(&app), ["ops.scale-out", "ops.scale-in", RESTART]);
+        assert_eq!(requestable(&app), ["remediate.right-size", "ops.scale-out", "ops.scale-in", RESTART]);
         for unknown in ["service-health:scope-1:x", "scope-1", "", &vm.replace("scope-1", "/subscriptions/1")] {
             assert!(requestable(unknown).is_empty(), "{unknown}");
         }
@@ -949,9 +1120,11 @@ mod tests {
             assert!(catalog.contains(&(*name, (*kind).to_string())), "{name}");
         }
         let given = json!({"min_tls_version": "TLS1_2", "blocked_port": 22, "in_transit": true,
-            "retention_days": 7, "min_retention_days": 7});
+            "retention_days": 7, "min_retention_days": 7, "workspace": path(diagnostics::WORKSPACES)});
         for (name, kind) in &catalog {
             for action in EXECUTABLE_ACTIONS {
+                let mut given = given.clone();
+                given[role_grant::ASSIGNMENT] = example_role()[role_grant::ASSIGNMENT].clone();
                 let possible = matches!(plan(action, &any_path(kind), &given), Ok(Some(_)));
                 assert_eq!(carries_out(action, name, &given), possible, "{action} {name}");
             }
@@ -987,7 +1160,9 @@ mod tests {
             "tag_name": "owner", "tag_value": "team", "min_tls_version": "TLS1_2",
             "retention_days": 14, "min_retention_days": 7, "in_transit": true, "blocked_port": 22,
             "requested_at_s": 1, "cves": ["CVE-2026-142748"], "effect": "log",
-            "servers": [path(VM)], "revision": "name-1--a",
+            "servers": [path(VM)], "revision": "name-1--a", "workspace": path(diagnostics::WORKSPACES),
+            "assignment": "00000000-0000-0000-0000-000000000001", "rule_name": "x",
+            "rule": example_parameters(UPSERT_RULE, "")["rule"],
         });
         let artifact = format!("python-task:check@1#{}", "a".repeat(64));
         let task = json!({
@@ -997,13 +1172,29 @@ mod tests {
         assert!(plan(python_task::ACTION, "another", &task).is_ok_and(|change| change.is_none()));
         assert!(plan(python_task::ACTION, &path(VM), &json!({})).is_err());
         for action in EXECUTABLE_ACTIONS.iter().filter(|action| **action != python_task::ACTION) {
-            let known = [STORAGE, VAULT, POSTGRES, VM, SCALE_SET, APP_PLAN, SQL_DATABASE, NSG, CONTAINER_APP, WAF_POLICY, NETWORK]
+            let known = [STORAGE, VAULT, POSTGRES, VM, SCALE_SET, APP_PLAN, SQL_DATABASE, NSG, CONTAINER_APP, WAF_POLICY, NETWORK, DISK, MANAGED_IDENTITY]
                 .iter()
                 .any(|kind| matches!(plan(action, &path(kind), &parameters), Ok(Some(_))));
             assert!(known, "{action}");
         }
         assert_eq!(plan("remediate.rotate-secret", &path(VAULT), &parameters), Ok(None));
+        // Without a workspace the logs have no place to go.
+        assert_eq!(plan(diagnostics::ENABLE, &path(VAULT), &Value::Null), Ok(None));
         assert_eq!(plan("ops.start-vm", &path(STORAGE), &parameters), Ok(None));
+    }
+
+    #[test]
+    fn a_change_without_a_way_back_says_so_and_a_role_needs_a_name() {
+        let purge = planned("remediate.enable-purge-protection", VAULT, Value::Null);
+        assert!(purge.is_forward_only() && purge.undo_kind(&path(VAULT)).is_none());
+        assert!(purge.leaves_a_trace() && !purge.must_not_repeat(), "the inventory shows it, and twice is once");
+        assert_eq!(purge.goal(&json!(false)), Ok(Some(json!(true))));
+        assert_eq!(purge.goal(&json!(true)), Ok(None));
+        assert_eq!(plan(NARROW_ROLE, &path(MANAGED_IDENTITY), &Value::Null), Ok(None), "a person has to choose");
+        let disk = planned(REMOVE, DISK, Value::Null);
+        assert_eq!(disk.when_gone(), Some(json!({"exists": false})));
+        assert!(purge.when_gone().is_none());
+        assert!(Change::shows(&json!({"exists": true}), &json!({"exists": true, "_config": 1})), "a note is no state");
     }
 
     #[test]

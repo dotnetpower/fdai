@@ -73,6 +73,20 @@ fn without(ports: &str, port: u16) -> Vec<String> {
     below.into_iter().chain(above).collect()
 }
 
+/// Whether the fields of a rule let the internet reach this port over TCP.
+#[must_use]
+pub fn opens_to_the_internet(fields: &Value, port: u16) -> bool {
+    let is = |name: &str, wanted: &[&str]| {
+        let text = fields[name].as_str().unwrap_or("").to_ascii_lowercase();
+        wanted.contains(&text.as_str())
+    };
+    is("direction", &["inbound"])
+        && is("access", &["allow"])
+        && is("protocol", &["tcp", "*"])
+        && list(fields, SOURCE).iter().any(|source| is_internet(source))
+        && list(fields, PORTS).iter().any(|ports| covers(ports, port))
+}
+
 /// The sources and ports of each inbound rule that allows TCP and either is open to the internet
 /// or covers the port. A rule that this change made safe is still one of them.
 #[must_use]

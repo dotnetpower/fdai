@@ -112,6 +112,14 @@ const ACTION_NAMES: &[(&str, &str, &str)] = &[
     ("ops.failover-primary", "예비 서버로 전환", "Fail over to the standby"),
     ("remediate.add-waf-rule", "WAF에 취약점 차단 규칙 추가", "Add firewall rules against a vulnerability"),
     ("ops.rollback-container-app", "이전 리비전으로 되돌리기", "Return to an earlier revision"),
+    ("remediate.enable-diagnostic-settings", "진단 로그 켜기", "Turn on diagnostic logs"),
+    ("remediate.enable-zone-redundancy", "가용성 영역 이중화 켜기", "Turn on zone redundancy"),
+    ("remediate.enable-purge-protection", "영구 삭제 방지 켜기", "Turn on purge protection"),
+    ("remediate.right-size", "사용량에 맞게 크기 조정", "Resize to fit the load"),
+    ("remediate.remove-orphan-resource", "쓰지 않는 리소스 삭제", "Delete an unused resource"),
+    ("remediate.right-size-role", "과도한 역할 권한 줄이기", "Reduce excessive role permissions"),
+    ("ops.upsert-network-rule", "네트워크 규칙 추가 또는 변경", "Add or change a network rule"),
+    ("ops.delete-network-rule", "네트워크 규칙 삭제", "Delete a network rule"),
     ("ops.deploy-waf-gateway", "WAF가 있는 Application Gateway 배포", "Deploy an application gateway with a firewall"),
 ];
 
@@ -171,6 +179,9 @@ fn change_order(
     }
     if super::revision_orders::is_meant(plan) {
         return super::revision_orders::order(req, plan, judged);
+    }
+    if let Some(action) = super::rule_orders::meant(plan) {
+        return super::rule_orders::order(req, plan, action, &asked_targets(plan, results), judged);
     }
     let apps = apps_found(judged);
     if apps.is_empty() && lacks_its_app(&req.raw_prompt, plan) {

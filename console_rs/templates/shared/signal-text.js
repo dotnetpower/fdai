@@ -74,6 +74,33 @@
       if (unit === "bytes") return n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${(n / 1e6).toFixed(1)} MB`;
       return unit === "%" ? `${n}%` : unit ? `${n.toLocaleString()} ${unit}` : n.toLocaleString();
     }
+    /** Why a change was stopped before it started, by the code of the check: [Korean, English]. */
+    const FDAI_REFUSALS = {
+      the_last_instance_must_stay: ["마지막 인스턴스라 더 줄이지 않음", "The last instance must stay"],
+      the_app_has_several_containers: ["컨테이너가 여러 개인 앱이라 크기를 자동으로 정하지 않음", "The app has several containers, so FDAI does not choose their sizes"],
+      the_app_has_machines_of_its_own: ["전용 서버를 쓰는 앱이라 앱 크기를 줄여도 비용이 그대로임", "The app runs on machines of its own, so a smaller app saves nothing"],
+      the_app_keeps_several_revisions: ["리비전을 여러 개 쓰는 앱이라 크기를 바꾸지 않음", "The app keeps several revisions, so its size stays"],
+      the_resource_shows_no_size: ["현재 크기를 읽을 수 없음", "The present size cannot be read"],
+      the_app_has_an_unusual_size: ["CPU와 메모리 비율이 표준이 아니라 바꾸지 않음", "CPU and memory are not in the usual ratio, so the size stays"],
+      the_standby_is_in_the_same_zone: ["대기 서버가 이미 같은 영역에 있어 사람이 먼저 꺼야 함", "A standby already runs in the same zone. A person has to turn it off first"],
+      the_elastic_pool_decides: ["탄력적 풀의 설정을 따르는 데이터베이스라 따로 바꿀 수 없음", "The elastic pool decides this for its databases"],
+      the_size_of_the_database_does_not_allow_it: ["현재 데이터베이스 등급에서는 켤 수 없음", "The size of the database does not allow it"],
+      the_disk_is_in_use: ["사용 중인 디스크라 삭제하지 않음", "The disk is in use"],
+      a_service_manages_this_disk: ["다른 서비스가 관리하는 디스크라 삭제하지 않음", "Another service manages this disk"],
+      the_disk_was_in_use_within_a_month: ["최근 30일 안에 사용한 디스크라 삭제하지 않음", "The disk was in use within the last 30 days"],
+      this_kind_of_disk_has_no_instant_snapshot: ["스냅샷을 바로 만들 수 없는 종류의 디스크라 삭제하지 않음", "This kind of disk has no instant snapshot, so it stays"],
+      the_snapshot_of_the_disk_is_missing: ["디스크를 되살릴 스냅샷이 없음", "The snapshot of the disk is missing"],
+      rule_name_missing_or_invalid: ["규칙 이름이 없거나 쓸 수 없는 이름임", "The name of the rule is missing or not allowed"],
+      rule_missing_or_invalid: ["규칙에 빠졌거나 잘못된 값이 있음", "The rule has a missing or wrong value"],
+      the_rule_would_open_remote_access_to_the_internet: ["인터넷에 원격 접속 포트를 여는 규칙이라 만들지 않음", "The rule would open remote access to the internet"],
+      another_rule_has_this_priority: ["같은 우선순위를 쓰는 규칙이 이미 있음", "Another rule already has this priority"],
+      the_security_rules_changed_meanwhile: ["그사이 다른 사람이 보안 규칙을 바꿈", "Somebody changed the security rules meanwhile"],
+      assignment_missing_or_invalid: ["회수할 역할을 정하지 않음", "Nobody said which role to take away"],
+      the_role_belongs_to_somebody_else: ["이 ID의 역할이 아님", "The role does not belong to this identity"],
+      the_role_does_not_cover_the_subscription: ["구독 전체에 주어진 역할이 아니라 회수하지 않음", "The role does not cover the whole subscription"],
+      nobody_else_owns_the_subscription: ["회수하면 구독 소유자가 남지 않음", "Nobody else would own the subscription"],
+      fdai_does_not_change_its_own_rights: ["FDAI 자신의 권한은 바꾸지 않음", "FDAI does not change its own rights"],
+    };
     /** Each form of sentence that an agent writes as a reason, and its [Korean, English] words. */
     const FDAI_SENTENCES = (() => {
       const metric = (code) => FDAI_METRICS[code.toLowerCase()] || [code, code];
@@ -94,6 +121,7 @@
         [/^(\S+) could not be judged: /, () => ["규칙을 평가하다 오류가 나서 판단하지 못함", "Not judged, because the rule check failed"]],
         [/^(\S+) of (\d+) cases: (\d+) agreed or worked, (\d+) refused, (\d+) failed$/, (m) => [`지난 ${m[2]}건 중 동의하거나 성공 ${m[3]}건, 거절 ${m[4]}건, 실패 ${m[5]}건`, `${m[2]} earlier cases: ${m[3]} agreed or worked, ${m[4]} refused, ${m[5]} failed`]],
         [/^(\d+) of (\d+) forecasts of (\S+) were wrong$/, (m) => [`${metric(m[3])[0]} 예측 ${m[2]}건 중 ${m[1]}건이 틀림`, `${m[1]} of ${m[2]} forecasts of ${metric(m[3])[1]} were wrong`]],
+        [/^dry_run_refused:(\w+)$/, (m) => (Object.hasOwn(FDAI_REFUSALS, m[1]) ? FDAI_REFUSALS[m[1]] : ["미리 실행해 보니 지금은 바꿀 수 없음", "The dry run showed that this cannot be changed now"])],
         [/^anomaly on \S+$/, () => ["로그 오류가 평소보다 급증함", "Far more error logs than usual"]],
       ];
     })();

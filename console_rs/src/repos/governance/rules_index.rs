@@ -188,7 +188,7 @@ pub async fn fetch_rules_index(
         rules.push(json!({
             "id": rule.rule_id, "title_ko": rule.title_ko, "title_en": rule.title_en,
             "type": rule.resource_type_raw, "source": rule.source, "severity": rule.severity_lower,
-            "detect_only": rule.detect_only(), "exemption_allowed": false,
+            "detect_only": rule.detect_only(), "proof": rule.proof(), "exemption_allowed": false,
             "on": rule.activation(stored(&rule.rule_id)).enabled,
             "judged": result.is_some(), "violated": violated, "checked": checked, "at_ms": at,
         }));

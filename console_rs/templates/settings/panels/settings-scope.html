@@ -1,8 +1,12 @@
           <section class="panel-view" data-panel-id="settings-scope" data-parts data-hub-root="settings-scope" data-panel-title="관제 범위" data-panel-summary="FDAI가 지켜볼 구독과 리소스 그룹, 수집 준비 상태와 초기 설정 점검" hidden>
               <div class="settings-body sl-body-wide sl-setup">
-                <div id="slScopeFigures" data-i18n-skip role="status" aria-live="polite"></div>
+                <div class="fp-tabs" role="tablist" id="slScopeTabs" aria-label="보기">
+                  <button type="button" role="tab" id="slScopeTabScope" data-scope-tab="scope" aria-selected="true" class="is-active" data-action-surface="none"><span class="fdai-text-ko" data-i18n-skip>관제 범위</span><span class="fdai-text-en" lang="en">Monitoring scope</span></button>
+                  <button type="button" role="tab" id="slScopeTabSetup" data-scope-tab="setup" aria-selected="false" tabindex="-1" data-action-surface="none"><span class="fdai-text-ko" data-i18n-skip>FDAI 준비하기</span><span class="fdai-text-en" lang="en">Get FDAI ready</span></button>
+                </div>
+                <div data-scope-pane="scope" id="slScopeFigures" data-i18n-skip role="status" aria-live="polite"></div>
 
-                <section class="settings-group az-scope-card" id="slAzScopeCard" aria-labelledby="slAzScopeTitle" data-az-scope-state="loading" data-i18n-skip>
+                <section class="settings-group az-scope-card" id="slAzScopeCard" data-scope-pane="scope" aria-labelledby="slAzScopeTitle" data-az-scope-state="loading" data-i18n-skip>
                   <div class="card-head az-scope-card-head">
                     <div class="az-scope-head">
                       <span class="az-scope-icon" aria-hidden="true">
@@ -48,20 +52,25 @@
                   </div>
                 </section>
 
-                <div class="fp-split sl-split-even">
-                  <section class="fp-card" id="slAzReadinessCard" aria-labelledby="slAzReadinessTitle" data-i18n-skip>
-                    <div class="fp-card-head">
-                      <h3 id="slAzReadinessTitle" data-i18n="azureScope.readiness.title">수집 준비 상태</h3>
-                      <span class="fp-count" id="slAzReadinessBadgeText"></span>
-                    </div>
-                    <p id="slAzReadinessPrivateAksBanner" class="fp-card-body sl-soft" hidden></p>
-                    <div id="slAzReadinessGrid"></div>
+                <section class="fp-card" id="slAzReadinessCard" data-scope-pane="scope" aria-labelledby="slAzReadinessTitle" data-i18n-skip>
+                  <div class="fp-card-head">
+                    <h3 id="slAzReadinessTitle" data-i18n="azureScope.readiness.title">수집 준비 상태</h3>
+                    <span class="fp-count" id="slAzReadinessBadgeText"></span>
+                  </div>
+                  <p id="slAzReadinessPrivateAksBanner" class="fp-card-body sl-soft" hidden></p>
+                  <div id="slAzReadinessGrid"></div>
+                </section>
+                <div class="fp-split is-wide ss-screen is-off" data-scope-pane="setup" data-i18n-skip>
+                  <div class="ss-stack" id="slStartCards"></div>
+                  <section class="fp-card ss-side" aria-labelledby="slStartCanTitle">
+                    <div class="fp-card-head"><h3 id="slStartCanTitle"><span class="fdai-text-ko" data-i18n-skip>지금 할 수 있는 일</span><span class="fdai-text-en" lang="en">What FDAI can do now</span></h3></div>
+                    <div id="slStartCan"></div>
                   </section>
-                  <section class="fp-card" aria-labelledby="slOnbTitle">
-                    <div class="fp-card-head">
-                      <h3 id="slOnbTitle">초기 설정 점검</h3>
-                      <span class="fp-count" id="slOnbStatusBadge" data-i18n-skip></span>
-                      <div class="sl-card-tools">
+                </div>
+                <details class="fp-card sl-fold is-off" data-scope-pane="setup" id="slOnbFold">
+                  <summary class="fp-card-head"><h3 id="slOnbTitle">초기 설정 점검</h3><span class="fp-count" id="slOnbStatusBadge" data-i18n-skip></span></summary>
+                  <div class="ss-fold-tools">
+                    <div class="sl-card-tools">
                         <button type="button" class="fp-chip" id="slOnbIncompleteToggleBtn" data-action-surface="none" aria-pressed="false">미완료만 보기</button>
                         <details class="sl-tools">
                           <summary class="cs-btn is-quiet">내보내기</summary>
@@ -71,15 +80,16 @@
                           </div>
                         </details>
                       </div>
-                    </div>
-                    <div id="slOnbChecklist" data-i18n-skip></div>
-                  </section>
-                </div>
-                <div class="fp-toolbar sl-setup-links" role="group" aria-label="관련 설정">
+                  </div>
+                  <div id="slOnbChecklist" data-i18n-skip></div>
+                  <div class="ss-fold-tools">
+                    <a class="cs-btn is-quiet" href="/settings/provision" id="slOnbJumpProvisionBtn" data-action-surface="navigate"><span>배포 관리에서 리소스 확인</span></a>
+                    <button type="button" class="cs-btn is-quiet" id="slOnbAskChatBtn" data-action-surface="chat"><span>초기 설정 점검 AI 질문</span></button>
+                  </div>
+                </details>
+                <div data-scope-pane="scope" class="fp-toolbar sl-setup-links" role="group" aria-label="관련 설정">
                   <a class="cs-btn is-quiet" href="/settings/iam" data-action-surface="navigate"><span>IAM 접근 권한 요청 열기</span></a>
                   <a class="cs-btn is-quiet" href="/settings/environment" data-action-surface="navigate"><span>실행 환경 · 수집기 보기</span></a>
-                  <a class="cs-btn is-quiet" href="/settings/provision" id="slOnbJumpProvisionBtn" data-action-surface="navigate"><span>배포 관리에서 리소스 확인</span></a>
-                  <button type="button" class="cs-btn is-quiet" id="slOnbAskChatBtn" data-action-surface="chat"><span>초기 설정 점검 AI 질문</span></button>
                 </div>
               </div>
           </section>

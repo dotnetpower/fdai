@@ -58,7 +58,6 @@ pub(crate) use ontology_graph::{collection_label_ko, humanize_rule_title_ko};
 #[allow(unused_imports)]
 use ontology_graph::{
     extract_key_ontology_properties, extract_recorded_state_3axis, humanize_doc_resource_ko,
-    resolve_applicable_actions_for_resource_type,
     rule_title_needs_korean_enrichment, sql_ontology_resource_priority_case, DbRuleMeta,
 };
 pub use ontology_graph::{

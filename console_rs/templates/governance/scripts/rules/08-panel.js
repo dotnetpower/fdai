@@ -200,7 +200,7 @@
         put(head() + loading());
         const d = await ruleDetail(x.id);
         put(head(d) + (x.violated ? part(T("조치 방법", "What to do"), fix(d)) + part(T("주의", "Be careful"), own?.[5] ? esc(tx(own[5])) : "") : "") + (x.violated ? placeList(T("대상", "Resources"), hits, UNIT_IS_SUB.has(x.id) ? 0 : x.violated) : "") + hist + conditions(d)
-          + facts([[T("효과", "Benefit"), rich(said(d.benefit_ko, d.benefit_en))], [T("확인 방법", "How to check"), rich(said(d.verify_ko, d.verify_en))], [T("동작 방식", "Action"), x.m === "see" ? T("알림만", "Alert only") : T("조치까지 제안", "Suggests a fix")], [T("예외", "Exemption"), x.exempt ? T("리소스마다 등록할 수 있음", "Possible for a single resource") : ""], [T("공격 기법", "Attack techniques"), mono(d.mitre_techniques)], ...ruleFacts({ ...x, n: said(d.title_ko, d.title_en) || x.n }), [T("원문", "Original text"), outside(d.source_url, T("출처 열기", "Open the source"))]]));
+          + facts([[T("효과", "Benefit"), rich(said(d.benefit_ko, d.benefit_en))], [T("확인 방법", "How to check"), rich(said(d.verify_ko, d.verify_en))], [T("동작 방식", "Action"), x.m === "see" ? T("알림만", "Alert only") : T("조치까지 제안", "Suggests a fix")], [T("FDAI의 변경", "Change by FDAI"), T(...changeAbility(x.m === "fix", x.proof))], [T("예외", "Exemption"), x.exempt ? T("리소스마다 등록할 수 있음", "Possible for a single resource") : ""], [T("공격 기법", "Attack techniques"), mono(d.mitre_techniques)], ...ruleFacts({ ...x, n: said(d.title_ko, d.title_en) || x.n }), [T("원문", "Original text"), outside(d.source_url, T("출처 열기", "Open the source"))]]));
         fillHistory(x.id);
       },
       async cat(o, put) {

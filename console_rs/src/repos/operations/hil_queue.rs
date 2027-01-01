@@ -232,8 +232,10 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
             } else {
                 json!([])
             };
+            let action = str_field(&parsed, &["action_type"]);
             json!({
                 "key": key,
+                "proof": fdai_agents::proof::of(&action, target_ref.trim_start_matches("resource:")),
                 "freezes": frozen,
                 "during_freeze": parsed["during_freeze"],
                 "administrator": parsed["administrator_name"].as_str().or_else(|| parsed["administrator"].as_str()),
@@ -246,7 +248,7 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
                 "checks": str_field(&parsed, &["checks"]),
                 "checks_wait_for": str_field(&parsed, &["checks_wait_for"]),
                 "expired": !is_terminal && is_expired_row,
-                "action_type": str_field(&parsed, &["action_type"]),
+                "action_type": action,
                 "mode": str_field(&parsed, &["action", "mode"]),
                 "target_resource_ref": target_ref,
                 "correlation_id": correlation_id,

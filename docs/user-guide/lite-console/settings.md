@@ -27,6 +27,20 @@ only in this browser. Settings for AI answers are saved in your account and foll
 Saving a scope grants no Azure access and changes no resource. The screen lists missing permissions
 separately. For every step, see [Set the monitoring scope](../guides/set-monitoring-scope.md).
 
+## Connect the rest: Get FDAI ready
+
+**Get FDAI ready** is the second tab of the monitoring scope and has its own entry in the settings menu. It shows
+one card each for the subscriptions, logs, alerts, operations documents, and code repository.
+
+1. Open a card that says **Not connected** or **Partly**. Logs and alerts are the two to do first.
+2. Look at **Accounts and permissions**. It names the managed identity, its subscription and roles, or what the
+   connection uses instead, such as a webhook address. A missing permission shows **Give it** and doesn't stop the setup.
+3. Connect in the card. Logs open a setup window that asks for your own Azure sign-in.
+4. Select a check question. The chat answers with the data that it read.
+
+Only a Console Owner can connect. Others can copy a message for the Owner. **Initial setup check** below the cards
+lists the state of the installation.
+
 ## Give roles: Users & IAM
 
 ![Users and IAM settings](images/settings-users.en.webp)

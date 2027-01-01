@@ -710,6 +710,9 @@ enum LastRequest {
     JustEnded,
     /// The same request may go out again.
     Ended,
+    /// Azure accepted it, and gave up on it a while ago. It may go out again, also when the same change
+    /// must not happen twice.
+    Failed,
 }
 
 /// Asks Azure what became of the last request, and keeps the reason when Azure gave up on it.
@@ -717,9 +720,13 @@ async fn last_request(state: &IsolatedExecutorState, record: &mut Value) -> Last
     let Some(path) = record["work"].as_str() else {
         return LastRequest::Ended;
     };
+    let mut over = LastRequest::Ended;
     match state.azure.work(path).await {
         Ok(Work::Running) => return LastRequest::Running,
-        Ok(Work::Failed(reason)) => record["provider_error"] = json!(reason),
+        Ok(Work::Failed(reason)) => {
+            record["provider_error"] = json!(reason);
+            over = LastRequest::Failed;
+        }
         // The role of the executor may change the resource without a right to read this answer.
         Err(ProviderError::Refused(code)) => {
             record["provider_error"] = json!(format!("no_effect_and_reason_not_readable:{code}"));
@@ -728,7 +735,7 @@ async fn last_request(state: &IsolatedExecutorState, record: &mut Value) -> Last
     }
     let sent = record["sent_at_s"].as_u64().unwrap_or(0);
     if now_unix_secs().saturating_sub(sent) >= SEND_AGAIN_SECS {
-        LastRequest::Ended
+        over
     } else {
         LastRequest::JustEnded
     }
@@ -816,17 +823,23 @@ async fn dispatch(
     } else if seen.settled && !Change::shows(&seen.value, &record["value_after"]) {
         // The first request may never have reached Azure.
         let untouched = Change::shows(&seen.value, &record["value_before"]);
-        if untouched && may_change && !change.must_not_repeat() {
-            let last = last_request(state, &mut record).await;
+        let last = if untouched && may_change && !(change.must_not_repeat() && change.is_forward_only()) {
+            last_request(state, &mut record).await
+        } else {
+            LastRequest::Running
+        };
+        // The unchanged value and the answer of Azure together say that the failed request did nothing.
+        let may_send = last == LastRequest::Failed || !change.must_not_repeat();
+        if untouched && may_change && may_send {
             let reason = record["provider_error"].as_str().map(String::from);
             if let (true, Some(reason)) = (worked_s(&record).unwrap_or(0) > limit_s(&record), reason) {
                 match last {
                     // Nothing changed, so there is nothing to observe or undo.
-                    LastRequest::Ended => return refuse(state, record, &reason).await,
+                    LastRequest::Ended | LastRequest::Failed => return refuse(state, record, &reason).await,
                     LastRequest::JustEnded => return Ok(record),
                     LastRequest::Running => {}
                 }
-            } else if last == LastRequest::Ended {
+            } else if matches!(last, LastRequest::Ended | LastRequest::Failed) {
                 match write(state, &scope, &change, &record["value_after"], &seen.value).await {
                     Err(error) => return provider_error(state, record, error).await,
                     Ok(Err(reason)) => return refuse(state, record, &reason).await,
@@ -1043,8 +1056,9 @@ async fn roll_back(state: &IsolatedExecutorState, body: &Value) -> Result<Value,
             state.store.save(&mut record, false).await.map_err(store_failed)?;
         }
         let ours = ours || change.is_partly_done(&seen.value);
-        let again = ours && (first || !change.must_not_repeat());
-        if again && last_request(state, &mut record).await == LastRequest::Ended {
+        let last = if ours { last_request(state, &mut record).await } else { LastRequest::Running };
+        let may_send = first || last == LastRequest::Failed || !change.must_not_repeat();
+        if may_send && matches!(last, LastRequest::Ended | LastRequest::Failed) {
             match state.azure.write(&scope, &change, &goal, &seen.value).await {
                 Ok(work) => sent(state, &mut record, work).await?,
                 Err(ProviderError::Refused(reason)) => return give_up(state, record, &reason).await,
@@ -1063,6 +1077,8 @@ async fn roll_back(state: &IsolatedExecutorState, body: &Value) -> Result<Value,
         return Ok(record);
     }
     record["rolled_back_at_s"] = json!(now_unix_secs());
+    // Azure was busy for a moment, and a later request restored the value.
+    record["provider_error"] = Value::Null;
     step(&mut record, "rolled_back", "Vidar", "previous_state_restored");
     state.store.save(&mut record, true).await.map_err(store_failed)?;
     Ok(record)

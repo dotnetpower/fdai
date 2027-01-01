@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: remediate.enable-backup-protection
-version: 1.1.0
+version: 1.2.0
 operation: enable
 interfaces:
 - ControlPlane
@@ -22,13 +22,12 @@ stop_conditions:
 - kind: provider_api_error_streak
   count: 3
 - kind: time_box_exceeded_seconds
-  seconds: 900
+  seconds: 1800
 blast_radius:
   computation: static_enum
   static_bucket: resource
-description: Turn on blob soft delete, blob versioning, or a longer PostgreSQL backup
-  retention. A rollback restores the earlier setting. Protections that Azure never lets
-  anyone turn off, such as purge protection, are only recorded.
+description: Turn on blob soft delete, blob versioning, a longer PostgreSQL backup retention, or
+  backups of a SQL database in a second region. A rollback restores the earlier setting.
 category: remediation
 trigger_kind:
   kind: rule_violation
@@ -45,7 +44,7 @@ ceiling_by_tier:
     min_role: approver
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.enable-backup-protection@1.1.0
-  content_hash: sha256:fc21d02d308162101feae8cef27c973e29e1a9d44dbcf4b0f9084a9ed4d9fc1e
+  resolved_ref: action-type:remediate.enable-backup-protection@1.2.0
+  content_hash: sha256:f709c9e175a5898675647993f18afe7bcf1c8d2c7a426ec7c84bf3c1248707aa
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

@@ -60,7 +60,7 @@
     function indexOf(data) {
       const rows = data.rules.map((r) => searchable(settle({
         id: r.id, n: r.title_en || r.title_ko || r.id, ko: r.title_ko || "", t: r.type || "", src: r.source, sev: r.severity,
-        m: r.detect_only ? "see" : "fix", can: true, on: r.on, exempt: r.exemption_allowed, violated: r.violated, checked: r.checked, at: r.at_ms,
+        m: r.detect_only ? "see" : "fix", proof: r.proof || null, can: true, on: r.on, exempt: r.exemption_allowed, violated: r.violated, checked: r.checked, at: r.at_ms,
         base: !r.judged || r.checked === 0 ? "none" : r.violated ? "bad" : "ok",
         s: serviceOf(r.type || "", r.title_en || "", r.source), p: topicOf(r.title_en || "", r.id),
       })));

@@ -4,10 +4,12 @@
 //! What a change costs each month, from public list prices.
 
 use crate::change::{azure_type, Change};
+use crate::redundancy::Copies;
 use crate::waf_gateway::{NETWORK, PRICE_METER};
 use serde_json::Value;
 
 const GATEWAY: &str = "Application Gateway";
+const POSTGRES: &str = "Azure Database for PostgreSQL";
 
 /// The number of hours that Azure uses for a month.
 pub const HOURS_PER_MONTH: f64 = 730.0;
@@ -45,6 +47,8 @@ impl Size {
                 text("/sku/name").replacen('v', " v", 1),
                 row.pointer("/properties/reserved") == Some(&Value::Bool(true)),
             ),
+            // A standby costs as much as the server itself.
+            "microsoft.dbforpostgresql/flexibleservers" => (POSTGRES, text("/sku/name").to_string(), false),
             // The price of a gateway that would be deployed into this network.
             NETWORK => (GATEWAY, String::from("Standard"), false),
             _ => return None,
@@ -72,7 +76,7 @@ impl Size {
                 self.region
             );
         }
-        let name = if self.service == "Virtual Machines" { "armSkuName" } else { "skuName" };
+        let name = if ["Virtual Machines", POSTGRES].contains(&self.service) { "armSkuName" } else { "skuName" };
         format!(
             "serviceName eq '{}' and armRegionName eq '{}' and {name} eq '{}' and priceType eq \
              'Consumption'",
@@ -116,6 +120,8 @@ pub fn monthly_change(change: &Change, from: &Value, to: &Value, hourly: Option<
         Change::Tag { .. }
         | Change::PublicNetwork { .. }
         | Change::OpenPort { .. }
+        | Change::NetworkRule { .. }
+        | Change::RoleGrant { .. }
         | Change::WafRules { .. }
         | Change::Failover
         | Change::Restart { .. }
@@ -126,7 +132,17 @@ pub fn monthly_change(change: &Change, from: &Value, to: &Value, hourly: Option<
         | Change::Task { .. } => return Some(0.0),
         // A container app is billed by its use, so its price for one more replica is not known here.
         // An earlier revision can ask for another size.
-        Change::Replicas { .. } | Change::Revision { .. } => return None,
+        Change::Replicas { .. } | Change::Revision { .. } | Change::AppSize => return None,
+        // The snapshot costs for what the disk holds, and nobody knows how much that is. Zones and a second
+        // region cost a share that depends on the size and the data.
+        Change::SpareDisk | Change::Redundancy(Copies::Zones | Copies::Backups) => return None,
+        // Without the storage of the standby.
+        Change::Redundancy(Copies::Standby) => {
+            let has = |value: &Value| i8::from(value["mode"] != "Disabled");
+            f64::from(has(to) - has(from))
+        }
+        // The workspace charges each gigabyte of logs, and nobody knows the amount before they arrive.
+        Change::Diagnostics { .. } => return None,
         // Kept versions and deleted data need storage, and the amount depends on the data.
         Change::Setting { pointer, .. } => {
             let keeps_data = ["Versioning", "etention"].iter().any(|word| pointer.contains(word));

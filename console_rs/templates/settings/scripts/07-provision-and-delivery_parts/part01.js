@@ -500,6 +500,7 @@
     const v = (params.get("view") || "").trim().toLowerCase();
     if (v === "onboarding") {
       params.delete("view");
+      params.set("tab", "setup");
       const qs = params.toString();
       const target = qs ? `/settings/scope?${qs}` : "/settings/scope";
       if (typeof window.fdaiV1NavigatePanel === "function") {

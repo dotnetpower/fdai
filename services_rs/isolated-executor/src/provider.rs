@@ -11,7 +11,8 @@ use fdai_agents::change::{
     find_tag, network_access, replicas, restarted, zones, Change, Write, DRILL_ALLOWED, DRILL_TAG, TASK_FAILED,
     TASK_SUCCEEDED,
 };
-use fdai_agents::{open_port, waf_gateway, waf_rules};
+use fdai_agents::redundancy::Copies;
+use fdai_agents::{app_size, network_rule, open_port, waf_gateway, waf_rules};
 use fdai_contracts::arm_scope::arm_scope;
 use fdai_agents::python_task::machine_is_ready;
 use fdai_domain_core::anti_hallucination::parse_rfc3339_epoch_secs;
@@ -23,12 +24,16 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 mod cluster;
+mod diagnostics;
+mod disk;
+mod role;
 mod revision;
 
 const ARM: &str = "https://management.azure.com";
 const TAGS: &str = "/providers/Microsoft.Resources/tags/default?api-version=2021-04-01";
 const VM_API: &str = "2024-07-01";
 const POSTGRES_API: &str = "2024-08-01";
+const SQL_API: &str = "2023-08-01";
 const NETWORK_API: &str = "2024-05-01";
 const APP_API: &str = "2024-03-01";
 const STACK_API: &str = "2024-03-01";
@@ -97,6 +102,13 @@ fn put_at(document: &mut Value, pointer: &str, value: &Value) {
         slot = &mut slot[name];
     }
     *slot = value.clone();
+}
+
+const fn redundancy_api(copies: Copies) -> &'static str {
+    match copies {
+        Copies::Standby => POSTGRES_API,
+        Copies::Zones | Copies::Backups => SQL_API,
+    }
 }
 
 /// The object id of the identity that a token stands for.
@@ -314,6 +326,25 @@ impl Azure {
                 Seen::new(waf_rules::state(&answer["properties"], against).ok_or_else(missing)?, settled(&answer))
             }
             Change::WafGateway { servers, .. } => self.read_gateway(scope, servers).await?,
+            Change::Diagnostics { part, audited, .. } => self.read_diagnostics(scope, part, *audited).await?,
+            Change::AppSize => {
+                let answer = self.get(&format!("{scope}?api-version={APP_API}")).await?;
+                let missing = || ProviderError::Unknown(String::from("azure_containers_missing_in_answer"));
+                Seen::new(app_size::state(&answer["properties"]).ok_or_else(missing)?, settled(&answer))
+            }
+            Change::Redundancy(copies) => {
+                let answer = self.get(&format!("{scope}?api-version={}", redundancy_api(*copies))).await?;
+                let missing = || ProviderError::Unknown(String::from("azure_redundancy_missing_in_answer"));
+                Seen::new(copies.state(&answer).ok_or_else(missing)?, copies.is_settled(&answer))
+            }
+            Change::SpareDisk => self.read_disk(scope).await?,
+            Change::NetworkRule { name, wanted } => {
+                let answer = self.get(&format!("{scope}?api-version={NETWORK_API}")).await?;
+                let rules = network_rule::state(&answer["properties"]["securityRules"], name, wanted.as_ref());
+                let missing = || ProviderError::Unknown(String::from("azure_rules_missing_in_answer"));
+                Seen::new(rules.ok_or_else(missing)?, settled(&answer))
+            }
+            Change::RoleGrant { assignment } => self.read_role(scope, assignment).await?,
             Change::Capacity { api, .. } => {
                 let answer = self.get(&format!("{scope}?api-version={api}")).await?;
                 Seen::new(answer["sku"]["capacity"].clone(), settled(&answer))
@@ -476,6 +507,28 @@ impl Azure {
                 let sent = self.call_when(Method::PUT, &path, &group, tag.as_deref()).await;
                 return sent.map(|(_, work)| work);
             }
+            Change::NetworkRule { name, .. } => {
+                let path = format!("{scope}?api-version={NETWORK_API}");
+                let mut group = self.get(&path).await?;
+                network_rule::put(&mut group, name, value, now)
+                    .map_err(|code| ProviderError::Unknown(String::from(code)))?;
+                let tag = group["etag"].as_str().map(String::from);
+                let sent = self.call_when(Method::PUT, &path, &group, tag.as_deref()).await;
+                return sent.map(|(_, work)| work);
+            }
+            Change::AppSize => {
+                let path = format!("{scope}?api-version={APP_API}");
+                let containers = app_size::containers(&self.get(&path).await?, value);
+                let changed = || ProviderError::Unknown(String::from("the_containers_changed_meanwhile"));
+                // As above, Azure has to choose the name of the new revision.
+                let template = json!({"containers": containers.ok_or_else(changed)?, "revisionSuffix": null});
+                (Method::PATCH, path, json!({"properties": {"template": template}}))
+            }
+            Change::Redundancy(copies) => {
+                (Method::PATCH, format!("{scope}?api-version={}", redundancy_api(*copies)), copies.body(value))
+            }
+            Change::SpareDisk => return self.write_disk(scope, value).await,
+            Change::RoleGrant { assignment } => return self.write_role(scope, assignment, value).await.map(|()| None),
             // The same for the rules of a firewall policy.
             Change::WafRules { against, .. } => {
                 let path = format!("{scope}?api-version={NETWORK_API}");
@@ -485,6 +538,9 @@ impl Azure {
                 let tag = policy["etag"].as_str().map(String::from);
                 let sent = self.call_when(Method::PUT, &path, &policy, tag.as_deref()).await;
                 return sent.map(|(_, work)| work);
+            }
+            Change::Diagnostics { part, workspace, .. } => {
+                return self.write_diagnostics(scope, part, workspace, value, now).await.map(|()| None)
             }
             Change::WafGateway { .. } if value["gateway"].is_null() => {
                 let path = format!(
@@ -512,7 +568,9 @@ impl Azure {
             }
             Change::Replicas { .. } => {
                 let scale = json!({"minReplicas": value["min"], "maxReplicas": value["max"]});
-                let body = json!({"properties": {"template": {"scale": scale}}});
+                // Azure makes a new revision. With a name that the template fixed, it would be refused,
+                // because the running revision already has that name.
+                let body = json!({"properties": {"template": {"scale": scale, "revisionSuffix": null}}});
                 (Method::PATCH, format!("{scope}?api-version={APP_API}"), body)
             }
             Change::Revision { .. } => {

@@ -76,6 +76,14 @@ test("the change of an app in a cluster reads as a sentence", () => {
   assert.equal(effect("the revision that serves the requests from web--b to the settings of web--a"), "요청을 처리하는 리비전: web--b → web--a의 설정으로 만든 새 리비전");
   assert.equal(effect("the application gateway in front of the web servers from none to one in the new subnet 10.61.0.0/24, closed to the internet"),
     "웹 서버 앞의 Application Gateway: 없음 → 새 서브넷 10.61.0.0/24에 1개, 인터넷에는 닫힌 상태");
+  assert.equal(effect("the logs from not sent, audit off to sent to the workspace log-central, charged by amount, audit on"),
+    "로그: 보내지 않음, 감사 꺼짐 → 작업 영역 log-central에 보냄(보낸 양만큼 요금 발생), 감사 켜짐");
+  assert.equal(effect("the size of the app from 0.5 CPU and 1Gi to 0.25 CPU and 0.5Gi"), "앱 크기: CPU 0.5, 메모리 1Gi → CPU 0.25, 메모리 0.5Gi");
+  assert.equal(effect("the disk from 4 GB that no machine uses to deleted, with a snapshot of it kept"), "디스크: 쓰는 곳이 없는 4 GB → 삭제하고 스냅샷은 보관");
+  assert.equal(effect("the security rule web from no such rule to Deny Inbound Tcp, source Internet, destination *, port 8080, priority 1000"),
+    "보안 규칙 web: 없음 → 차단, 들어오는 연결, Tcp, 출발지 Internet, 목적지 *, 포트 8080, 우선순위 1000");
+  assert.equal(effect("the role of the identity from Contributor on the whole subscription to not assigned"), "ID의 구독 역할: 구독 전체에 Contributor → 없음");
+  assert.equal(effect("zone redundancy from off to on"), "영역 이중화: 꺼짐 → 켜짐");
   assert.equal(effect("the firewall rules from CVE-2026-105519: a rule that only logs to CVE-2026-105519: a rule that blocks"),
     "WAF 규칙: CVE-2026-105519 기록만 하는 규칙 → CVE-2026-105519 차단하는 규칙");
   assert.equal(ops.opsAgentNotes({ reason: "Another change waits until somebody has seen this undo work: the firewall rules" }).reason[0],

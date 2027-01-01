@@ -150,6 +150,7 @@
           const sp = new URLSearchParams(location.search);
           if ((sp.get("view") || "").trim().toLowerCase() === "onboarding") {
             sp.delete("view");
+            sp.set("tab", "setup");
           }
           const cleaned = sp.toString();
           queryStr = cleaned ? `?${cleaned}` : "";
@@ -304,6 +305,7 @@
       if (typeof hydratePanelById === "function") {
         hydratePanelById(resolvedId).catch(() => {});
       }
+      window.setTimeout(() => window.fdaiSettingsSetupStart?.sync()); // the address is final only after this
       return resolvedId;
     }
 
