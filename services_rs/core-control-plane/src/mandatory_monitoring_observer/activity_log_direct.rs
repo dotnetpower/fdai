@@ -167,21 +167,34 @@ fn log_path_above(scope: &str, (since_ms, until_ms): (i64, Option<i64>)) -> Resu
     Ok(format!("{scope}/providers/Microsoft.Insights/eventtypes/management/values?api-version={version}&$filter={}", encode(&filter)))
 }
 
-fn first_page_path(sub: &str, (since_ms, until_ms): (i64, Option<i64>), group: Option<&str>) -> Result<String, String> {
+fn first_page_path(sub: &str, window: (i64, Option<i64>), group: Option<&str>) -> Result<String, String> {
+    match group {
+        Some(group) if !is_valid_resource_group(group) => Err(String::from("invalid_resource_group_scope")),
+        Some(group) => Ok(filtered_page_path(sub, window, &format!(" and resourceGroupName eq '{group}'"))),
+        None => Ok(filtered_page_path(sub, window, "")),
+    }
+}
+
+/// The log of one resource and of everything below it. Azure takes the ID in any case.
+fn resource_page_path(resource: &str, window: (i64, Option<i64>)) -> Result<String, String> {
+    let is_plain = resource.chars().all(|c| c.is_alphanumeric() || matches!(c, '/' | '-' | '_' | '.' | '(' | ')'));
+    let sub = resource.strip_prefix("/subscriptions/").and_then(|rest| rest.split_once("/resourcegroups/")).map(|(sub, _)| sub);
+    match sub.filter(|sub| is_plain && is_valid_subscription_id(sub)) {
+        Some(sub) => Ok(filtered_page_path(sub, window, &format!(" and resourceUri eq '{resource}'"))),
+        None => Err(String::from("invalid_resource_id")),
+    }
+}
+
+fn filtered_page_path(sub: &str, (since_ms, until_ms): (i64, Option<i64>), more: &str) -> String {
     let mut filter = format!("eventTimestamp ge '{}'", format_iso_utc(since_ms));
     if let Some(until) = until_ms {
         filter.push_str(&format!(" and eventTimestamp le '{}'", format_iso_utc(until)));
     }
-    if let Some(group) = group {
-        if !is_valid_resource_group(group) {
-            return Err(String::from("invalid_resource_group_scope"));
-        }
-        filter.push_str(&format!(" and resourceGroupName eq '{group}'"));
-    }
-    Ok(format!(
+    filter.push_str(more);
+    format!(
         "/subscriptions/{sub}/providers/Microsoft.Insights/eventtypes/management/values?api-version=2015-04-01&$filter={}",
         encode(&filter)
-    ))
+    )
 }
 
 /// A stretch that is read part by part, oldest first. A slow or crowded read needs several cycles.
@@ -682,16 +695,42 @@ pub(crate) async fn read_events_between(
 ) -> Result<(), String> {
     let mut parts = vec![(from_ms, to_ms)];
     while let Some((from, to)) = parts.pop() {
-        match read_pages(get, target, (from, Some(to)), MAX_ACTIVITY_LOG_PAGES, per_call, deadline, keep).await {
-            DirectReadState::Truncated if to - from > MIN_CHUNK_MS => {
-                let middle = from + (to - from) / 2;
-                parts.push((middle, to));
-                parts.push((from, middle));
-            }
-            DirectReadState::Truncated => return Err(String::from("page_limit_reached")),
-            DirectReadState::Failed(err) => return Err(err),
-            _ => {}
+        let read = read_pages(get, target, (from, Some(to)), MAX_ACTIVITY_LOG_PAGES, per_call, deadline, keep).await;
+        halve_or_end(read, (from, to), &mut parts)?;
+    }
+    Ok(())
+}
+
+/// Like [`read_events_between`] for one resource and everything below it. `resource` is an ID in lower
+/// case. However much happens elsewhere in the same resource group, this read stays short.
+pub(crate) async fn read_resource_events(
+    get: &ReadPage<'_>,
+    resource: &str,
+    (from_ms, to_ms): (i64, i64),
+    per_call: Duration,
+    deadline: Instant,
+    keep: &mut (dyn FnMut(&Value) + Send),
+) -> Result<(), String> {
+    let mut parts = vec![(from_ms, to_ms)];
+    while let Some((from, to)) = parts.pop() {
+        let first = resource_page_path(resource, (from, Some(to)));
+        let read = follow_pages(get, vec![first], MAX_ACTIVITY_LOG_PAGES, per_call, deadline, keep).await;
+        halve_or_end(read, (from, to), &mut parts)?;
+    }
+    Ok(())
+}
+
+/// A part with more events than one read returns is read again in halves.
+fn halve_or_end(read: DirectReadState, (from, to): (i64, i64), parts: &mut Vec<(i64, i64)>) -> Result<(), String> {
+    match read {
+        DirectReadState::Truncated if to - from > MIN_CHUNK_MS => {
+            let middle = from + (to - from) / 2;
+            parts.push((middle, to));
+            parts.push((from, middle));
         }
+        DirectReadState::Truncated => return Err(String::from("page_limit_reached")),
+        DirectReadState::Failed(err) => return Err(err),
+        _ => {}
     }
     Ok(())
 }

@@ -182,6 +182,12 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
         // The operations of one deletion are more than the groups that are gone.
         format!("SELECT lower(j.subject_ref), to_char(max(j.effective_at) AT TIME ZONE 'UTC', {iso}), count(*) OVER () {activity} \
                  AND {done} AND lower(j.operation) = 'microsoft.resources/subscriptions/resourcegroups/delete' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 100"),
+        // "How many a day" was answered with "not known" for one kind of act, such as a role assignment.
+        // Acts on access rights come first: they are few, and people ask for them.
+        format!("SELECT op, sum(n)::bigint, string_agg(day || ' ' || n || CASE WHEN bad > 0 THEN ' (' || bad || ' without success)' ELSE '' END, ', ' ORDER BY first), \
+                 count(*) OVER () FROM (SELECT lower(j.operation) AS op, to_char(j.effective_at AT TIME ZONE 'Asia/Seoul', 'MM-DD') AS day, min(j.effective_at) AS first, \
+                 count(*) AS n, count(*) FILTER (WHERE NOT ({done})) AS bad {activity} GROUP BY 1, 2) d \
+                 GROUP BY op ORDER BY (op LIKE 'microsoft.authorization/%') DESC, 2 DESC, 1 LIMIT 25"),
     ];
     let refs: Vec<&str> = sqls.iter().map(String::as_str).collect();
     let Ok(read) = db.query_many_readonly(&refs).await else {
@@ -272,6 +278,7 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
                 cell_i64(r, 2).unwrap_or(0), cell_i64(r, 3).unwrap_or(0))).collect::<Vec<_>>().join("; ")
         ));
     }
+    result.lines.extend(acts_per_day(&read[10].rows));
     for r in operations {
         result.identifier(&cell_str(r, 0));
     }
@@ -376,6 +383,19 @@ fn two_kinds_of_changes(acts: i64, settings: i64) -> Option<String> {
             acts + settings
         )
     })
+}
+
+/// How often each operation was done on each day of Korea. One day alone is already told by the counts before it.
+fn acts_per_day(rows: &[Vec<Option<String>>]) -> Option<String> {
+    if !rows.iter().any(|r| cell_str(r, 2).contains(", ")) {
+        return None;
+    }
+    let more = rows_total(rows, 3) - 25;
+    Some(format!(
+        "  Count by operation and day in Korean time (complete for the operations listed; a day that is not named had none{}): {}",
+        if more > 0 { format!("; {more} further operations are not listed") } else { String::new() },
+        rows.iter().map(|r| format!("{}: {}", cell_str(r, 0), cell_str(r, 2))).collect::<Vec<_>>().join("; ")
+    ))
 }
 
 /// Values as people read them.
@@ -696,6 +716,14 @@ mod tests {
         let line = two_kinds_of_changes(4750, 2891).expect("a line");
         assert!(line.contains("total 7641 is NOT") && line.contains("4750 operations") && line.contains("2891 changed settings"), "{line}");
         assert_eq!((two_kinds_of_changes(5, 0), two_kinds_of_changes(0, 5)), (None, None));
+    }
+
+    #[test]
+    fn acts_of_several_days_are_counted_by_day() {
+        let row = |op: &str, days: &str| vec![Some(op.to_string()), Some(String::from("5")), Some(days.to_string()), Some(String::from("27"))];
+        assert_eq!(acts_per_day(&[row("a/write", "12-31 5")]), None);
+        let told = acts_per_day(&[row("a/write", "12-30 2, 12-31 3 (1 without success)")]).unwrap();
+        assert!(told.contains("a/write: 12-30 2, 12-31 3 (1 without success)") && told.contains("2 further operations"), "{told}");
     }
 
     #[test]

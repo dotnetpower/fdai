@@ -131,6 +131,19 @@ pub struct StencilLayerInput<'a> {
     pub profile_json: Option<&'a str>,
 }
 
+/// Returns the alert id of an alert deep link (`?alert=<id>`), accepting only the characters the
+/// alert dispatcher emits.
+pub(crate) fn alert_link_id(query: Option<&str>) -> Option<&str> {
+    query?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("alert="))
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 64
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+}
+
 impl StencilPolicy {
     /// Returns an unscoped policy with all 65 Console v1 panels enabled.
     #[must_use]
@@ -411,6 +424,25 @@ impl StencilPolicy {
             .into_iter()
             .find(|id| self.is_panel_enabled(id))
             .unwrap_or("dashboard")
+    }
+
+    /// Where a link from a message (`?alert=<id>`) goes, or `None` when the page itself may open.
+    ///
+    /// A message links to the screen of its topic, but only the alert screen opens one alert. The
+    /// change calendar stays: people go there to reduce the messages about changes.
+    #[must_use]
+    pub fn alert_link_screen(&self, page: &str, query: Option<&str>) -> Option<String> {
+        let alert = alert_link_id(query)?;
+        let Some(RouteStencilTarget::PanelPage { panel_id }) = resolve_route_target(page) else {
+            return None;
+        };
+        let panel_id = panel_id.as_str();
+        let path = crate::shell::canonical_panel_path;
+        let opens = self.is_panel_enabled(panel_id);
+        if self.is_panel_enabled("alert-quality") && !(opens && panel_id == "change-calendar") {
+            return Some(format!("{}?item={alert}", path("alert-quality")));
+        }
+        (!opens).then(|| format!("{}?alert={alert}", path(self.alert_fallback_panel())))
     }
 
     #[must_use]

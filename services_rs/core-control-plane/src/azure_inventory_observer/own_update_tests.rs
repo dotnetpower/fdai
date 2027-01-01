@@ -241,6 +241,73 @@ fn a_late_log_is_waited_for_and_never_longer_than_ten_minutes() {
     assert_eq!(one.judged_at(&installed, T0 + 60 * MINUTE, Proof::Unknown), "OO-");
 }
 
+/// Azure as it answers for one resource. A read of the group would find a crowd that never ends.
+fn azure<'a>(log: &'a [Value], failing: &'a [&'a str]) -> impl Fn(String) -> SourceFuture<'a, Value> + Send + Sync + 'a {
+    move |path| {
+        let asked = path.split_once("resourceUri%20eq%20%27").and_then(|(_, rest)| rest.split_once("%27")).map(|(id, _)| id.replace("%2F", "/"));
+        Box::pin(async move {
+            let Some(asked) = asked else { return Ok(json!({ "value": [], "nextLink": format!("{}{path}", crate::azure_log_observer::ARM_BASE_URL) })) };
+            if failing.iter().any(|name| asked.ends_with(name)) {
+                return Err(String::from("http 429: slow down"));
+            }
+            let is_there = |item: &&Value| item["resourceId"].as_str().is_some_and(|id| id.to_ascii_lowercase().starts_with(&asked));
+            Ok(json!({ "value": log.iter().filter(is_there).collect::<Vec<_>>() }))
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_log_is_read_for_the_changed_resources_and_not_for_the_group() {
+    let (installed, mut one) = (installed_long_ago(), update());
+    let (web, busy) = (id_of("rg-fdai", "containerApps", "fdai-ca-web"), id_of("rg-fdai", "containerApps", "fdai-ca-core-2"));
+    one.log.extend(request(STRANGER, "Microsoft.App/containerApps/write", &busy, T0 + 6 * MINUTE, "c-busy"));
+    one.log.extend(request(STRANGER, "Microsoft.App/containerApps/authConfigs/write", &format!("{web}/authConfigs/current"), T0 + 6 * MINUTE, "c-auth"));
+    one.rows.push(change("Update", &web, T0 + 7 * MINUTE, "c-web", json!({ "properties.x": { "newValue": "y" } })));
+    let open = candidates(&one.rows, &installed, "db-host");
+    let paths = resources_to_read(&open, &one.rows, &installed.group);
+    let names: Vec<&str> = paths.iter().map(|path| name_of(path)).collect();
+    assert_eq!(names, ["fdai-ca-core", "fdai-ca-web", MIGRATION_JOB, PULL_JOB]);
+    let (acts, unread) = read_log(&azure(&one.log, &[]), &paths, (T0 - MINUTE, T0 + 60 * MINUTE)).await;
+    assert!(unread.is_empty(), "{unread:?}");
+    // The parts of a resource are read with it, and another one with a similar name is not.
+    assert_eq!(acts.iter().filter(|act| act.by == STRANGER).map(|act| name_of(&act.path)).collect::<BTreeSet<_>>(), BTreeSet::from(["current"]));
+    let log = Log { acts: &acts, installed: &installed };
+    let verdict = |change: &Candidate| log.judge(change, T0 + 60 * MINUTE, &|image| if image.2 == digest("a") { Proof::Release([0, 7, 14]) } else { NEWER });
+    assert!(open.iter().all(|change| verdict(change) == Verdict::Own(Work::Update(String::from("c-pull")))));
+}
+
+#[tokio::test]
+async fn a_change_waits_for_an_unread_log_and_never_longer_than_fifteen_minutes() {
+    let (installed, one) = (installed_long_ago(), update());
+    let open = candidates(&one.rows, &installed, "db-host");
+    let paths = resources_to_read(&open, &one.rows, &installed.group);
+    // The changes are 12, 6 and 7 minutes after `T0`: the pull job, the migration job and the app.
+    let of = |unread: &BTreeMap<String, String>, now: i64| {
+        let mut updates = OwnUpdates::default();
+        let mut found: Vec<(i64, char)> = open.iter().map(|change| {
+            let is_readable = updates.is_readable(change, unread, &installed.group, now);
+            (change.at_ms, if is_readable { 'R' } else if updates.waits(&change.id) { 'W' } else { '-' })
+        }).collect();
+        found.sort_unstable();
+        found.into_iter().map(|(_, one)| one).collect::<String>()
+    };
+    let read = |failing: &'static [&'static str]| { let (log, paths) = (&one.log, &paths); async move { read_log(&azure(log, failing), paths, (T0, T0 + 60 * MINUTE)).await.1 } };
+    let app = read(&["fdai-ca-core"]).await;
+    assert_eq!(of(&app, T0 + 13 * MINUTE), "RWR", "one unread resource holds back nothing else");
+    assert_eq!(of(&app, T0 + 22 * MINUTE), "R-R");
+    let job = read(&[PULL_JOB]).await;
+    assert_eq!(of(&job, T0 + 13 * MINUTE), "WWW", "the job dates the whole update");
+    assert_eq!(of(&job, T0 + 21 * MINUTE + MINUTE / 2), "-WW");
+    assert_eq!(of(&job, T0 + 27 * MINUTE), "---");
+    assert!(LOG_IS_UNREAD_MS < super::super::change_window::OVERLAP_MS, "or a change that waits would be lost");
+}
+
+#[test]
+fn a_deleted_job_with_another_name_waits_for_nothing() {
+    let row = change("Delete", &id_of("rg-fdai", "jobs", "a-chosen-name"), T0, "c-end", json!({}));
+    assert!(candidates(&[row], &installed_long_ago(), "db-host").is_empty());
+}
+
 #[test]
 fn another_job_counts_only_while_fdai_is_installed() {
     let job = id_of("rg-fdai", "jobs", "a-chosen-name");

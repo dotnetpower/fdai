@@ -90,12 +90,14 @@ pub fn unsupported_numbers(answer: &str, record_numbers: &[String]) -> Vec<Strin
     if known.is_empty() {
         return Vec::new();
     }
+    let totals = totals_of_tables(answer, &known);
     let mut out: Vec<String> = Vec::new();
     for number in scan(answer) {
         if number.label || (number.decimals == 0 && number.value <= SMALLEST_CHECKED) {
             continue;
         }
-        if !is_supported(number.value, number.decimals, &known) && !out.contains(&number.text) {
+        let is_total = totals.iter().any(|total| same_value(*total, number.value, number.decimals));
+        if !is_total && !is_supported(number.value, number.decimals, &known) && !out.contains(&number.text) {
             out.push(number.text);
         }
     }
@@ -161,6 +163,41 @@ pub(super) fn same_value(candidate: f64, shown: f64, decimals: usize) -> bool {
     (candidate - shown).abs() < 10f64.powi(-places) * 1.000_001
 }
 
+/// The totals that the tables of the answer add up themselves, in a row or below a column. Everybody can check
+/// them on the spot, so a warning about them would only cast doubt on a right answer. A total counts only when
+/// every amount in it is in the records.
+fn totals_of_tables(answer: &str, known: &[f64]) -> Vec<f64> {
+    let mut totals: Vec<f64> = Vec::new();
+    let mut table: Vec<Vec<Option<f64>>> = Vec::new();
+    for line in answer.lines().map(str::trim) {
+        if !line.starts_with('|') {
+            table.clear();
+            continue;
+        }
+        let row: Vec<Option<f64>> = line
+            .trim_matches('|')
+            .split('|')
+            .map(|cell| match scan(cell).iter().filter(|n| !n.label).collect::<Vec<_>>()[..] {
+                [only] => Some(only.value),
+                _ => None,
+            })
+            .collect();
+        let is_known = |value: f64, totals: &[f64]| totals.contains(&value) || is_supported(value, 0, known);
+        for (at, value) in row.iter().enumerate().filter_map(|(at, cell)| cell.map(|value| (at, value))) {
+            let beside: Vec<f64> = row.iter().enumerate().filter(|(i, _)| *i != at).filter_map(|(_, cell)| *cell).collect();
+            let above: Vec<f64> = table.iter().filter_map(|row| row.get(at).copied().flatten()).collect();
+            let adds_up = [beside, above].iter().any(|parts| {
+                parts.len() > 1 && same_value(parts.iter().sum(), value, 0) && parts.iter().all(|part| is_known(*part, &totals))
+            });
+            if adds_up {
+                totals.push(value);
+            }
+        }
+        table.push(row);
+    }
+    totals
+}
+
 fn is_supported(value: f64, decimals: usize, known: &[f64]) -> bool {
     let same = |candidate: f64| same_value(candidate, value, decimals);
     if known.iter().any(|k| {
@@ -203,6 +240,17 @@ mod tests {
         ] {
             assert_eq!(unsupported_numbers(answer, &records()), Vec::<String>::new(), "{answer}");
         }
+    }
+
+    #[test]
+    fn a_total_that_a_table_adds_up_itself_needs_no_warning() {
+        let mut known: Vec<String> = ["638", "175", "575", "524"].map(String::from).to_vec();
+        known.extend((0..400).map(|n| format!("{}", 5_000_000 + n * 7_919)));
+        let table = "12월 29일에는 813건입니다.\n\n| 날짜 | 삭제 | 작성 | 합계 |\n|---|---:|---:|---:|\n| 2026-12-29 | 638 | 175 | 813 |\n| 2026-12-30 | 575 | 524 | 1,099 |\n| 합계 | 1,213 | 699 | 1,912 |";
+        assert_eq!(unsupported_numbers(table, &known), Vec::<String>::new());
+        let wrong = table.replace("1,099", "1,199").replace("| 합계 | 1,213 | 699 | 1,912 |", "");
+        assert_eq!(unsupported_numbers(&wrong, &known), ["1199"]);
+        assert_eq!(unsupported_numbers("| a | 111 | 222 | 333 |", &known), ["111", "222", "333"], "invented parts explain nothing");
     }
 
     #[test]

@@ -62,6 +62,11 @@ fn identity(f: &MandatoryControlFinding) -> String {
     format!("installation\n{}", finding_dispatch_digest(f))
 }
 
+/// Whether an alert told this finding: its own, or the one about an installation that it belongs to.
+pub(super) fn is_told(log: &DispatchLog, f: &MandatoryControlFinding) -> bool {
+    log.knows(&finding_dispatch_digest(f)) || log.knows(&identity(f))
+}
+
 /// Roles that a control reports as strong are named by their kind only, because the other alert lists them.
 fn name_of(act: &Done) -> Own {
     match act.own {

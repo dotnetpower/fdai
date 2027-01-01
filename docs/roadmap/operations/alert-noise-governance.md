@@ -523,8 +523,10 @@ muted. A change joins only when all of this holds:
 | What | Nothing that lowers protection, no endpoint of somebody else, and no other image. | Only new images of the same repository, named by digest, each with the signature of an FDAI release and a higher version than the image before. |
 | Deletions | The installer created the resource as a new one in the same installation. | The installer created the job as a new one for this update. |
 
-The Activity Log is late, so a change that fits can wait up to ten minutes. After that, or when the log can't be read,
-the alert is sent as always.
+The Activity Log is late, so a change that fits can wait up to ten minutes. After that, the alert is sent as always.
+Core reads the log for the changed resources and everything below them, not for the whole resource group. Thousands of
+other acts in the same group therefore don't turn an update into a critical alert. When the log of a changed resource
+can't be read, the change waits up to fifteen minutes, and then the alert is sent as always.
 
 The version is the label of the image, which the signature covers. When the installer puts an older signed version
 back, Core raises one high alert, `fdai_installation_downgrade`, that names both versions and sends a message. This

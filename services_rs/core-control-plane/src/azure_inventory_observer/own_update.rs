@@ -24,6 +24,10 @@
 //!
 //! The updater leaves no note for this. A note that this account writes would prove no more than the log
 //! does. The log shows an act some minutes late, so a change that fits is held for up to ten minutes.
+//!
+//! The log is read for the changed resources and not for the whole group, so a crowd of other acts in the
+//! same group does not matter. A change whose log cannot be read is held for up to fifteen minutes, and then
+//! it is told as always.
 
 use super::delta_changes::{deterministic_arg_change_node_id, parse_arg_delta_change_rows_bounded};
 use super::own_setup::{self, INSTALLATION};
@@ -31,7 +35,7 @@ use super::*;
 use crate::azure_log_observer::defender_protection::{prove, ProtectionWrite};
 use crate::azure_log_observer::install_roles::{installed, Installed};
 use crate::azure_log_observer::install_steps::{LONGEST_UPDATE_MS, UPDATE_JOBS};
-use crate::mandatory_monitoring_observer::activity_log_direct::{read_events_between, DirectReadTarget};
+use crate::mandatory_monitoring_observer::activity_log_direct::{read_resource_events, ReadPage};
 use crate::mandatory_monitoring_observer::collectors::format_iso_utc;
 use crate::mandatory_monitoring_observer::telemetry_source::SourceFuture;
 use crate::operational_alert_dispatcher::{alert_id, record_security_alert, send_security_alert, AlertSeverity, OperationalAlertEvent};
@@ -53,6 +57,11 @@ const DATABASE_SETTING: &str = "FDAI_DATABASE_HOST";
 const LONGEST_RETURN_MS: i64 = 30 * 60_000;
 /// The log is late. This must stay shorter than the overlap of two reads of the changes.
 pub(super) const LOG_IS_LATE_MS: i64 = 10 * 60_000;
+/// So long a change waits for a log that cannot be read. A part of the installation is judged after
+/// `LOG_IS_LATE_MS`, so it gets a few more tries. It must stay shorter than that overlap, too.
+const LOG_IS_UNREAD_MS: i64 = 15 * 60_000;
+/// So many resources are read at once.
+const READS_AT_ONCE: usize = 4;
 /// The two sources can date the same act a little differently.
 pub(super) const CLOCK_MS: i64 = 60_000;
 const READ_LIMIT: Duration = Duration::from_secs(25);
@@ -178,11 +187,26 @@ impl OwnUpdates {
     pub(super) fn waits(&self, change: &str) -> bool {
         self.held.contains(change)
     }
+
+    /// Nothing is decided without the log that a change needs. Such a change waits, and is told when the log
+    /// stays unread for too long.
+    fn is_readable(&mut self, change: &Candidate, unread: &BTreeMap<String, String>, group: &str, now_ms: i64) -> bool {
+        let needs_jobs = change.what.is_some();
+        let is_unread = unread.contains_key(&change.path) || (needs_jobs && UPDATE_JOBS.iter().any(|name| unread.contains_key(&job_path(group, name))));
+        if is_unread && now_ms - change.at_ms < LOG_IS_UNREAD_MS {
+            self.held.insert(change.id.clone());
+        }
+        !is_unread
+    }
 }
 
 fn is_in(path: &str, kind: &str, group: &str) -> bool {
     let below = path.strip_prefix(group).and_then(|rest| rest.strip_prefix("/providers/microsoft.app/"));
     below.and_then(|rest| rest.strip_prefix(kind)).is_some_and(|name| !name.is_empty() && !name.contains('/'))
+}
+
+fn job_path(group: &str, name: &str) -> String {
+    format!("{group}/providers/microsoft.app/jobs/{name}")
 }
 
 fn name_of(path: &str) -> &str {
@@ -291,7 +315,7 @@ fn candidates(rows: &[Value], installed: &Installed, database: &str) -> Vec<Cand
         let count = row.get("changesCount").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok());
         let (kind, correlation) = (text("changeType"), text("correlationId"));
         let what = match kind.as_str() {
-            "delete" if is_in(&path, "jobs/", group) && !correlation.is_empty() => Some(What::JobDeleted),
+            "delete" if is_in(&path, "jobs/", group) && UPDATE_JOBS.contains(&name_of(&path)) && !correlation.is_empty() => Some(What::JobDeleted),
             "update" if is_in(&path, "containerapps/", group) && parsed.lowers_protection != Some(true) => {
                 only_images(&row["changes"], count, database).map(|swaps| What::AppChanged { swaps })
             }
@@ -363,8 +387,7 @@ impl Log<'_> {
 
     /// The last creation of one of the two jobs of an update at most three hours before.
     fn update_start(&self, names: &[&str], at_ms: i64) -> Option<&Act> {
-        let path = |name: &str| format!("{}/providers/microsoft.app/jobs/{name}", self.installed.group);
-        let start = |name: &&str| self.last_start(JOB_WRITE, &path(name), ((at_ms - LONGEST_UPDATE_MS).max(self.installed.database_since_ms + 1), at_ms + CLOCK_MS));
+        let start = |name: &&str| self.last_start(JOB_WRITE, &job_path(&self.installed.group, name), ((at_ms - LONGEST_UPDATE_MS).max(self.installed.database_since_ms + 1), at_ms + CLOCK_MS));
         names.iter().filter_map(start).filter(|act| act.by == self.installed.by && self.made_new(act)).max_by_key(|act| act.at_ms)
     }
 
@@ -433,9 +456,6 @@ impl Log<'_> {
     }
 
     fn judge_job(&self, change: &Candidate, not_yet: Verdict, now_ms: i64) -> Verdict {
-        if ![PULL_JOB, MIGRATION_JOB].contains(&name_of(&change.path)) {
-            return Verdict::Other;
-        }
         let deleted = |act: &&Act| act.operation == JOB_DELETE && act.status == "started" && act.path == change.path && act.correlation == change.correlation;
         let Some(deleted) = self.acts.iter().find(deleted) else {
             let since = (change.at_ms - LONGEST_UPDATE_MS, now_ms.max(change.at_ms));
@@ -519,22 +539,46 @@ async fn changes_in_alert(client: &mut PgWireClient, event: &OperationalAlertEve
     Some(items.split(',').filter(|item| !item.is_empty()).map(str::to_string).collect())
 }
 
-async fn read_log((base, token): (&str, &str), group: &str, from_ms: i64, now_ms: i64) -> Result<Vec<Act>, String> {
-    let mut parts = group.split('/').skip(2).step_by(2).map(str::to_string);
-    let subscription_id = parts.next().unwrap_or_default();
-    let target = DirectReadTarget { subscription_id, resource_groups: parts.next().map(|name| vec![name]) };
-    let get = |path: String| -> SourceFuture<'_, Value> {
-        Box::pin(async move { send_arm_json(Method::GET, &format!("{base}{path}"), token, None).await })
+/// The resources whose log says who made these changes. A creation of one of the two jobs dates an update,
+/// and the apps of FDAI that changed at the same time belong to the same return to an older version.
+fn resources_to_read(open: &[Candidate], rows: &[Value], group: &str) -> BTreeSet<String> {
+    let mut paths: BTreeSet<String> = open.iter().map(|change| change.path.clone()).collect();
+    if open.iter().any(|change| change.what.is_some()) {
+        paths.extend(UPDATE_JOBS.iter().map(|name| job_path(group, name)));
+    }
+    if open.iter().any(|change| matches!(change.what, Some(What::AppChanged { .. }))) {
+        let changed = rows.iter().filter_map(|row| row["targetResourceId"].as_str()).map(|id| id.trim().trim_end_matches('/').to_ascii_lowercase());
+        paths.extend(changed.filter(|path| is_in(path, "containerapps/", group)));
+    }
+    paths
+}
+
+/// The log of some resources, and those of them whose log could not be read as a whole.
+async fn read_log(get: &ReadPage<'_>, paths: &BTreeSet<String>, window: (i64, i64)) -> (Vec<Act>, BTreeMap<String, String>) {
+    use futures_util::StreamExt as _;
+    let deadline = tokio::time::Instant::now() + READ_LIMIT;
+    let read_one = |path: String| async move {
+        let mut items: Vec<Value> = Vec::new();
+        let read = read_resource_events(get, &path, window, CALL_LIMIT, deadline, &mut |item| items.push(item.clone())).await;
+        (path, items, read)
     };
-    let (mut acts, mut writes) = (Vec::new(), Vec::new());
-    let mut keep = |item: &Value| {
-        writes.extend(ProtectionWrite::read(item));
-        acts.extend(Act::read(item).map(|act| (act, ProtectionWrite::read(item))));
-    };
-    read_events_between(&get, &target, (from_ms, now_ms), CALL_LIMIT, tokio::time::Instant::now() + READ_LIMIT, &mut keep).await?;
+    let reads: Vec<_> = futures_util::stream::iter(paths.iter().cloned().map(read_one)).buffer_unordered(READS_AT_ONCE).collect().await;
+    let (mut acts, mut writes, mut unread) = (Vec::new(), Vec::new(), BTreeMap::new());
+    for (path, items, read) in reads {
+        for item in &items {
+            let write = ProtectionWrite::read(item);
+            // Azure may add a resource whose name only begins the same way. It has its own read if it matters.
+            acts.extend(Act::read(item).filter(|act| act.is_on(&path)).map(|act| (act, write.clone())));
+            writes.extend(write);
+        }
+        if let Err(err) = read {
+            unread.insert(path, err);
+        }
+    }
     // Microsoft Defender for Cloud protects a new AI account by itself. That is no touch of somebody else.
-    prove(&get, &writes).await;
-    Ok(acts.into_iter().filter(|(_, write)| !write.as_ref().is_some_and(ProtectionWrite::is_proven)).map(|(act, _)| act).collect())
+    prove(get, &writes).await;
+    let acts = acts.into_iter().filter(|(_, write)| !write.as_ref().is_some_and(ProtectionWrite::is_proven)).map(|(act, _)| act).collect();
+    (acts, unread)
 }
 
 async fn check_image(identity: &str, (host, repository, image): &Image) -> Proof {
@@ -571,13 +615,16 @@ impl AzureInventoryObserverState {
         let now_ms = current_unix_ms();
         // The first job can be three hours older than an app, and the change is dated after the act.
         let from_ms = first - 2 * LONGEST_UPDATE_MS;
-        let acts = match read_log((arm_base, &token), &installed.group, from_ms, now_ms).await {
-            Ok(acts) => acts,
-            Err(err) => {
-                eprintln!("[azure-inventory-observer] who changed the resources of FDAI is unknown, so it is told: {err}");
-                return updates;
-            }
+        let get = |path: String| -> SourceFuture<'_, Value> {
+            let (url, token) = (format!("{arm_base}{path}"), &token);
+            Box::pin(async move { send_arm_json(Method::GET, &url, token, None).await })
         };
+        let paths = resources_to_read(&open, rows, &installed.group);
+        let (acts, unread) = read_log(&get, &paths, (from_ms, now_ms)).await;
+        if let Some(err) = unread.values().next() {
+            eprintln!("[azure-inventory-observer] who changed {} of {} resources of FDAI is not known yet: {err}", unread.len(), paths.len());
+        }
+        open.retain(|change| updates.is_readable(change, &unread, &installed.group, now_ms));
         let swaps = open.iter().flat_map(|change| if let Some(What::AppChanged { swaps }) = &change.what { swaps.as_slice() } else { &[] });
         let images: BTreeSet<&Image> = swaps.flat_map(|swap| [Some(&swap.after), Some(&swap.before).filter(|old| is_digest(&old.2))]).flatten().collect();
         let checked = futures_util::future::join_all(images.iter().map(|image| check_image(&token, image))).await;

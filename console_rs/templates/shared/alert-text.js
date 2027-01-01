@@ -568,6 +568,91 @@
     }
 
     /**
+     * What the agents say about a signal that they could not judge or act on. Core writes the rule after the
+     * colon of the title, and the measurement as one English sentence. An unknown sentence is not shown
+     * here; it stays in the reference list.
+     */
+    function opsAgentSignal(title, observation, at) {
+      const asked = title.match(/^(?:The agents need help|Security events by (.+)): (\S+)$/i);
+      if (!asked) return null;
+      const signal = asked[2].toLowerCase();
+      const n = (pattern) => String(observation || "").match(pattern);
+      const metric = (raw) => OPS_ALERT_METRIC_TEXT[String(raw).toLowerCase()] || [raw, raw];
+      const unsure = ["에이전트가 할 수 있는 조치가 없어 사람의 판단이 필요합니다.", "The agents have no action for it, so a person has to decide."];
+      const say = (ko, en) => [`${ko} ${unsure[0]}`, `${en} ${unsure[1]}`];
+      if (signal === "signal.detection-not-ready") {
+        const late = n(/last resource check was (\d+) minutes ago/);
+        return [
+          ["리소스 확인이 멈춤", "Resource check stopped"],
+          late ? [`FDAI가 리소스 상태를 마지막으로 확인한 지 ${late[1]}분이 지났습니다. 그동안 생긴 문제를 늦게 알 수 있습니다.`, `FDAI last checked the state of the resources ${late[1]} minutes before this alert. It may learn of new problems late.`]
+            : ["FDAI가 리소스 상태를 아직 확인하지 못했습니다. 그동안 생긴 문제를 늦게 알 수 있습니다.", "FDAI has not checked the state of the resources yet. It may learn of new problems late."],
+          ["시스템 상태 진단에서 Core와 Azure 연결이 정상인지 확인하세요. 정상인데도 계속되면 Core를 다시 시작하세요.", "Check Core and the connection to Azure on the system diagnostics screen. If both are fine and this goes on, restart Core."],
+        ];
+      }
+      if (signal === "signal.cost-anomaly") {
+        const cost = n(/^(.+) cost ([\d.]+) (\S+), usually ([\d.]+)/);
+        return [
+          cost ? [`비용이 평소와 다름: ${cost[1]}`, `Unusual cost: ${cost[1]}`] : ["비용이 평소와 다름", "Unusual cost"],
+          cost ? [`${at[0]}에서 ${cost[1]}의 하루 비용이 ${cost[2]} ${cost[3]}입니다. 평소에는 ${cost[4]} ${cost[3]}입니다.`, `In ${at[1]}, ${cost[1]} cost ${cost[2]} ${cost[3]} in one day. It is usually ${cost[4]} ${cost[3]}.`]
+            : say(`${at[0]}의 비용이 평소와 다릅니다.`, `The cost of ${at[1]} is unusual.`),
+          ["그날 새로 만들거나 키운 리소스가 있는지 확인하세요. 계획한 비용이면 이 알림을 닫으세요.", "Check whether a resource was created or enlarged that day. Close this alert if the cost was planned."],
+        ];
+      }
+      if (signal === "signal.budget") {
+        const over = n(/cost of (\S+) is (\d+) (\S+), over the budget of (\d+)/);
+        const soon = n(/this rate, (\S+) costs (\d+) (\S+), over the budget of (\d+)/);
+        return [
+          soon ? ["예산을 넘을 것으로 예상됨", "The budget will be exceeded"] : ["예산을 넘음", "Over the budget"],
+          over ? [`${at[0]}의 ${over[1]} 비용이 ${over[2]} ${over[3]}로, 예산 ${over[4]} ${over[3]}를 넘었습니다.`, `The cost of ${at[1]} in ${over[1]} is ${over[2]} ${over[3]}, over the budget of ${over[4]} ${over[3]}.`]
+            : soon ? [`지금 속도라면 ${at[0]}의 ${soon[1]} 비용이 ${soon[2]} ${soon[3]}가 되어, 예산 ${soon[4]} ${soon[3]}를 넘습니다.`, `At this rate, ${at[1]} costs ${soon[2]} ${soon[3]} in ${soon[1]}, over the budget of ${soon[4]} ${soon[3]}.`] : null,
+          ["비용이 많이 늘어난 서비스를 확인하고, 필요한 비용이면 예산을 올리세요.", "Check which service costs more. Raise the budget if the cost is needed."],
+        ];
+      }
+      if (signal === "signal.drift") {
+        const many = n(/^(\d+) configuration changes within one hour/);
+        return [
+          ["짧은 시간에 반복된 변경", "Repeated changes in a short time"],
+          many ? [`${at[0]}의 설정이 한 시간 안에 ${many[1]}번 바뀌었습니다.`, `The settings of ${at[1]} changed ${many[1]} times within one hour.`] : null,
+          ["변경 기록에서 누가 바꿨는지 확인하세요. 계획한 작업이면 이 알림을 닫으세요.", "Check on the change history who changed it. Close this alert if it was planned."],
+        ];
+      }
+      const usual = n(/^(\S+) is (.+), usually (.+)$/);
+      if (usual) {
+        const name = metric(usual[1]);
+        return [
+          [`평소와 다른 측정값: ${name[0]}`, `Unusual measurement: ${name[1]}`],
+          say(`${at[0]}의 ${name[0]} 값이 ${usual[2]}입니다. 평소에는 ${usual[3]}입니다.`, `${name[1]} of ${at[1]} is ${usual[2]}, usually ${usual[3]}.`),
+          OPS_ALERT_NEXT_DEFAULT,
+        ];
+      }
+      const full = n(/^(\S+) reaches (\d+)% in (\d+) hours/);
+      const grows = n(/^(\S+) doubles in about (\d+) hours/);
+      if (full || grows) {
+        const [, raw] = full || grows, name = metric(raw);
+        return [
+          full ? [`곧 가득 참: ${name[0]}`, `Soon full: ${name[1]}`] : [`계속 늘어남: ${name[0]}`, `Keeps growing: ${name[1]}`],
+          full ? [`지금 추세라면 ${at[0]}의 ${name[0]} 값이 ${full[3]}시간 안에 ${full[2]}%에 닿습니다.`, `At this rate, ${name[1]} of ${at[1]} reaches ${full[2]}% in ${full[3]} hours.`]
+            : [`지금 추세라면 ${at[0]}의 ${name[0]} 값이 약 ${grows[2]}시간 안에 두 배가 됩니다.`, `At this rate, ${name[1]} of ${at[1]} doubles in about ${grows[2]} hours.`],
+          ["늘어난 원인을 확인하고, 필요하면 용량을 늘리세요.", "Find out why it grows, and add capacity if it is needed."],
+        ];
+      }
+      if (asked[1] || signal.startsWith("signal.security")) {
+        const who = asked[1] ? opsPrincipal(asked[1]) || asked[1] : null;
+        const name = Array.isArray(who) ? who : [who, who];
+        return [
+          who ? [`한 계정의 보안 이벤트: ${name[0]}`, `Security events by one account: ${name[1]}`] : ["판단이 필요한 보안 이벤트", "Security event that needs a decision"],
+          say(`${at[0]}에서 보안 이벤트가 기록되었습니다.`, `A security event was recorded on ${at[1]}.`),
+          ["본인이 한 작업인지 확인하고, 아니면 계정을 막고 대상 리소스를 점검하세요.", "Check that the person did it. If not, block the account and check the resource."],
+        ];
+      }
+      return [
+        ["평소와 다른 신호", "Unusual signal"],
+        say(`${at[0]}에서 평소와 다른 신호가 있습니다.`, `There is an unusual signal on ${at[1]}.`),
+        OPS_ALERT_NEXT_DEFAULT,
+      ];
+    }
+
+    /**
      * Reads one stored alert: title, summary, facts and next step, each text `[ko, en]`.
      * Only the recorded values are used; the raw sentences go to the collapsed reference list.
      */
@@ -934,7 +1019,7 @@
           ["에이전트 화면에서 지금 동작 중인지 확인하고, 계속 중지 상태이면 FDAI Core를 다시 시작하세요.", "Check on the agent screen whether it runs now. If it is still stopped, restart FDAI Core."]
         );
       }
-      const objective = kind === "agent_verdict" ? opsMissedObjective(title, observation, at) : null;
+      const objective = kind === "agent_verdict" ? opsMissedObjective(title, observation, at) || opsAgentSignal(title, observation, at) : null;
       if (objective) return done(...objective);
       const evidence = OPS_ALERT_EVIDENCE_TEXT[kind];
       if (evidence) {
