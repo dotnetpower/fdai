@@ -1,8 +1,8 @@
 ---
 title: Execution 모델
 translation_of: execution-model.md
-translation_source_sha: 847ffb041ff4cc4f7a4759b4268e9344be620b6e
-translation_revised: 2027-01-01
+translation_source_sha: a71793b452e86ff981b0ff1895a63a1018b95adb
+translation_revised: 2027-01-02
 ---
 
 # 실행 모델
@@ -470,6 +470,38 @@ Best for: 구성 변경, IaC patch, 카탈로그 업데이트, 거버넌스 변�
   모두 구성되면 headless 런타임은 enforce-capable `AzureGatewayDirectApiExecutor`를 연결합니다. Core는 `ops.start-vm`, `ops.deallocate-vm`, `ops.scale-out`, `ops.upsert-network-rule`, `ops.delete-network-rule`, `remediate.tag-add`를 지원하고 격리 실행기는 `ops.scale-out`을 제외합니다.
   모든 ActionType은 사람 승인이 필요한 T0 상한과 shadow-first를 유지하며 `config/action-type-runtime-support.json`은 ActionType마다 격리 실행기가 바꿀 수 있는 Azure 유형을 나열합니다. Core 시험이 이 목록을 `fdai_agents::change`에서 만들고, 둘이 다르면 실패합니다. 실행기는 그 밖의 액션 이름을 모두 거절합니다. `dispatch_not_attempted`는 무효과이고 `receipt_timeout`, `execution_unknown`, `awaiting_effect_evidence`는 실패나 성공이 아닌 대기 상태입니다. 현재 개정 증적은 축약 액션 이름이 아니라 버전을 포함한 정확한 `action_type_ref`에 결속됩니다.
   PR, direct-API, 도구, 원격, 작업 흐름, HIL 경로는 원래 상관관계와 제공된 Action ID 및 시도 번호를 보존합니다. Trace는 각 액션 시도를 분리하고 효과가 발생했을 수 있는 HIL 결과는 종료 전에 독립 조정으로 보냅니다. 실행 전 무효과 종료도 프로바이더를 호출하지 않은 채 작업 흐름의 영속 `not_attempted` 결과를 기록합니다. `remediate.tag-add@1.1.0`에서 gateway는 허용된 dev 그룹의 논리 Resource ID 하나를 받아 잠그고 이전 태그 맵을 저장한 뒤 태그 하나를 병합합니다. Reader identity 확인이 일치하지 않으면 snapshot을 복원합니다. 별도 reader 호출은 실행기 receipt가 아닌 Action과 예상 효과를 받습니다. 기존 7일, 50개 표본, 정확도 99%, 정책 위반 0건 gate와 governance 실제 적용 승인은 그대로 유지됩니다.
+- **Azure에서 증명** - `crates/core/fdai-agents/src/azure_proofs.json`은 액션과 Azure 유형마다 실제 시험
+  리소스에서 변경과 되돌리기를 확인했는지, 확인하지 못했다면 그 이유를 기록합니다. 평소에는 건너뛰는 시험
+  `executor_gateway::tests::live_proof`가 태그를 붙인 시험 그룹에만 권한이 있는 ID로 실제 실행기를 실행하고,
+  변경 전, 변경 후, 되돌린 후의 값을 따로 읽습니다. 이 기록은 사람을 위한 정보입니다. 권한을 넓히지 않으며
+  실제 적용 전환 조건을 대신하지 않습니다. 규칙, 온톨로지, 승인 화면은 이 목록의 같은 문구를 보여 줍니다.
+- **Azure가 포기한 장애 조치** - 응답을 받지 못한 장애 조치는 실행기가 다시 보내지 않습니다. Azure가 접수한
+  작업이 실패했다고 알리면(예: 앞선 장애 조치 직후의 `ServerBusy`) 바뀐 것이 없으므로, 평소의 간격을 두고
+  변경이나 되돌리기를 다시 보냅니다.
+- **작업 영역으로 보내는 로그** - `remediate.enable-diagnostic-settings`는 `fdai-logs`라는 진단 설정 하나만
+  만들고 다른 설정은 건드리지 않습니다. Azure는 로그 양만큼 요금을 받으므로 규칙이 요구하는 로그만 보내며, 승인
+  요청에도 이 사실을 적습니다. SQL 데이터베이스는 같은 변경에서 설정을 만든 다음 감사를 켭니다. 규칙은 작업
+  영역을 알 수 없으므로 Forseti가 이 설치에서 읽는 작업 영역 가운데 인벤토리에 있는 첫 번째를 넣습니다. 작업
+  영역이 없으면 사람이 할 일로 남고, 작업 영역이 생기면 발견 항목을 다시 판단합니다. 되돌리면 설정을 지우고
+  감사를 이전 상태로 돌립니다. 실행기에는 그 작업 영역의 키를 공유할 권한이 필요합니다.
+- **더 작은 크기** - `remediate.right-size`는 컨테이너 앱의 CPU와 메모리를 절반으로 줄이거나, 확장 집합과 App
+  Service 계획의 인스턴스를 하나 줄입니다. 컨테이너가 여러 개이거나 활성 리비전이 여러 개이거나 전용 서버를 쓰는
+  앱은 어느 부분이 큰지 알 수 없으므로 그대로 둡니다.
+- **데이터베이스의 복제본** - `remediate.enable-zone-redundancy`는 PostgreSQL에 다른 영역의 대기 서버를 켜거나,
+  탄력적 풀에 속하지 않은 SQL 데이터베이스의 영역 이중화를 켭니다. SQL 데이터베이스에 대한
+  `remediate.enable-backup-protection`은 백업을 다른 지역에도 두도록 요청합니다. Azure는 요청을 바로 받고 48시간
+  안에 반영하므로, FDAI는 요청이 들어갔는지 확인하고 발견 항목은 Azure가 끝낼 때까지 열어 둡니다.
+- **쓰지 않는 디스크** - `remediate.remove-orphan-resource`는 아무 데도 연결되지 않고, 다른 서비스가 관리하지
+  않으며, 마지막으로 쓴 지 30일이 넘은 관리 디스크만 삭제합니다. 실행기가 먼저 즉시 스냅샷을 만들어 보관하고,
+  되돌리면 그 스냅샷으로 같은 이름의 디스크를 다시 만듭니다.
+- **보안 규칙** - `ops.upsert-network-rule`과 `ops.delete-network-rule`은 사람이 채팅에서 적은 규칙 하나를
+  바꿉니다. 실행기는 인터넷에 원격 접속을 여는 규칙, 다른 규칙과 우선순위가 같은 규칙, 모의 실행 뒤에 바뀐 그룹을
+  거절합니다. 되돌리면 모든 값이 돌아옵니다.
+- **ID의 역할** - `remediate.right-size-role`은 관리 ID가 구독 전체에 가진 역할 하나를 회수합니다. Core는 과한
+  역할이 정확히 하나일 때만 제안에 그 역할을 적습니다. 실행기는 자기 권한을 바꾸지 않으며, 다른 소유자가 없는
+  구독을 만들지 않습니다.
+- **영구 삭제 방지** - Azure가 허용하지 않으므로 `remediate.enable-purge-protection`은 되돌릴 수 없습니다. 승인
+  요청에 이 사실을 적습니다.
 - **Long-running 연산 잠금** - ARM `202`는 대상 Blob 임차 기간을 비공개 연산 기록에
   유지합니다. 실행기 상태 polling이 임차 기간을 renew하고 최종 상태를 ETag
   compare-and-swap으로 기록한 후 release합니다. 알 수 없는 상태 URL 조회 필드는 차단합니다.

@@ -481,6 +481,40 @@ Best for: configuration changes, IaC patches, catalog updates, governance change
   audience are both configured, the headless runtime binds an enforce-capable `AzureGatewayDirectApiExecutor`; Core supports `ops.start-vm`, `ops.deallocate-vm`, `ops.scale-out`, `ops.upsert-network-rule`, `ops.delete-network-rule`, and `remediate.tag-add`, while the isolated Executor excludes `ops.scale-out`.
   Every ActionType remains shadow-first with a human-approved T0 ceiling, and `config/action-type-runtime-support.json` lists for each ActionType the Azure types that the isolated Executor can change. A Core test generates the list from `fdai_agents::change` and fails when the two differ. The Executor refuses every other action name. `dispatch_not_attempted` remains no-effect, while `receipt_timeout`, `execution_unknown`, and `awaiting_effect_evidence` remain pending rather than failure or success. Current-revision receipts bind the exact versioned `action_type_ref`, not a bare action name.
   PR, direct-API, tool, remote, workflow, and HIL paths retain original correlation plus supplied Action id and attempt; Trace separates each action attempt, potentially effective HIL outcomes enter independent reconciliation before closure, and pre-executor no-effect exits still write the workflow's durable `not_attempted` result without invoking a provider. For `remediate.tag-add@1.1.0`, the gateway accepts one logical Resource id in an allowlisted dev group, locks it, snapshots and merges one tag, verifies with its reader identity, and restores the snapshot on mismatch. A separate reader call receives the Action and expected effect rather than the executor receipt. The existing 7-day, 50-sample, 99% accuracy, zero-escape gate and governance approval still control promotion.
+- **Proof on Azure** - `crates/core/fdai-agents/src/azure_proofs.json` records for every action and
+  Azure type whether the change and its undo were seen on real test resources, or why not. The ignored
+  test `executor_gateway::tests::live_proof` runs the real Executor under an identity that has rights only
+  on a tagged test group, and reads the result independently before the change, after it, and after the
+  undo. A record is information for people: it never widens authority and never replaces the promotion
+  gate. The rules, ontology, and approval screens show the same words from this list.
+- **A failover that Azure gave up on** - the Executor never repeats a failover whose answer was lost.
+  When Azure reports that the accepted work failed, for example with `ServerBusy` shortly after an earlier
+  failover, nothing changed, so the change or its undo goes out again after the usual pause.
+- **Logs to the workspace** - `remediate.enable-diagnostic-settings` makes one diagnostic setting named
+  `fdai-logs` and never touches another one. It sends only the logs that the rules ask for, because Azure
+  charges for the amount, and the approval request says so. For a SQL database the same change turns on
+  the audit after the setting exists. The rule cannot know the workspace, so Forseti adds
+  the first one that this installation reads and that the inventory holds. Without one the change stays
+  work for a person, and the findings are judged again when a workspace appears. The undo removes the
+  setting and restores the audit. The Executor needs the right to share the key of the workspace there.
+- **Smaller sizes** - `remediate.right-size` gives a container app half of its CPU and memory, or takes one
+  instance away from a scale set or an App Service plan. An app with several containers, several active
+  revisions or machines of its own stays as it is, because nobody could say which part is too large.
+- **Copies of a database** - `remediate.enable-zone-redundancy` turns on a standby in another zone for
+  PostgreSQL, or zone redundancy for a SQL database outside an elastic pool. For a SQL database
+  `remediate.enable-backup-protection` asks for backups in a second region. Azure accepts that at once and
+  applies it within 48 hours, so FDAI verifies the request and the finding stays open until Azure is done.
+- **Unused disks** - `remediate.remove-orphan-resource` deletes only a managed disk that is attached to
+  nothing, belongs to no service and was last in use more than 30 days ago. The Executor first takes an instant
+  snapshot and keeps it, and the undo makes the disk again from it under the same name.
+- **Security rules** - `ops.upsert-network-rule` and `ops.delete-network-rule` change one rule that a person
+  described in the chat. The Executor refuses a rule that opens remote access to the internet, a priority
+  that another rule has, and a group that changed after the dry run. An undo restores every field.
+- **Roles of an identity** - `remediate.right-size-role` takes one role on a whole subscription away from
+  a managed identity. Core names the role in the proposal only when exactly one is too wide. The Executor never
+  touches its own rights, and never leaves a subscription without another owner.
+- **Purge protection** - `remediate.enable-purge-protection` has no undo, because Azure does not allow
+  one. The approval request says so.
 - **Long-running operation lock** - an ARM `202` keeps the target's Blob lease in the private
   operation record. Executor status polling renews the lease, then records terminal status with
   ETag compare-and-swap before releasing it. Unknown status URL query fields are rejected.

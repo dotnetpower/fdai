@@ -1402,6 +1402,7 @@ pub(super) async fn api_settings_iam_identities_get(
         json!({
             "measured": true,
             "source": if snapshot.db_measured { "postgres_ontology_reconciled" } else { "embedded_manifest_blueprint" },
+            "own": super::part8c_own_installation::own_installation(&snapshot),
             "deployment_identities": payload,
         }),
     )

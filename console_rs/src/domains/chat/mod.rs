@@ -184,6 +184,7 @@ mod planned_evidence;
 mod planned_orders;
 pub(crate) use planned_orders::action_name;
 mod revision_orders;
+mod rule_orders;
 mod waf_orders;
 mod ratings;
 mod turn_record;

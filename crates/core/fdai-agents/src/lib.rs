@@ -7,23 +7,30 @@
 //! functions here. The console and the documentation tests read the same registry, so there is one
 //! source for the agent contract.
 
+pub mod app_size;
 pub mod change;
 pub mod cost;
 pub mod detect;
 pub mod event;
 pub mod judge;
 pub mod learn;
+pub mod network_rule;
 pub mod objective;
 pub mod open_port;
 pub mod permission;
+pub mod diagnostics;
+pub mod proof;
 pub mod promotion;
 pub mod python_task;
 pub mod readiness;
+pub mod redundancy;
 pub mod revision;
 pub mod risk;
+pub mod role_grant;
 pub mod rule;
 pub mod safeguard;
 pub mod similar;
+pub mod spare_disk;
 pub mod spec;
 pub mod waf_gateway;
 pub mod waf_rules;

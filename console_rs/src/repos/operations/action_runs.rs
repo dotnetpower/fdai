@@ -10,30 +10,49 @@ use super::*;
 /// Records of one group that the page can show. The counts always cover every record.
 const PER_GROUP: usize = 100;
 
+/// Whether nobody has been asked about a run yet. Var keeps 20 questions open at most and lines up the
+/// rest under this key, so most runs that need an approval are on no list of a person.
+const LINED_UP_SQL: &str = "EXISTS (SELECT 1 FROM agent_state line WHERE line.agent = 'Var' \
+    AND line.key = 'ask:agent-' || (run.value->>'run_id') \
+        || CASE WHEN COALESCE(run.value->>'ask_round', '0') <> '0' THEN '-' || (run.value->>'ask_round') ELSE '' END)";
+
+/// How many changes wait until somebody is asked about them.
+pub(crate) fn lined_up_sql() -> String {
+    format!(
+        "SELECT count(*) FROM agent_state run WHERE run.agent = 'Thor' AND starts_with(run.key, 'run:') \
+           AND run.value->>'state' = 'awaiting_approval' AND {LINED_UP_SQL}"
+    )
+}
+
 /// `effect_missing` and `stopped` still wait for the decision about the rollback.
-const GROUP_SQL: &str = "CASE \
+fn group_sql() -> String {
+    format!("CASE \
     WHEN value->>'state' IN ('executing', 'executed', 'drill_observed', 'effect_missing', 'stopped', 'rolling_back') THEN 'running' \
     WHEN value->>'state' IN ('planned', 'held', 'queued') THEN 'queued' \
+    WHEN value->>'state' = 'awaiting_approval' AND {LINED_UP_SQL} THEN 'lined_up' \
     WHEN value->>'state' = 'awaiting_approval' THEN 'waiting' \
     WHEN value->>'state' = 'recommended' THEN 'recommended' \
-    ELSE 'ended' END";
+    ELSE 'ended' END")
+}
 
 fn counts_sql() -> String {
     format!(
-        "SELECT {GROUP_SQL} AS grp, count(*), \
+        "SELECT {} AS grp, count(*), \
                 count(*) FILTER (WHERE updated_at > NOW() - interval '24 hours'), \
                 count(*) FILTER (WHERE COALESCE(value->>'mode', '') <> 'enforce') \
-         FROM agent_state WHERE agent = 'Thor' AND starts_with(key, 'run:') GROUP BY 1"
+         FROM agent_state run WHERE agent = 'Thor' AND starts_with(key, 'run:') GROUP BY 1",
+        group_sql()
     )
 }
 
 /// The newest records of every group, each with the steps that were really recorded.
 fn runs_sql() -> String {
+    let group = group_sql();
     format!(
         "WITH run AS ( \
-           SELECT value, updated_at, {GROUP_SQL} AS grp, \
-                  row_number() OVER (PARTITION BY {GROUP_SQL} ORDER BY updated_at DESC, key) AS n \
-           FROM agent_state WHERE agent = 'Thor' AND starts_with(key, 'run:') \
+           SELECT value, updated_at, {group} AS grp, \
+                  row_number() OVER (PARTITION BY {group} ORDER BY updated_at DESC, key) AS n \
+           FROM agent_state run WHERE agent = 'Thor' AND starts_with(key, 'run:') \
          ), shown AS (SELECT * FROM run WHERE n <= {PER_GROUP}), step AS ( \
            SELECT payload->>'run_id' AS run_id, \
                   jsonb_agg(jsonb_build_object('state', payload->>'state', 'at', \
@@ -93,6 +112,7 @@ pub(super) async fn fetch_action_runs(db: &DbHandle) -> Value {
             "running": of("running", 1),
             "queued": of("queued", 1),
             "waiting": of("waiting", 1),
+            "lined_up": of("lined_up", 1),
             "waiting_practice": of("waiting", 3),
             "recommended": of("recommended", 1),
             "ended": of("ended", 1),
@@ -127,6 +147,8 @@ mod tests {
                  INSERT INTO agent_state (agent, key, value, updated_at) VALUES \
                    ('Thor', 'run:a', '{\"run_id\": \"a\", \"state\": \"executing\", \"mode\": \"enforce\"}', now()), \
                    ('Thor', 'run:b', '{\"run_id\": \"b\", \"state\": \"awaiting_approval\", \"mode\": \"shadow\"}', now()), \
+                   ('Thor', 'run:l', '{\"run_id\": \"l\", \"state\": \"awaiting_approval\", \"mode\": \"shadow\", \"ask_round\": 2}', now()), \
+                   ('Var', 'ask:agent-l-2', '{}', now()), ('Var', 'open:agent-b', '{}', now()), \
                    ('Thor', 'run:r', '{\"run_id\": \"r\", \"state\": \"recommended\", \"mode\": \"shadow\"}', now()), \
                    ('Thor', 'run:c', '{\"run_id\": \"c\", \"state\": \"held\", \"mode\": \"enforce\"}', now()), \
                    ('Thor', 'run:d', '{\"run_id\": \"d\", \"state\": \"succeeded\", \"mode\": \"enforce\"}', now()), \
@@ -142,10 +164,12 @@ mod tests {
         let runs = fetch_action_runs(&graph.writable()).await;
         assert_eq!(
             runs["counts"],
-            json!({"running": 1, "queued": 1, "waiting": 1, "waiting_practice": 1, "recommended": 1, "ended": 2, "ended_24h": 1})
+            json!({"running": 1, "queued": 1, "waiting": 1, "lined_up": 1, "waiting_practice": 1, "recommended": 1, "ended": 2, "ended_24h": 1})
         );
         let items = runs["items"].as_array().cloned().unwrap_or_default();
-        assert_eq!(items.len(), 6);
+        assert_eq!(items.len(), 7);
+        let lined_up = graph.writable().query_single_readonly(&lined_up_sql()).await.expect("count");
+        assert_eq!(cell_str(&lined_up.rows[0], 0), "1", "the chat names the same number");
         let running = items.iter().find(|item| item["run_id"] == "a").cloned().unwrap_or_default();
         assert_eq!(running["group"], "running");
         assert_eq!(running["steps"][0]["state"], "planned");

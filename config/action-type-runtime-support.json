@@ -1,76 +1,108 @@
 {
   "actions": {
     "governance.grant-exemption@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "governance.override-ceiling@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "governance.override-promote-action-type@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "governance.promote-action-type@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "governance.promote-effect-model@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "governance.promote-typed-selection-read@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "governance.reapply-rule-assignment@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "governance.retire-rule@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "ops.apply-human-access@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "ops.deallocate-vm@1.1.0": {
+      "proven_types": [
+        "microsoft.compute/virtualmachines"
+      ],
       "provider_types": [
         "microsoft.compute/virtualmachines"
       ],
       "support": "executable"
     },
-    "ops.delete-network-rule@1.0.0": {
-      "provider_types": [],
-      "support": "not_executable"
+    "ops.delete-network-rule@1.1.0": {
+      "proven_types": [
+        "microsoft.network/networksecuritygroups"
+      ],
+      "provider_types": [
+        "microsoft.network/networksecuritygroups"
+      ],
+      "support": "executable"
     },
     "ops.deploy-waf-gateway@1.0.0": {
+      "proven_types": [
+        "microsoft.network/virtualnetworks"
+      ],
       "provider_types": [
         "microsoft.network/virtualnetworks"
       ],
       "support": "executable"
     },
     "ops.drain-connection@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "ops.failover-primary@1.0.0": {
+      "proven_types": [
+        "microsoft.dbforpostgresql/flexibleservers"
+      ],
       "provider_types": [
         "microsoft.dbforpostgresql/flexibleservers"
       ],
       "support": "executable"
     },
     "ops.flush-cache@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "ops.publish-change-summary@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "ops.restart-service@1.0.0": {
+      "proven_types": [
+        "microsoft.app/containerapps",
+        "microsoft.compute/virtualmachines",
+        "microsoft.containerservice/managedclusters/namespaces/deployments",
+        "microsoft.web/sites"
+      ],
       "provider_types": [
         "microsoft.app/containerapps",
         "microsoft.compute/virtualmachines",
@@ -80,28 +112,41 @@
       "support": "executable"
     },
     "ops.restore-alert-configuration@1.1.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "ops.revoke-human-access@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "ops.rollback-container-app@1.0.0": {
+      "proven_types": [
+        "microsoft.app/containerapps"
+      ],
       "provider_types": [
         "microsoft.app/containerapps"
       ],
       "support": "executable"
     },
     "ops.rollback-kubernetes-rollout@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "ops.rotate-cert@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "ops.scale-in@1.1.0": {
+      "proven_types": [
+        "microsoft.app/containerapps",
+        "microsoft.compute/virtualmachinescalesets",
+        "microsoft.containerservice/managedclusters/namespaces/deployments",
+        "microsoft.web/serverfarms"
+      ],
       "provider_types": [
         "microsoft.app/containerapps",
         "microsoft.compute/virtualmachinescalesets",
@@ -111,6 +156,12 @@
       "support": "executable"
     },
     "ops.scale-out@1.1.0": {
+      "proven_types": [
+        "microsoft.app/containerapps",
+        "microsoft.compute/virtualmachinescalesets",
+        "microsoft.containerservice/managedclusters/namespaces/deployments",
+        "microsoft.web/serverfarms"
+      ],
       "provider_types": [
         "microsoft.app/containerapps",
         "microsoft.compute/virtualmachinescalesets",
@@ -120,91 +171,143 @@
       "support": "executable"
     },
     "ops.set-alert-notification-window@1.1.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "ops.start-vm@1.1.0": {
+      "proven_types": [
+        "microsoft.compute/virtualmachines"
+      ],
       "provider_types": [
         "microsoft.compute/virtualmachines"
       ],
       "support": "executable"
     },
     "ops.switch-t2-proposer-route@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "ops.tune-alert-evaluation@1.1.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "ops.update-alert-routing@1.1.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
-    "ops.upsert-network-rule@1.0.0": {
-      "provider_types": [],
-      "support": "not_executable"
+    "ops.upsert-network-rule@1.1.0": {
+      "proven_types": [
+        "microsoft.network/networksecuritygroups"
+      ],
+      "provider_types": [
+        "microsoft.network/networksecuritygroups"
+      ],
+      "support": "executable"
     },
     "remediate.add-waf-rule@1.0.0": {
+      "proven_types": [
+        "microsoft.network/applicationgatewaywebapplicationfirewallpolicies"
+      ],
       "provider_types": [
         "microsoft.network/applicationgatewaywebapplicationfirewallpolicies"
       ],
       "support": "executable"
     },
     "remediate.apply-preflight-toggle@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "remediate.assign-identity@1.2.0": {
+      "proven_types": [
+        "microsoft.compute/virtualmachines"
+      ],
       "provider_types": [
         "microsoft.compute/virtualmachines"
       ],
       "support": "executable"
     },
     "remediate.azure-policy-managed@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "remediate.block-ca-named-location@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "remediate.deploy-security-sensor@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "remediate.disable-public-access@1.1.0": {
+      "proven_types": [],
       "provider_types": [
         "microsoft.storage/storageaccounts"
       ],
       "support": "executable"
     },
     "remediate.emergency-patch-workload@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
-    "remediate.enable-backup-protection@1.1.0": {
+    "remediate.enable-backup-protection@1.2.0": {
+      "proven_types": [
+        "microsoft.dbforpostgresql/flexibleservers",
+        "microsoft.sql/servers/databases",
+        "microsoft.storage/storageaccounts"
+      ],
       "provider_types": [
         "microsoft.dbforpostgresql/flexibleservers",
+        "microsoft.sql/servers/databases",
         "microsoft.storage/storageaccounts"
       ],
       "support": "executable"
     },
-    "remediate.enable-diagnostic-settings@1.0.0": {
-      "provider_types": [],
-      "support": "not_executable"
+    "remediate.enable-diagnostic-settings@1.1.0": {
+      "proven_types": [
+        "microsoft.containerservice/managedclusters",
+        "microsoft.dbforpostgresql/flexibleservers",
+        "microsoft.keyvault/vaults",
+        "microsoft.sql/servers/databases",
+        "microsoft.storage/storageaccounts"
+      ],
+      "provider_types": [
+        "microsoft.containerservice/managedclusters",
+        "microsoft.dbforpostgresql/flexibleservers",
+        "microsoft.keyvault/vaults",
+        "microsoft.sql/servers/databases",
+        "microsoft.storage/storageaccounts"
+      ],
+      "support": "executable"
     },
     "remediate.enable-encryption@1.1.0": {
+      "proven_types": [
+        "microsoft.dbforpostgresql/flexibleservers"
+      ],
       "provider_types": [
         "microsoft.dbforpostgresql/flexibleservers"
       ],
       "support": "executable"
     },
-    "remediate.enable-purge-protection@1.0.0": {
-      "provider_types": [],
-      "support": "not_executable"
+    "remediate.enable-purge-protection@1.1.0": {
+      "proven_types": [],
+      "provider_types": [
+        "microsoft.keyvault/vaults"
+      ],
+      "support": "executable"
     },
     "remediate.enable-rbac@1.1.0": {
+      "proven_types": [
+        "microsoft.keyvault/vaults"
+      ],
       "provider_types": [
         "microsoft.keyvault/vaults",
         "microsoft.storage/storageaccounts"
@@ -212,40 +315,66 @@
       "support": "executable"
     },
     "remediate.enable-tde@1.1.0": {
+      "proven_types": [
+        "microsoft.sql/servers/databases"
+      ],
       "provider_types": [
         "microsoft.sql/servers/databases"
       ],
       "support": "executable"
     },
-    "remediate.enable-zone-redundancy@1.0.0": {
-      "provider_types": [],
-      "support": "not_executable"
+    "remediate.enable-zone-redundancy@1.1.0": {
+      "proven_types": [
+        "microsoft.dbforpostgresql/flexibleservers",
+        "microsoft.sql/servers/databases"
+      ],
+      "provider_types": [
+        "microsoft.dbforpostgresql/flexibleservers",
+        "microsoft.sql/servers/databases"
+      ],
+      "support": "executable"
     },
     "remediate.enforce-ai-mcp-guardrail@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "remediate.enforce-ca-mfa-policy@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "remediate.enforce-edr-hardening-policy@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "remediate.kubernetes-network-policy@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
-    "remediate.remove-orphan-resource@1.0.0": {
-      "provider_types": [],
-      "support": "not_executable"
+    "remediate.remove-orphan-resource@1.1.0": {
+      "proven_types": [
+        "microsoft.compute/disks"
+      ],
+      "provider_types": [
+        "microsoft.compute/disks"
+      ],
+      "support": "executable"
     },
     "remediate.remove-rogue-app-credential@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "remediate.restrict-network-access@1.2.0": {
+      "proven_types": [
+        "microsoft.cache/redis",
+        "microsoft.containerregistry/registries",
+        "microsoft.dbforpostgresql/flexibleservers",
+        "microsoft.network/networksecuritygroups"
+      ],
       "provider_types": [
         "microsoft.cache/redis",
         "microsoft.containerregistry/registries",
@@ -259,49 +388,93 @@
       "support": "executable"
     },
     "remediate.revoke-entra-sessions@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "remediate.revoke-oauth-consent@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
-    "remediate.right-size-role@1.0.0": {
-      "provider_types": [],
-      "support": "not_executable"
+    "remediate.right-size-role@1.1.0": {
+      "proven_types": [],
+      "provider_types": [
+        "microsoft.managedidentity/userassignedidentities"
+      ],
+      "support": "executable"
     },
-    "remediate.right-size@1.0.0": {
-      "provider_types": [],
-      "support": "not_executable"
+    "remediate.right-size@1.1.0": {
+      "proven_types": [
+        "microsoft.app/containerapps",
+        "microsoft.compute/virtualmachinescalesets",
+        "microsoft.web/serverfarms"
+      ],
+      "provider_types": [
+        "microsoft.app/containerapps",
+        "microsoft.compute/virtualmachinescalesets",
+        "microsoft.web/serverfarms"
+      ],
+      "support": "executable"
     },
     "remediate.rotate-secret@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "remediate.set-retention-policy@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "remediate.set-tls-policy@1.1.0": {
+      "proven_types": [
+        "microsoft.storage/storageaccounts"
+      ],
       "provider_types": [
         "microsoft.storage/storageaccounts"
       ],
       "support": "executable"
     },
     "remediate.subscription-tag-add@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "remediate.tag-add@1.1.0": {
-      "provider_types": [
+      "proven_types": [
         "microsoft.app/containerapps",
         "microsoft.cache/redis",
+        "microsoft.compute/disks",
         "microsoft.compute/virtualmachines",
         "microsoft.compute/virtualmachinescalesets",
         "microsoft.containerregistry/registries",
+        "microsoft.containerservice/managedclusters",
         "microsoft.dbforpostgresql/flexibleservers",
         "microsoft.documentdb/databaseaccounts",
         "microsoft.keyvault/vaults",
+        "microsoft.managedidentity/userassignedidentities",
+        "microsoft.network/applicationgatewaywebapplicationfirewallpolicies",
+        "microsoft.network/networksecuritygroups",
+        "microsoft.network/virtualnetworks",
+        "microsoft.sql/servers",
+        "microsoft.sql/servers/databases",
+        "microsoft.storage/storageaccounts",
+        "microsoft.web/serverfarms",
+        "microsoft.web/sites"
+      ],
+      "provider_types": [
+        "microsoft.app/containerapps",
+        "microsoft.cache/redis",
+        "microsoft.compute/disks",
+        "microsoft.compute/virtualmachines",
+        "microsoft.compute/virtualmachinescalesets",
+        "microsoft.containerregistry/registries",
+        "microsoft.containerservice/managedclusters",
+        "microsoft.dbforpostgresql/flexibleservers",
+        "microsoft.documentdb/databaseaccounts",
+        "microsoft.keyvault/vaults",
+        "microsoft.managedidentity/userassignedidentities",
         "microsoft.network/applicationgatewaywebapplicationfirewallpolicies",
         "microsoft.network/networksecuritygroups",
         "microsoft.network/virtualnetworks",
@@ -314,46 +487,61 @@
       "support": "executable"
     },
     "tool.block-cicd-deployment-and-rotate-token@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "tool.file-irp-followup@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "tool.file-security-followup@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "tool.generate-pdf@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "tool.mde-isolate-machine@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "tool.open-fix-pr@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "tool.open-incident-ticket@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "tool.purview-dlp-alert@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "tool.request-release@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "tool.revoke-developer-deploy-token@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "tool.run-chaos-experiment@1.0.0": {
+      "proven_types": [
+        "microsoft.compute/virtualmachinescalesets",
+        "microsoft.dbforpostgresql/flexibleservers",
+        "microsoft.web/serverfarms"
+      ],
       "provider_types": [
         "microsoft.compute/virtualmachinescalesets",
         "microsoft.dbforpostgresql/flexibleservers",
@@ -362,21 +550,26 @@
       "support": "executable"
     },
     "tool.run-investigation@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     },
     "tool.run-python-on-vm@1.1.0": {
+      "proven_types": [
+        "microsoft.compute/virtualmachines"
+      ],
       "provider_types": [
         "microsoft.compute/virtualmachines"
       ],
       "support": "executable"
     },
     "tool.sync-siem-incident@1.0.0": {
+      "proven_types": [],
       "provider_types": [],
       "support": "not_executable"
     }
   },
   "catalog_root": "rule-catalog/action-types",
-  "description": "What the isolated executor of this source can change. Generated from crates/core/fdai-agents/src/change.rs. It says nothing about a deployment or about a proof on Azure.",
-  "schema_version": "2.0.0"
+  "description": "What the isolated executor of this source can change. Generated from crates/core/fdai-agents/src/change.rs. proven_types names the types on which the change was seen to work on Azure. It says nothing about a deployment.",
+  "schema_version": "2.1.0"
 }

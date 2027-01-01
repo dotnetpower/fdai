@@ -192,6 +192,9 @@
     if (code === "memory_poisoning_blocked") return tUi("명령이나 비밀 값처럼 보이는 문장은 기억할 수 없습니다. 사실만 적어 주세요.", "A note cannot hold a command or a secret. Write only the fact.");
     if (code === "too_many_notes") return tUi("기억할 수 있는 수를 넘었습니다. 먼저 하나를 지워 주세요.", "There are too many notes. Delete one first.");
     if (status === 403) return tUi("이 작업을 할 권한이 없습니다. 관리자에게 역할을 확인해 주세요.", "You do not have permission for this. Ask an administrator about your role.");
+    if (code === "the_rule_would_open_remote_access_to_the_internet") return tUi("인터넷에 원격 접속 포트(22, 3389)를 여는 규칙은 만들 수 없습니다. 출발지를 좁혀 주세요.", "FDAI writes no rule that opens remote access (22, 3389) to the internet. Name a narrower source.");
+    if (code === "rule_name_missing_or_invalid") return tUi("규칙 이름에는 영문, 숫자, 점, 밑줄, 붙임표만 쓸 수 있습니다.", "The name of a rule can hold letters, digits, dots, underscores and hyphens.");
+    if (code === "rule_missing_or_invalid") return tUi("규칙 값을 확인해 주세요. 포트는 8080이나 8000-8100, 주소는 10.0.0.0/24, 서비스 태그, * 중 하나여야 합니다.", "Check the values of the rule. A port is 8080 or 8000-8100, and an address is 10.0.0.0/24, a service tag or *.");
     if (status === 400 || status === 422) return tUi("입력한 값을 확인해 주세요.", "Check the values that you entered.") + (code ? ` (${code})` : "");
     return tUi("보내지 못했습니다. 등록되지 않았습니다.", "It was not sent, and nothing was registered.") + (code ? ` (${code})` : "");
   }
@@ -260,11 +263,14 @@
       ev.preventDefault();
       if (send.disabled) return;
       const body = JSON.parse(JSON.stringify(form.body || {}));
-      /* "parameters.effect" is the field effect of the object parameters. */
+      /* "parameters.effect" is the field effect of the object parameters, and deeper names work the same. */
       const put = (key, value) => {
-        const [head, tail] = key.split(".");
-        if (tail) body[head] = Object.assign({}, body[head], { [tail]: value });
-        else body[head] = value;
+        const parts = key.split(".");
+        if (parts.some((part) => part === "__proto__" || part === "constructor" || part === "prototype")) return;
+        const last = parts.pop();
+        let place = body;
+        parts.forEach((part) => { place = place[part] = Object.assign({}, place[part]); });
+        place[last] = value;
       };
       if (support) {
         openAzureSupportDraftModal({
@@ -295,7 +301,7 @@
         const choices = chosenFields.map((f) => {
           const { input, options } = inputs[f.key];
           const option = options.find((opt) => String(opt.value) === input.value);
-          return `${f[`label_${lang}`]}: ${(option && option[`label_${lang}`]) || input.selectedOptions[0].text}`;
+          return `${f[`label_${lang}`]}: ${(option && option[`label_${lang}`]) || (input.selectedOptions ? input.selectedOptions[0].text : input.value.trim())}`;
         });
         if (choices.length) body[key] = `${choices.join(" · ")}. ${body[key] || ""}`.trim();
       });

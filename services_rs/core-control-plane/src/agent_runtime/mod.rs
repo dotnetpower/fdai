@@ -267,6 +267,8 @@ pub(crate) struct Ports {
     pub(crate) executor: Box<dyn Executor>,
     pub(crate) prices: Box<dyn Prices>,
     pub(crate) clusters: Box<dyn Clusters>,
+    /// The workspaces that this installation reads, the most important one first.
+    pub(crate) log_workspaces: fn() -> Vec<String>,
 }
 
 impl AgentRuntime {
@@ -277,7 +279,8 @@ impl AgentRuntime {
             cfg: PgConnectionConfig::from_dsn(dsn)?,
             wake: Arc::new(Notify::new()),
             clock_offset_s: 0,
-            ports: Arc::new(Ports { executor: Box::new(HttpExecutor), prices: Box::new(RetailPrices), clusters: Box::new(AzureClusters) }),
+            ports: Arc::new(Ports { executor: Box::new(HttpExecutor), prices: Box::new(RetailPrices), clusters: Box::new(AzureClusters),
+                log_workspaces: agents::log_destination::configured }),
         })
     }
 

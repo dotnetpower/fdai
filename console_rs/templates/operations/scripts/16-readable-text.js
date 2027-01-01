@@ -318,10 +318,21 @@
         const none = (value, text) => (value === "nothing" || value === "none" ? "없음" : text);
         return [`${setting[0]}: ${none(from, before[0])} → ${none(to, after[0])}`, `${setting[1]}: ${before[1]} → ${after[1]}`];
       }
-      const name = { "instance count": "인스턴스 수", "replica count": "복제본 수", "power state": "전원 상태", "running replicas": "실행 중인 복제본", zones: "가용성 영역", "virtual machine": "가상 머신", "web app": "웹 앱", "the revision that serves the requests": "요청을 처리하는 리비전", "the firewall rules": "WAF 규칙", "the application gateway in front of the web servers": "웹 서버 앞의 Application Gateway" }[subject] || subject;
+      const name = { "instance count": "인스턴스 수", "replica count": "복제본 수", "power state": "전원 상태", "running replicas": "실행 중인 복제본", zones: "가용성 영역", "virtual machine": "가상 머신", "web app": "웹 앱", "the revision that serves the requests": "요청을 처리하는 리비전", "the firewall rules": "WAF 규칙", "the logs": "로그", "the size of the app": "앱 크기", "the standby in another zone": "다른 영역의 대기 서버", "zone redundancy": "영역 이중화", "the place of the backups": "백업을 두는 곳", "the disk": "디스크", "the role of the identity": "ID의 구독 역할", "the application gateway in front of the web servers": "웹 서버 앞의 Application Gateway" }[subject] || subject.replace(/^the security rule /, "보안 규칙 ");
       const ko = (value) => value === "nothing" || value === "none" ? "없음" : value
         .replace(/^the settings of (\S+)$/, "$1의 설정으로 만든 새 리비전")
         .replace(/^one in the new subnet (\S+), closed to the internet$/, "새 서브넷 $1에 1개, 인터넷에는 닫힌 상태")
+        .replace(/^sent to the workspace (\S+), charged by amount/, "작업 영역 $1에 보냄(보낸 양만큼 요금 발생)")
+        .replace(/^([\d.]+) CPU and (\S+)$/, "CPU $1, 메모리 $2").replace(/^on$/, "켜짐").replace(/^off$/, "꺼짐")
+        .replace(/^one in another zone, which costs as much as the server itself$/, "다른 영역에 1대(서버 1대만큼 요금 추가)").replace(/^one in the same zone$/, "같은 영역에 1대")
+        .replace(/^this region and a second one, which Azure sets up within 48 hours$/, "이 지역과 다른 지역(Azure가 48시간 안에 반영)").replace(/^this region only$/, "이 지역만")
+        .replace(/^(\d+) GB that no machine uses$/, "쓰는 곳이 없는 $1 GB").replace(/^one that no machine uses$/, "쓰는 곳이 없음")
+        .replace(/^deleted, with a snapshot of it kept$/, "삭제하고 스냅샷은 보관")
+        .replace(/^no such rule$/, "없음").replace(/^(Allow|Deny) (Inbound|Outbound) (\S+), source (.+), destination (.+), port (.+), priority (\d+)$/, (_, act, way, protocol, source, target, port, priority) =>
+          `${act === "Allow" ? "허용" : "차단"}, ${way === "Inbound" ? "들어오는 연결" : "나가는 연결"}, ${protocol}, 출발지 ${source}, 목적지 ${target}, 포트 ${port}, 우선순위 ${priority}`)
+        .replace(/^not assigned$/, "없음").replace(/^(.+) on the whole subscription$/, (_, role) => `구독 전체에 ${role === "a custom or smaller role" ? "사용자 지정 역할" : role}`)
+        .replace(/^sent by another setting/, "다른 설정이 보내는 중").replace(/^not sent/, "보내지 않음")
+        .replace(/, audit on$/, ", 감사 켜짐").replace(/, audit off$/, ", 감사 꺼짐")
         .replace(/(CVE-[\d-]+): (no rule|a rule that is turned off|a rule that only logs|a rule that blocks)/g,
           (_, cve, rule) => `${cve} ${{ "no rule": "규칙 없음", "a rule that is turned off": "꺼진 규칙", "a rule that only logs": "기록만 하는 규칙", "a rule that blocks": "차단하는 규칙" }[rule]}`);
       return [`${name}: ${ko(from)} → ${ko(to)}`, `${subject}: ${from} → ${to}`];
@@ -377,7 +388,6 @@
       "governance.retire-rule": ["규칙 사용 끝내기", "Stop using a rule"],
       "ops.assignment-role-grant": ["역할 부여", "Grant a role"],
       "ops.assignment-role-revoke": ["역할 회수", "Remove a role"],
-      "ops.delete-network-rule": ["네트워크 규칙 삭제", "Delete a network rule"],
       "ops.drain-connection": ["부하 분산 대상에서 연결 빼기", "Drain connections from a backend"],
       "ops.flush-cache": ["캐시 비우기", "Flush the cache"],
       "ops.publish-change-summary": ["변경 요약 게시", "Publish a change summary"],
@@ -389,7 +399,6 @@
       "ops.switch-t2-proposer-route": ["AI 제안 모델 연결 전환", "Switch the AI proposer route"],
       "ops.tune-alert-evaluation": ["알림 기준 조정", "Tune an alert condition"],
       "ops.update-alert-routing": ["알림 받는 곳 변경", "Change where alerts go"],
-      "ops.upsert-network-rule": ["네트워크 규칙 추가 또는 변경", "Add or change a network rule"],
       "provision.aks-outbound-observer": ["비공개 AKS 관측 커넥터 배포", "Deploy the connector for a private AKS cluster"],
       "remediate.apply-preflight-toggle": ["배포 사전 점검 설정 적용", "Apply a deployment preflight setting"],
       "remediate.azure-policy-managed": ["Azure Policy 수정 작업 실행", "Run an Azure Policy remediation"],
@@ -400,11 +409,9 @@
       "remediate.enforce-ca-mfa-policy": ["다단계 인증 정책 복구", "Restore the multifactor sign-in policy"],
       "remediate.enforce-edr-hardening-policy": ["단말 보호 정책 적용", "Apply the endpoint protection policy"],
       "remediate.kubernetes-network-policy": ["쿠버네티스 네트워크 정책 적용", "Apply a Kubernetes network policy"],
-      "remediate.remove-orphan-resource": ["쓰지 않는 리소스 삭제", "Delete an unused resource"],
       "remediate.remove-rogue-app-credential": ["승인되지 않은 앱 비밀 삭제", "Remove an unapproved app credential"],
       "remediate.revoke-entra-sessions": ["침해된 계정 로그인 끊기", "Sign out a compromised account"],
       "remediate.revoke-oauth-consent": ["과도한 앱 동의 회수", "Revoke an excessive app consent"],
-      "remediate.right-size": ["사용량에 맞게 크기 조정", "Resize to fit the load"],
       "remediate.set-retention-policy": ["보존 기간 설정", "Set a retention period"],
       "remediate.subscription-tag-add": ["구독에 태그 추가", "Add a tag to the subscription"],
       "tool.block-cicd-deployment-and-rotate-token": ["배포 파이프라인 차단 및 토큰 교체", "Block a deployment pipeline and rotate its token"],
@@ -722,6 +729,14 @@
       "remediate.add-waf-rule": ["WAF에 취약점 차단 규칙 추가", "Add firewall rules against a vulnerability"],
       "ops.rollback-container-app": ["이전 리비전으로 되돌리기", "Return to an earlier revision"],
       "ops.deploy-waf-gateway": ["WAF가 있는 Application Gateway 배포", "Deploy an application gateway with a firewall"],
+      "remediate.enable-diagnostic-settings": ["진단 로그 켜기", "Turn on diagnostic logs"],
+      "remediate.enable-zone-redundancy": ["가용성 영역 이중화 켜기", "Turn on zone redundancy"],
+      "remediate.enable-purge-protection": ["영구 삭제 방지 켜기", "Turn on purge protection"],
+      "remediate.right-size": ["사용량에 맞게 크기 조정", "Resize to fit the load"],
+      "remediate.remove-orphan-resource": ["쓰지 않는 리소스 삭제", "Delete an unused resource"],
+      "remediate.right-size-role": ["과도한 역할 권한 줄이기", "Reduce excessive role permissions"],
+      "ops.upsert-network-rule": ["네트워크 규칙 추가 또는 변경", "Add or change a network rule"],
+      "ops.delete-network-rule": ["네트워크 규칙 삭제", "Delete a network rule"],
     };
 
     /**

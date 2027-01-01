@@ -124,7 +124,7 @@ const SCENARIOS = {
   async "a failed read says so on every screen and works again on retry"(browser, origin) {
     const cases = [
       ["provision", "/api/v1/operations/provision", "#slProvTabBody", "#slProvTabBody [data-prov-row-id]"],
-      ["scope", "/api/v1/operations/onboarding", "#slOnbChecklist", "#slOnbChecklist [data-setup-id]"],
+      ["scope?tab=setup", "/api/v1/operations/onboarding", "#slOnbChecklist", "#slOnbChecklist [data-setup-id]"],
       ["scope", "/api/v1/settings/discovery-readiness", "#slAzReadinessGrid", "#slAzReadinessGrid [data-setup-id]"],
       ["environment", "/api/v1/settings/environment", "#slCollectorList", "#slCollectorList [data-collector-row]"],
       ["diagnostics?view=status", "/api/v1/settings/diagnostics", "#slDiagServiceTbody", "#slDiagServiceTbody [data-diag-service]"],
@@ -132,6 +132,7 @@ const SCENARIOS = {
     await Promise.all(cases.map(async ([screen, api, box, row]) => {
       const answers = { [api]: 503 };
       const page = await open(browser, origin, `/settings/${screen}`, answers);
+      if (box === "#slOnbChecklist") await page.click("#slOnbFold > summary");
       const retry = page.locator(`${box} .fp-state button`);
       await retry.waitFor();
       assert.equal(await page.locator(row).count(), 0, `${api}: no rows after a failure`);
@@ -193,9 +194,10 @@ const SCENARIOS = {
   },
 
   async "my own mark on a setup item does not change what was measured"(browser, origin) {
-    const page = await open(browser, origin, "/settings/scope", {
+    const page = await open(browser, origin, "/settings/scope?tab=setup", {
       "/api/v1/operations/onboarding": (b) => ({ ...b, data: { ...b.data, onboarding: { ...b.data.onboarding, ready: false, missing_resources: ["example-vault"], missing_role_assignments: [] } } }),
     });
+    await page.click("#slOnbFold > summary");
     const open_ = page.locator("#slOnbChecklist .fp-row:has(.tone-sre)");
     await open_.first().waitFor();
     const before = await figure(page, "#slScopeFigures", 2);

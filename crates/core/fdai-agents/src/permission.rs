@@ -25,6 +25,7 @@ const GATEWAY: &[&str] = &[
     "microsoft.network/publicipaddresses/join/action",
     "microsoft.network/publicipaddresses/delete",
     "microsoft.network/applicationgatewaywebapplicationfirewallpolicies/write",
+    "microsoft.network/applicationgatewaywebapplicationfirewallpolicies/join/action",
     "microsoft.network/applicationgatewaywebapplicationfirewallpolicies/delete",
     "microsoft.network/applicationgateways/write",
     "microsoft.network/applicationgateways/delete",
@@ -34,6 +35,8 @@ const GATEWAY: &[&str] = &[
     "microsoft.resources/deploymentstacks/write",
 ];
 
+const VAULT_ROLES: &str = "/properties/enableRbacAuthorization";
+
 /// The Azure operations that a change needs.
 #[must_use]
 pub fn operations(change: &Change, resource: &str) -> Vec<String> {
@@ -41,6 +44,13 @@ pub fn operations(change: &Change, resource: &str) -> Vec<String> {
     let own = |name: &str| vec![format!("{kind}/read"), format!("{kind}/{name}")];
     match change {
         Change::Tag { .. } => vec![String::from("microsoft.resources/tags/write")],
+        // Whoever decides how a vault checks its callers could give itself every secret. Azure asks for
+        // the right to give roles, without a condition.
+        Change::Setting { pointer: VAULT_ROLES, .. } => {
+            let mut all = own("write");
+            all.push(String::from("microsoft.authorization/roleassignments/write"));
+            all
+        }
         Change::Setting { part, .. } => {
             // A part is written as `/kind/name` below the resource.
             match part.split('/').nth(1) {
@@ -49,8 +59,29 @@ pub fn operations(change: &Change, resource: &str) -> Vec<String> {
             }
         }
         Change::PublicNetwork { .. } | Change::OpenPort { .. } | Change::Capacity { .. }
-        | Change::Replicas { .. } | Change::WafRules { .. } => own("write"),
+        | Change::Replicas { .. } | Change::AppSize | Change::Redundancy(_) | Change::NetworkRule { .. }
+        | Change::WafRules { .. } => own("write"),
+        // The snapshot comes first, and an undo makes the disk again.
+        Change::SpareDisk => ["disks/read", "disks/write", "disks/delete", "disks/begingetaccess/action", "snapshots/read", "snapshots/write"]
+            .iter()
+            .map(|operation| format!("microsoft.compute/{operation}"))
+            .collect(),
+        Change::RoleGrant { .. } => ["read", "write", "delete"]
+            .iter()
+            .map(|verb| format!("microsoft.authorization/roleassignments/{verb}"))
+            .chain([format!("{kind}/read")])
+            .collect(),
         Change::WafGateway { .. } => GATEWAY.iter().map(|operation| (*operation).to_string()).collect(),
+        // The right to the key of the workspace is needed there, and not on this resource.
+        Change::Diagnostics { audited, .. } => {
+            let setting = "microsoft.insights/diagnosticsettings";
+            let mut all: Vec<String> = ["read", "write", "delete"].iter().map(|verb| format!("{setting}/{verb}")).collect();
+            if *audited {
+                all.push(format!("{kind}/auditingsettings/read"));
+                all.push(format!("{kind}/auditingsettings/write"));
+            }
+            all
+        }
         Change::Revision { .. } => vec![
             format!("{kind}/read"),
             format!("{kind}/revisions/read"),
@@ -188,6 +219,7 @@ pub fn usual_role(operation: &str) -> &'static str {
     let operation = operation.to_ascii_lowercase();
     const ROLES: &[(&str, &str)] = &[
         ("microsoft.resources/tags/", "Tag Contributor"),
+        ("microsoft.compute/snapshots/", "Disk Snapshot Contributor"),
         ("microsoft.compute/", "Virtual Machine Contributor"),
         ("microsoft.network/", "Network Contributor"),
         ("microsoft.storage/", "Storage Account Contributor"),
@@ -196,6 +228,8 @@ pub fn usual_role(operation: &str) -> &'static str {
         ("microsoft.sql/", "SQL DB Contributor"),
         ("microsoft.containerservice/managedclusters/apps/", AKS_APP_ROLE),
         ("microsoft.app/containerapps/", "Container Apps Contributor"),
+        ("microsoft.insights/diagnosticsettings/", "Log Analytics Contributor"),
+        ("microsoft.authorization/roleassignments/", "User Access Administrator"),
     ];
     ROLES.iter().find(|(start, _)| operation.starts_with(start)).map_or("Contributor", |(_, role)| role)
 }
@@ -282,6 +316,16 @@ mod tests {
             of("remediate.disable-public-access", storage, json!({}))[1],
             "microsoft.storage/storageaccounts/write"
         );
+    }
+
+    #[test]
+    fn the_way_a_vault_checks_its_callers_needs_the_right_to_give_roles() {
+        let vault = "scope-0/resource-group/rg/providers/microsoft.keyvault/vaults/kv";
+        let change = plan("remediate.enable-rbac", vault, &json!({})).expect("plan").expect("change");
+        let needed = operations(&change, vault);
+        let contributor = json!({"actions": ["Microsoft.KeyVault/*"], "notActions": []});
+        assert_eq!(missing(&[contributor], &needed), ["microsoft.authorization/roleassignments/write"]);
+        assert_eq!(usual_role(&needed[2]), "User Access Administrator");
     }
 
     #[test]

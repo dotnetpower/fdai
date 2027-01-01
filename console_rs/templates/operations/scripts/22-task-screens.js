@@ -168,13 +168,15 @@
     };
     /** A recommended action that FDAI cannot carry out, with or without an approval. */
     const RUN_BY_HAND = ["human", ["직접 조치", "Do it yourself"], ["FDAI가 이 변경을 실행할 수 없어 승인을 요청하지 않습니다. 바뀐 것은 없습니다.", "FDAI cannot make this change, so it asks for no approval. Nothing has changed."], ["고치는 방법을 보고 직접 바꾸세요.", "See how to fix it and change it yourself."]];
+    /** A change that needs an approval, and nobody has been asked yet. */
+    const RUN_LINED_UP = ["neutral", ["요청 순서 대기", "Not asked yet"], ["승인이 필요하지만 아직 요청하지 않았습니다. 승인 요청은 한 번에 20건까지만 열어 둡니다.", "It needs an approval, and nobody has been asked yet. Only 20 requests are open at once."], ["지금 할 일은 없습니다. 앞의 요청이 끝나면 승인 요청 화면에 올라옵니다.", "Nothing to do now. It appears on the approval screen when earlier requests are done."]];
     const RUN_HOLDS = {
       executor_not_available: ["조치를 실행하는 서비스에 연결할 수 없습니다.", "The service that carries out actions cannot be reached."],
       installation_not_activated: ["이 설치에서 실제 변경을 아직 허용하지 않았습니다.", "This installation does not allow real changes yet."],
       executor_target_locked: ["다른 작업이 같은 리소스를 바꾸고 있습니다.", "Another action is changing the same resource."],
     };
     const RUN_CHIPS = {
-      all: ["전체", "All"], running: ["지금 실행 중", "Running now"], queued: ["시작 전", "Not started"], waiting: ["승인 대기", "Waits for approval"], recommended: ["권장 조치", "Recommended"], ended: ["끝남", "Ended"], old: TASK_OLD_TEXT,
+      all: ["전체", "All"], running: ["지금 실행 중", "Running now"], queued: ["시작 전", "Not started"], waiting: ["승인 대기", "Waits for approval"], lined_up: ["요청 순서 대기", "Not asked yet"], recommended: ["권장 조치", "Recommended"], ended: ["끝남", "Ended"], old: TASK_OLD_TEXT,
     };
     const RUN_ORDER = Object.keys(RUN_CHIPS);
     const RUN_STUCK_MS = 3600000;
@@ -189,7 +191,7 @@
     const runReason = (r) => (r.reason && (OPS_REASON_TEXT[r.reason] || /^missing_required_tag:/.test(r.reason)) ? opsReasonText(r.reason) : "");
 
     function readActionRun(r) {
-      const known = (r.state === "recommended" && r.by_hand ? RUN_BY_HAND : RUN_STATES[r.state]) || ["neutral", ["상태 기록 없음", "State not recorded"], ["지금 상태가 기록되지 않았습니다.", "The current state is not recorded."]];
+      const known = (r.group === "lined_up" ? RUN_LINED_UP : r.state === "recommended" && r.by_hand ? RUN_BY_HAND : RUN_STATES[r.state]) || ["neutral", ["상태 기록 없음", "State not recorded"], ["지금 상태가 기록되지 않았습니다.", "The current state is not recorded."]];
       const ms = taskMs(r.updated_at);
       const target = opsPlaceName(r.resource_name || String(r.resource_ref || "").split("/").pop() || "") || opsTx("대상 기록 없음", "Target not recorded");
       const row = {
@@ -247,7 +249,7 @@
       const next = r.state === "recommended" && !ofRule ? ["리소스를 확인하고 필요하면 직접 바꾸세요.", "Check the resource and change it yourself when needed."] : row.next;
       const steps = [next ? opsTx(...next) : "", row.stuck ? opsTx("FDAI 서버(Core)가 실행 중인지 확인하세요.", "Check that the FDAI server (Core) is running.") : ""].filter(Boolean);
       const links = [
-        r.state === "awaiting_approval" ? taskLink("hil-queue", opsTx("승인 요청 열기", "Open the approval request"), r.correlation_id ? `/operations/hil-queue?item=${encodeURIComponent(r.correlation_id)}` : "/operations/hil-queue") : null,
+        r.state === "awaiting_approval" && r.group !== "lined_up" ? taskLink("hil-queue", opsTx("승인 요청 열기", "Open the approval request"), r.correlation_id ? `/operations/hil-queue?item=${encodeURIComponent(r.correlation_id)}` : "/operations/hil-queue") : null,
         r.state === "recommended" && ofRule ? taskLink("rules", opsTx("고치는 방법 보기", "See how to fix it"), `/governance/rules?item=${encodeURIComponent(r.rule_id)}`) : null,
         r.correlation_id ? taskLink("trace", opsTx("실행 추적 보기", "Open the trace"), buildPanelItemUrl("trace", r.correlation_id)) : null,
       ].filter(Boolean);
@@ -322,7 +324,7 @@
         const old = this.rows.filter((row) => row.old).length;
         if (chip === "old") return old;
         if (!counts) return NaN;
-        return chip === "all" ? ["running", "queued", "waiting", "recommended", "ended"].reduce((n, key) => n + Number(counts[key] || 0), old) : Number(counts[chip] || 0);
+        return chip === "all" ? ["running", "queued", "waiting", "lined_up", "recommended", "ended"].reduce((n, key) => n + Number(counts[key] || 0), old) : Number(counts[chip] || 0);
       },
       countText(rows) {
         const total = this.query ? NaN : this.chipCount(this.chip);
@@ -340,9 +342,11 @@
         const one = opsTx("건", "");
         const pick = (chip) => () => chooseTaskChip("processes", chip);
         const practice = Number(c?.waiting_practice || 0);
+        const linedUp = Number(c?.lined_up || 0);
         return [
           { label: opsTx("지금 실행 중", "Running now"), value: c ? c.running : null, unit: one, note: c && !c.running ? opsTx("바꾸고 있는 리소스가 없습니다", "No resource is being changed") : "", onOpen: pick("running") },
           { label: opsTx("승인 대기", "Waits for approval"), value: c ? c.waiting : null, unit: one, note: practice ? (practice === c.waiting ? opsTx("모두 연습입니다", "All of them are practice") : opsTx(`그중 ${taskNumber(practice)}건은 연습`, `${taskNumber(practice)} of them are practice`)) : "", onOpen: pick("waiting") },
+          ...(linedUp ? [{ label: opsTx(...RUN_CHIPS.lined_up), value: linedUp, unit: one, note: opsTx("승인 요청은 한 번에 20건까지", "Only 20 requests are open at once"), onOpen: pick("lined_up") }] : []),
           { label: opsTx("최근 24시간에 끝남", "Ended in 24 hours"), value: c ? c.ended_24h : null, unit: one, onOpen: pick("ended") },
           ...(old ? [{ label: opsTx(...TASK_OLD_TEXT), value: old, unit: one, note: opsTx("이전 버전이 남긴 기록", "Left by an earlier version"), onOpen: pick("old") }] : []),
         ];

@@ -156,6 +156,7 @@ pub(crate) async fn remember_findings(
 }
 
 pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<u64, String> {
+    super::log_destination::follow(tx).await?;
     let waiting = tx.states("judge:", FINDINGS_PER_TICK).await?;
     for (key, finding) in &waiting {
         tx.begin_part().await?;
@@ -463,6 +464,8 @@ async fn decide(
     mut problem: Value,
 ) -> Result<(), String> {
     super::background::add(tx, &mut problem).await?;
+    super::log_destination::add(tx, &mut problem).await?;
+    super::role_rights::add(tx, &mut problem).await?;
     let (rule, resource) = (text(&problem, "rule_id"), text(&problem, "resource_ref"));
     let severity = text(&problem, "severity");
     // A person can choose the action for a signal that had none.

@@ -33,9 +33,12 @@ pub(super) async fn inventory_row(
             pg_quote_literal(resource)
         ))
         .await?;
-    Ok(rows.first().map(|row| {
-        (serde_json::from_str(cell(row, 0)).unwrap_or(Value::Null), cell(row, 1).to_string())
-    }))
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    let mut known = serde_json::from_str(cell(row, 0)).unwrap_or(Value::Null);
+    super::role_rights::add_to_row(tx, resource, &mut known).await?;
+    Ok(Some((known, cell(row, 1).to_string())))
 }
 
 /// What another identity than the executor sees of a resource: its inventory row, or the app itself as
@@ -84,7 +87,7 @@ pub(super) async fn preview(
         return Ok(preview);
     };
     let mut hourly = None;
-    if matches!(change, Change::Capacity { .. } | Change::Power { .. } | Change::WafGateway { .. }) {
+    if matches!(change, Change::Capacity { .. } | Change::Power { .. } | Change::WafGateway { .. } | Change::Redundancy(_)) {
         if let Some(size) = Size::of(resource, &location, &row) {
             hourly = shared_setting(tx, &price_key(&size)).await?.and_then(|p| p["usd"].as_f64());
         }
@@ -208,7 +211,7 @@ pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<u64, String> {
                    jsonb_build_object('osDisk', jsonb_build_object('osType', {})))))::text AS size, \
                properties->>'type' AS type \
              FROM ontology_resource WHERE object_type = 'Resource' AND properties->>'type' \
-               IN ('compute.vm', 'compute.vm-scale-set', 'app-service-plan', 'network.vnet')) AS known \
+               IN ('compute.vm', 'compute.vm-scale-set', 'app-service-plan', 'network.vnet', 'postgresql-server')) AS known \
              GROUP BY type, location, size ORDER BY 1 LIMIT 500",
             part("sku"),
             part("properties,hardwareProfile"),

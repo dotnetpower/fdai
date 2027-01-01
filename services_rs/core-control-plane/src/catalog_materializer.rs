@@ -553,6 +553,8 @@ pub(crate) fn build_action_types(repo_root: &Path) -> (Value, usize) {
             // What the executor of this release can do, and not what the declaration promises.
             "support": if targets.is_empty() { "not_executable" } else { "executable" },
             "provider_types": targets,
+            // Where somebody saw the change work on Azure.
+            "proven_types": fdai_agents::proof::proven_types(&name),
             "rollback_contract": str_field(&doc, "rollback_contract"),
             // Thor and the isolated executor read their limits from these declarations.
             "stop_conditions": doc.get("stop_conditions").cloned().unwrap_or(Value::Null),
@@ -1100,7 +1102,8 @@ mod tests {
         let actions: BTreeMap<String, Value> = catalog["action_types"].as_array().expect("entries").iter()
             .map(|entry| {
                 let name = format!("{}@{}", str_field(entry, "name"), str_field(entry, "version"));
-                (name, json!({"support": entry["support"], "provider_types": entry["provider_types"]}))
+                (name, json!({"support": entry["support"], "provider_types": entry["provider_types"],
+                    "proven_types": entry["proven_types"]}))
             })
             .collect();
         let executable = actions.values().filter(|action| action["support"] == "executable").count();
@@ -1109,8 +1112,8 @@ mod tests {
             .collect();
         assert_eq!((executable, lost), (fdai_agents::change::EXECUTABLE_ACTIONS.len(), vec![]));
         let list = json!({
-            "schema_version": "2.0.0",
-            "description": "What the isolated executor of this source can change. Generated from crates/core/fdai-agents/src/change.rs. It says nothing about a deployment or about a proof on Azure.",
+            "schema_version": "2.1.0",
+            "description": "What the isolated executor of this source can change. Generated from crates/core/fdai-agents/src/change.rs. proven_types names the types on which the change was seen to work on Azure. It says nothing about a deployment.",
             "catalog_root": "rule-catalog/action-types",
             "actions": actions,
         });
@@ -1159,30 +1162,18 @@ mod tests {
             "cache.zone-redundant",
             "compute.vm-scale-set.zone-redundancy",
             "disk.snapshot-policy.required",
-            "kubernetes-cluster.diagnostic-settings-required",
             "kubernetes-cluster.network-policy",
             "kubernetes-cluster.private-cluster",
             "kubernetes-cluster.rbac-enabled",
             "kubernetes-node-pool.multi-zone",
             "llm-endpoint.t2-proposer-unavailable",
-            "managed-identity.role-assignment.no-privileged-subscription-scope",
-            "managed-identity.role-assignment.no-wildcard-action",
             "network.vnet.ddos-plan.required",
-            "object-storage.diagnostic-settings-required",
             "object-storage.encryption-at-rest.required",
             "ops.change-summary",
-            "postgresql-server.diagnostic-settings-required",
             "postgresql-server.encryption-at-rest",
-            "postgresql-server.high-availability",
             "resource-group.role-assignment.owner-count-within-limit",
-            "secret-store.diagnostic-settings-required",
-            "secret-store.purge-protection.enabled",
             "secret-store.rotation-overdue",
             "secret-store.soft-delete.enabled",
-            "sql-database.audit-enabled",
-            "sql-database.diagnostic-settings-required",
-            "sql-database.geo-redundant-backup",
-            "sql-database.zone-redundant",
             "subscription.role-assignment.no-guest-privileged",
             "subscription.role-assignment.no-standing-privileged-access",
         ];

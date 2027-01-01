@@ -1,11 +1,11 @@
 schema_version: 1.0.0
 name: ops.upsert-network-rule
-version: 1.0.0
+version: 1.1.0
 operation: update
 interfaces:
 - ControlPlane
 - IdempotentByKey
-rollback_contract: state_forward_only
+rollback_contract: snapshot_restore
 irreversible: false
 default_mode: shadow
 promotion_gate:
@@ -26,11 +26,12 @@ stop_conditions:
 blast_radius:
   computation: static_enum
   static_bucket: resource
-description: Create or replace one bounded Azure NSG rule through the development operations
-  gateway. Recovery is a separately governed state-forward update or delete operation.
+description: Write one rule of a network security group that a person described. It never opens
+  remote access to the internet, and never takes the priority of another rule. Every other rule
+  stays. A rollback restores the earlier rule, or removes the new one.
 category: ops
 trigger_kind:
-  kind: both
+  kind: operator_request
 execution_path: direct_api
 ceiling_by_tier:
   t0:
@@ -46,26 +47,13 @@ argument_schema:
   type: object
   additionalProperties: false
   required:
-  - resource_group
-  - nsg_name
   - rule_name
   - rule
-  - reason
   properties:
-    resource_group:
-      type: string
-      minLength: 1
-      maxLength: 128
-      x-fdai-audit-safe: true
-    nsg_name:
-      type: string
-      minLength: 1
-      maxLength: 128
-      x-fdai-audit-safe: true
     rule_name:
       type: string
       minLength: 1
-      maxLength: 128
+      maxLength: 80
       x-fdai-audit-safe: true
     rule:
       type: object
@@ -110,17 +98,12 @@ argument_schema:
           minLength: 1
           maxLength: 256
           x-fdai-audit-safe: true
-    reason:
-      type: string
-      minLength: 10
-      maxLength: 200
-      x-fdai-audit-safe: true
 prod_downgrade:
   mode: enforce_hil
   detection_ref: risk-classification/env-detector
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:ops.upsert-network-rule@1.0.0
-  content_hash: sha256:a56846d7e85c67df5c706f0f0b34c5930369c3d4d662f999c97dc7b4d3176ac2
+  resolved_ref: action-type:ops.upsert-network-rule@1.1.0
+  content_hash: sha256:66590def9b9091d31e78a34c5ea0d4fc89480d28db277fc1b294fcc80061081f
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

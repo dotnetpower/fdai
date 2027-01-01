@@ -320,7 +320,7 @@ fn sign_in_app() -> Value {
 }
 
 /// Whether this Console runs on the person's own computer, where the Azure CLI has their sign-in.
-fn uses_cli_sign_in() -> bool {
+pub(super) fn uses_cli_sign_in() -> bool {
     sign_in_app().is_null()
         && !is_deployed_venue()
         && std::env::var_os("AZURE_FEDERATED_TOKEN_FILE").is_none()

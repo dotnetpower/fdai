@@ -179,7 +179,7 @@ fn joined(items: &[Value]) -> String {
 }
 
 /// This follows from the program itself, so it holds also when nothing could be read.
-const NEVER: &str = "The only thing that FDAI can create in Azure is an application gateway with a web application firewall in front of web servers (ops.deploy-waf-gateway), and it can delete only that again. It has no way to create or delete any other Azure resource, and it makes a change only after another person approved it.";
+const NEVER: &str = "The only thing that FDAI can create in Azure is an application gateway with a web application firewall in front of web servers (ops.deploy-waf-gateway), and it can delete that again. The only other thing that it can delete is a managed disk that no machine has used for a month, and it keeps a snapshot of it. It has no way to create or delete any other Azure resource, and it makes a change only after another person approved it.";
 
 /// What FDAI can do at all, for the question what it can't.
 fn abilities(fdai: &Value) -> Vec<String> {
@@ -216,7 +216,7 @@ pub(super) fn reasons(target: &Value, act: &str) -> Vec<Said> {
     if !act.is_empty() && target["fdai_has_action"] != true {
         out.push(match act {
             "create" => said("FDAI에는 아직 이 리소스를 만드는 기능이 없습니다.", "FDAI has no way to create this resource yet."),
-            "delete" => said("FDAI에는 리소스를 삭제하는 기능이 없습니다.", "FDAI has no way to delete a resource."),
+            "delete" => said("FDAI에는 이 리소스를 삭제하는 기능이 없습니다.", "FDAI has no way to delete this resource."),
             _ => said("FDAI에는 이 리소스에 이 작업을 하는 조치가 없습니다.", "FDAI has no action that does this to this resource."),
         });
     }

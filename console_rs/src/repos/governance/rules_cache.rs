@@ -184,6 +184,14 @@ impl CachedRuleDetail {
         self.has_evaluator() && !fdai_agents::change::carries_out(action, kind, &self.params_val)
     }
 
+    /// Whether somebody saw the change of this rule work on Azure.
+    pub(super) fn proof(&self) -> Value {
+        if self.detect_only() {
+            return Value::Null;
+        }
+        fdai_agents::proof::of_rule(&self.remediation_action, &self.resource_type_raw)
+    }
+
     /// `override_enabled` is what an operator stored for this rule.
     pub(super) fn activation(&self, override_enabled: Option<bool>) -> RuleActivation {
         let evaluated = self.has_evaluator();

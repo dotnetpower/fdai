@@ -1,12 +1,12 @@
 schema_version: 1.0.0
 name: remediate.enable-diagnostic-settings
-version: 1.0.0
+version: 1.1.0
 operation: enable
 interfaces:
 - ControlPlane
 - IdempotentByKey
 - RequiresInventoryFresh
-rollback_contract: pr_revert
+rollback_contract: snapshot_restore
 irreversible: false
 default_mode: shadow
 promotion_gate:
@@ -18,25 +18,24 @@ preconditions:
 - kind: graph_fresh_within_seconds
   value: 300
 - kind: no_conflicting_open_action_on_resource
-- kind: link_exists
-  link_type: emits_to
 stop_conditions:
 - kind: provider_api_error_streak
   count: 3
 - kind: time_box_exceeded_seconds
-  seconds: 300
+  seconds: 900
 blast_radius:
   computation: static_enum
   static_bucket: resource
-description: Attach a diagnostic-settings resource routing logs and metrics of the target
-  to a log-workspace. Reversible via PR revert since the binding is an IaC-declared resource.
+description: Send the logs that matter to the Log Analytics workspace of this installation, as
+  a setting of its own. For a SQL database this also turns on the audit. Azure charges for
+  the amount of logs. A rollback removes the setting and restores the audit.
 category: remediation
 trigger_kind:
   kind: rule_violation
-execution_path: pr_native
+execution_path: direct_api
 ceiling_by_tier:
   t0:
-    max_autonomy: enforce_auto
+    max_autonomy: enforce_hil
     min_role: contributor
   t1:
     max_autonomy: shadow_only
@@ -46,7 +45,7 @@ ceiling_by_tier:
     min_role: approver
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.enable-diagnostic-settings@1.0.0
-  content_hash: sha256:f50a5fb06ee625cfdd150432ec804d0f7d643ae9bc4f29a210a9c7393c542fd3
+  resolved_ref: action-type:remediate.enable-diagnostic-settings@1.1.0
+  content_hash: sha256:06d838c5d41b3be3dac8101ed8bcc9c5e6b9bbfa69502504f914ee99ad27bf59
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

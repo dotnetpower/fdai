@@ -187,6 +187,7 @@ use part7_azure_scope::{
 };
 mod part8_deployment_identities;
 mod part8b_vault_secrets;
+mod part8c_own_installation;
 mod part9_deployment_identity_audit;
 mod part10_discovery_readiness;
 mod part12_first_discovery;

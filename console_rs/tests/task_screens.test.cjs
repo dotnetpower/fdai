@@ -65,6 +65,19 @@ test("a running action that writes nothing for an hour may be stuck", () => {
   assert.match(KO.drawer(stuck).summary.join(" "), /멈췄을 수 있습니다/);
 });
 
+test("a change that nobody was asked about is counted apart from the open requests", () => {
+  const d = data("processes");
+  d.action_runs = { counts: { waiting: 20, waiting_practice: 20, lined_up: 155 }, items: [
+    { run_id: "l", group: "lined_up", state: "awaiting_approval", mode: "shadow", action_type: "ops.scale-out", updated_at: ago(1) },
+  ] };
+  const figures = KO.figures("processes", d).map((one) => [one.label, one.value]);
+  assert.equal(JSON.stringify(figures.slice(1, 3)), JSON.stringify([["승인 대기", 20], ["요청 순서 대기", 155]]));
+  const row = KO.rows("processes", d).find((one) => one.group === "lined_up");
+  const panel = KO.drawer(row);
+  assert.equal(panel.badge.text, "요청 순서 대기");
+  assert.doesNotMatch(JSON.stringify(panel), /승인 요청 열기/, "it is on no list yet");
+});
+
 test("practice work says that nothing changes, and real work does not", () => {
   const rows = KO.rows("processes", data("processes")).filter((row) => !row.old);
   for (const row of rows.filter((r) => r.group === "waiting")) assert.match(KO.drawer(row).summary.join(" "), /실제 리소스는 바뀌지 않습니다/);

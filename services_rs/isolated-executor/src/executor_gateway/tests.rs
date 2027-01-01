@@ -16,6 +16,9 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+mod live_proof;
+mod sizes_and_rules;
+
 const SUBSCRIPTION: &str = "00000000-0000-0000-0000-000000000001";
 const APPROVER: &str = "approver@example.com";
 
@@ -912,15 +915,16 @@ async fn a_web_app_restarts_at_once_and_only_while_it_runs() {
 #[tokio::test]
 async fn a_container_app_gets_one_more_replica_and_back() {
     let lab = Lab::new().await;
-    let now = json!({"properties": {"provisioningState": "Succeeded", "template": {"scale": {"minReplicas": 1, "maxReplicas": 1}}}});
+    let now = json!({"properties": {"provisioningState": "Succeeded", "template": {"revisionSuffix": "first", "scale": {"minReplicas": 1, "maxReplicas": 1}}}});
     let request = lab.approved("ops.scale-out", APP, json!({}), now.clone()).await;
     let (status, done) = lab.call("execute", request).await;
     assert_eq!((status, &done["provider_effect_applied"]), (200, &json!(true)), "{done}");
     assert_eq!(lab.shown()["properties"]["template"]["scale"], json!({"minReplicas": 2, "maxReplicas": 2}));
+    assert!(lab.shown()["properties"]["template"]["revisionSuffix"].is_null(), "the name of a revision is taken");
     let order = lab.order_rollback(&done).await;
     let (_, undone) = lab.call("rollback", order).await;
     assert_eq!(undone["status"], "rolled_back", "{undone}");
-    assert_eq!(lab.shown(), now);
+    assert_eq!(lab.shown()["properties"]["template"]["scale"], now["properties"]["template"]["scale"]);
 }
 
 /// An app whose revision `b` serves after `a`.
@@ -1680,6 +1684,39 @@ async fn work_that_never_succeeds_ends_with_the_reason_of_azure() {
     assert_eq!((status, &answer["error"]), (403, &json!("provider_refused")), "{answer}");
     assert_eq!(answer["message"], "azure_work_failed:NeedsLogBackup: Please wait for the log backup to complete.");
     assert_eq!(sent(), 1, "nothing goes out after the time is over");
+}
+
+/// A database server reports that it is healthy a little before it takes the next failover.
+#[tokio::test]
+async fn a_failover_that_azure_gave_up_on_goes_out_again_also_as_the_undo() {
+    let busy = || Some(json!({"status": "Failed", "error": {"code": "ServerBusy", "message": "Try again later."}}));
+    let healthy = server("Healthy", &json!("1"), &json!("2"));
+    let lab = Lab::new().await;
+    let sent = || lab.azure.changes.load(Ordering::SeqCst);
+    let request = lab.approved("ops.failover-primary", POSTGRES, Value::Null, healthy.clone()).await;
+    *lab.azure.work.lock().expect("work") = busy();
+    assert_eq!(lab.call("execute", request.clone()).await.0, 202);
+    assert_eq!((lab.call("execute", request.clone()).await.0, sent()), (202, 1), "it went out a moment ago");
+    lab.edit_execution("sent_at_s", json!(1));
+    lab.call("execute", request.clone()).await;
+    assert_eq!(sent(), 2);
+
+    // Azure takes it now, and is busy again when the undo arrives.
+    lab.edit_execution("work", Value::Null);
+    let changed = server("Healthy", &json!("2"), &json!("1"));
+    *lab.azure.resource.lock().expect("resource") = changed.clone();
+    let (status, done) = lab.call("execute", request).await;
+    assert_eq!((status, &done["status"]), (200, &json!(AWAITING_VERIFICATION)), "{done}");
+    let order = lab.order_rollback(&done).await;
+    lab.call("rollback", order.clone()).await;
+    lab.call("rollback", order.clone()).await;
+    assert_eq!(sent(), 3);
+    lab.edit_execution("sent_at_s", json!(1));
+    *lab.azure.resource.lock().expect("resource") = changed;
+    lab.call("rollback", order.clone()).await;
+    assert_eq!(sent(), 4);
+    *lab.azure.resource.lock().expect("resource") = healthy;
+    assert_eq!(lab.call("rollback", order).await.1["status"], "rolled_back");
 }
 
 fn security_group() -> Value {

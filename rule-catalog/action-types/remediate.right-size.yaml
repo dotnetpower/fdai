@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: remediate.right-size
-version: 1.0.0
+version: 1.1.0
 operation: scale
 interfaces:
 - ControlPlane
@@ -8,7 +8,7 @@ interfaces:
 - RateLimited
 - RequiresInventoryFresh
 - GraphTraversalRequired
-rollback_contract: pr_revert
+rollback_contract: snapshot_restore
 irreversible: false
 default_mode: shadow
 promotion_gate:
@@ -21,13 +21,9 @@ preconditions:
   value: 300
 - kind: no_conflicting_open_action_on_resource
 stop_conditions:
-- kind: error_rate_above
-  threshold: 0.02
-  window_seconds: 300
-- kind: latency_p99_above_ms
-  threshold: 500
-  window_seconds: 300
 - kind: dependent_resource_degraded
+- kind: provider_api_error_streak
+  count: 3
 - kind: time_box_exceeded_seconds
   seconds: 900
 blast_radius:
@@ -37,13 +33,14 @@ blast_radius:
   traversal_links:
   - contains
   - depends_on
-description: Adjust compute count or SKU to match observed utilization (Cost Governance).
-  Non-destructive; rollback is a PR to the prior spec. Runs post-shadow only after the scenario
-  set proves it never degrades a `depends_on` dependent.
+description: Lower what a resource costs when it is used little. A container app with one
+  container gets half of its CPU and memory, and a virtual machine scale set or an App Service
+  plan gets one instance less, never below one. The app replaces its replica for the new size. A
+  rollback restores the earlier size.
 category: remediation
 trigger_kind:
-  kind: rule_violation
-execution_path: pr_native
+  kind: both
+execution_path: direct_api
 ceiling_by_tier:
   t0:
     max_autonomy: enforce_hil
@@ -59,7 +56,7 @@ prod_downgrade:
   detection_ref: risk-classification/env-detector
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.right-size@1.0.0
-  content_hash: sha256:95d485a2d928059a3a53622c8125ce475489209331293b48d8328f3e04aad383
+  resolved_ref: action-type:remediate.right-size@1.1.0
+  content_hash: sha256:677d39c3c6a5479c52c2736de9e5ce563049aef5d21b10975121b9f277f4fb5e
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

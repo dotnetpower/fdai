@@ -1449,6 +1449,9 @@
     .ov-dash-card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 14px 18px 10px; }
     .ov-dash-card-head > .card-title,
     .panel-view .chart-panel .card-title { margin: 0; font-size: 16px; }
+    #ovDashSetup .ov-dash-card-head { align-items: center; }
+    #ovDashSetupHide { margin-left: auto; }
+    #ovDashSetup .fp-row-badge { min-width: 76px; }
     .ov-dash-card-count { font-size: 13px; color: var(--cs-text-soft); }
     .ov-dash-note { padding: 8px 10px 14px; font-size: 13px; color: var(--cs-text-soft); }
 
