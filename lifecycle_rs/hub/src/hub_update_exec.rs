@@ -56,7 +56,7 @@ pub const EMBEDDED_DATABASE_JOB_LIB: &str =
 const EMBEDDED_RETURN_LIB: &str = include_str!("../../../scripts/deployment/azure/lib/update-return.sh");
 
 /// The return point of the database; sourced by `lib/database-guard.sh`.
-const EMBEDDED_RETURN_POINT_LIB: &str =
+pub const EMBEDDED_RETURN_POINT_LIB: &str =
     include_str!("../../../scripts/deployment/azure/lib/database-return-point.sh");
 
 /// Tries whether the apps can get images through their network; sourced as `lib/pull-check.sh`.
