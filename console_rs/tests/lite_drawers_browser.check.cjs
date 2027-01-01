@@ -106,6 +106,24 @@ async function settled(page, read, { changedFrom, quiet = 400, limit = 4000 } = 
   return last === null ? null : JSON.parse(last);
 }
 
+// Marks the row to click and reads it. A screen can draw its list twice while it loads, and a new list is Korean
+// until it is translated, on a busy computer for more than a second. So a row that was replaced is looked up again,
+// and a Korean row on an English screen gets time. One that stays Korean is still read as it is.
+async function readRow(page, want, opts) {
+  let mark = null;
+  for (let i = 0; i < 40; i += 1) {
+    let now = await page.evaluate(markItem, want).catch(() => null);
+    if (!now) {
+      await page.evaluate(findItems, opts.perKind);
+      now = await page.evaluate(markItem, want).catch(() => null);
+    }
+    mark = now || mark;
+    if (!mark || opts.lang !== "en" || !/[가-힣]/.test(mark.row)) break;
+    await page.waitForTimeout(100);
+  }
+  return mark;
+}
+
 async function checkScreen(browser, screen, { origin, answer, opts }) {
   const opened = [];
   const written = new Set();
@@ -178,18 +196,9 @@ async function checkScreen(browser, screen, { origin, answer, opts }) {
     if (cut) report("cut-off", `only ${Math.round(cut.shown * 100)}% of its height is visible in a small window`, cut);
     const linked = new Set();
     for (const want of list.items.slice(0, MAX_ITEMS)) {
-      let mark = await page.evaluate(markItem, want).catch(() => null);
-      if (!mark) {
-        await page.evaluate(findItems, opts.perKind);
-        mark = await page.evaluate(markItem, want).catch(() => null);
-      }
+      let mark = await readRow(page, want, opts);
       if (!mark) continue;
-      // A list that was drawn again just now is translated a moment later. A row that stays Korean is still read as it is.
-      for (let i = 0; i < 12 && opts.lang === "en" && /[가-힣]/.test(mark.row); i += 1) {
-        await page.waitForTimeout(100);
-        mark = (await page.evaluate(markItem, want).catch(() => null)) || mark;
-      }
-      const item = { ...want, row: mark.row };
+      let item = { ...want, row: mark.row };
       const before = await page.evaluate(readPanels, want);
       const beforeMain = await page.evaluate(MAIN_TEXT);
       const beforeUrl = page.url();
@@ -215,7 +224,9 @@ async function checkScreen(browser, screen, { origin, answer, opts }) {
         await press().catch(async () => {
           await load(home);
           await page.evaluate(findItems, opts.perKind);
-          await page.evaluate(markItem, want);
+          // The fresh page has a new row, so the panel is compared with that one.
+          mark = (await readRow(page, want, opts)) || mark;
+          item = { ...want, row: mark.row };
           await press();
         });
       } catch (error) {
