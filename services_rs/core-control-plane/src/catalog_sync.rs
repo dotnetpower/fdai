@@ -63,14 +63,7 @@ impl CatalogBuild {
         let (stewardship, stewardship_agents_count) = catalogs::build_stewardship_projection(root);
         let (capabilities, capabilities_count) = catalogs::build_capabilities_projection(root);
 
-        let curated_rules: Vec<Value> = rules
-            .get("rules")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter(|r| r.pointer("/check_logic/kind").and_then(Value::as_str) == Some("rego"))
-            .cloned()
-            .collect();
+        let curated_rules = rules_of(&rules);
         let search_documents = catalogs::build_catalog_search_documents(&rules);
         let projections: Vec<Projection> = [
             (catalogs::RULE_LIST_KEY, rules),
@@ -137,6 +130,12 @@ impl CatalogBuild {
     fn release_digest(&self) -> Option<&str> {
         self.ontology.as_ref().ok().map(|b| b.release.digest.as_str())
     }
+}
+
+/// The rules of the catalog that a policy decides.
+pub(crate) fn rules_of(catalog: &Value) -> Vec<Value> {
+    let rules = catalog["rules"].as_array().into_iter().flatten();
+    rules.filter(|rule| rule["check_logic"]["kind"] == "rego").cloned().collect()
 }
 
 /// Derive the revision from the content, so readers can tell two versions of a projection apart.

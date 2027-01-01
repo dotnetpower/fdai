@@ -5,7 +5,7 @@
 
 use super::*;
 use fdai_agents::change::{self, DRILL_ALLOWED, DRILL_TAG, REHEARSAL_TAG};
-use fdai_agents::safeguard::UNDO_NOT_TESTED;
+use fdai_agents::safeguard::{DRILL_ACTION, UNDO_NOT_TESTED};
 use fdai_agents::workload::{home, Workload};
 use fdai_agents::{detect, judge, spec::topic};
 use fdai_http_runtime::serde_json::json;
@@ -191,7 +191,8 @@ pub(super) async fn loki(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
     let previous = record["score"].as_u64();
     record["score"] = json!(score);
     let weak = score < 50;
-    let propose = weak && record["experiment_proposed"].as_bool() != Some(true);
+    // A drill that no executor can run on this resource would only leave a question without an effect.
+    let propose = weak && can_drill(resource) && record["experiment_proposed"].as_bool() != Some(true);
     if propose {
         record["experiment_proposed"] = json!(true);
     } else if !weak {
@@ -222,6 +223,11 @@ const REHEARSAL_EVERY_S: i64 = 30 * 24 * 3600;
 const SCALE_OUT: &str = "ops.scale-out";
 /// A change that waits longer than this has ended.
 const WANTED_FOR_S: i64 = 30 * 24 * 3600;
+
+/// Whether an executor can run a drill on this resource.
+fn can_drill(resource: &str) -> bool {
+    matches!(change::plan(DRILL_ACTION, resource, &json!({})), Ok(Some(_)))
+}
 
 /// The resources whose owner allows drills with a tag.
 async fn drill_targets(tx: &mut AgentTx<'_>) -> Result<Vec<String>, String> {
@@ -353,6 +359,7 @@ async fn propose_drill(tx: &mut AgentTx<'_>) -> Result<(), String> {
             }
         }
     }
+    records.retain(|(resource, _)| can_drill(resource));
     let weakest = records.iter().min_by_key(|(_, record)| record["score"].as_u64().unwrap_or(100));
     let Some((resource, record)) = weakest else {
         return Ok(());

@@ -749,6 +749,12 @@ what the 7.1 overlay layer is for). See
 > ([`catalog_materializer.rs`](../../../services_rs/core-control-plane/src/catalog_materializer.rs)
 > and [`ontology_catalog_sync.rs`](../../../services_rs/core-control-plane/src/ontology_catalog_sync.rs))
 > store the declarations and run none of them, so a review has to catch these mistakes.
+>
+> **Status (2027-01-01):** Core also writes each ActionType, PolicyArtifact, framework control and
+> signal type as an ontology node at every start, with the links from the rules
+> ([`catalog_declarations.rs`](../../../services_rs/core-control-plane/src/catalog_declarations.rs)).
+> A link without both ends stops the load. An entry that left the catalog stays and carries
+> `retired: true`, because past runs still refer to it.
 
 - Cross-checks of every load:
   - Every `remediates:` on a rule points to a loaded ActionType.

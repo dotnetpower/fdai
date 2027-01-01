@@ -44,6 +44,7 @@ pub mod observation_campaign_service_health;
 pub mod service_health_report_signals;
 pub mod observed_subscriptions;
 pub mod catalog_materializer;
+mod catalog_declarations;
 pub mod catalog_sync;
 mod catalog_types;
 pub mod catalog_yaml;

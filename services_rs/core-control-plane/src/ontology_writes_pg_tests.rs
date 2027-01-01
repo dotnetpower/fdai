@@ -19,6 +19,13 @@ pub(crate) const WRONG_ENDS: &str = "SELECT count(*)::text FROM ontology_link l 
     JOIN ontology_resource a ON a.id = l.from_id JOIN ontology_resource b ON b.id = l.to_id \
     WHERE a.object_type <> t.from_type OR b.object_type <> t.to_type";
 
+const RULE: &str = "object-storage.https-only.required";
+/// The type, the policy, the property, the fix and the signal of that rule.
+const RULE_LINKS: &str = "applies_to object-storage, \
+    evaluates property.object-storage.enable_https_traffic_only, \
+    implemented_by_policy policies/object_storage/https_only_required.rego, \
+    remediates remediate.set-tls-policy, triggered_by resource.configuration.observed";
+
 async fn links(db: &TestDatabase, from: &str) -> String {
     db.scalar(&format!(
         "SELECT coalesce(string_agg(link_type || ' ' || to_id, ', ' ORDER BY link_type, to_id), '') \
@@ -88,7 +95,7 @@ async fn rules_reach_resources_and_links_of_an_older_release_are_repaired() {
         let root = resolve_repo_root();
         synchronize(&root, &db.cfg, false).await.expect("sync");
         // The rule, its type, and the class of that type.
-        assert_eq!(links(&db, "object-storage.https-only.required").await, "applies_to object-storage");
+        assert_eq!(links(&db, RULE).await, RULE_LINKS);
         assert_ne!(links(&db, "object-storage").await, "");
 
         db.query(
@@ -111,7 +118,7 @@ async fn rules_reach_resources_and_links_of_an_older_release_are_repaired() {
         assert_eq!(db.scalar(WRONG_ENDS).await, "0");
         assert_eq!(links(&db, "doc:1").await, "evidence_concerns_resource s/st1");
         assert_eq!(links(&db, "s/st1").await, "");
-        assert_eq!(links(&db, "object-storage.https-only.required").await, "applies_to object-storage");
+        assert_eq!(links(&db, RULE).await, RULE_LINKS);
         assert!(!synchronize(&root, &db.cfg, false).await.expect("sync").1, "a rerun writes nothing");
 
         // The observer classifies what it finds, once, and corrects a changed type.
@@ -127,6 +134,38 @@ async fn rules_reach_resources_and_links_of_an_older_release_are_repaired() {
         let unpinned = "SELECT count(*)::text FROM ontology_link WHERE type_version IS NULL \
              AND link_type IN ('applies_to', 'resource_classified_as')";
         assert_eq!(db.scalar(unpinned).await, "0");
+    })
+    .await;
+}
+
+/// An installation that an earlier release filled holds actions that no catalog has any more.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn an_action_that_left_the_catalog_is_kept_and_marked() {
+    with_test_database(|db| async move {
+        let root = resolve_repo_root();
+        let (receipt, _) = synchronize(&root, &db.cfg, false).await.expect("sync");
+        let actions = "SELECT count(*)::text FROM ontology_resource \
+            WHERE object_type = 'ActionType' AND NOT properties ? 'retired'";
+        assert_eq!(db.scalar(actions).await, receipt.action_types_count.to_string());
+
+        db.query(&format!(
+            "DELETE FROM ontology_resource WHERE id = 'ops.start-vm'; \
+             INSERT INTO ontology_resource (id, object_type, properties) VALUES \
+               ('ops.old-action', 'ActionType', '{{\"id\":\"ops.old-action\"}}'); \
+             INSERT INTO ontology_link (link_type, from_id, to_id) VALUES ('remediates', '{RULE}', 'ops.old-action'); \
+             UPDATE ontology_resource SET properties = properties || '{{\"retired\":true}}' WHERE id = 'ops.scale-in'"
+        ))
+        .await;
+        let (receipt, written) = synchronize(&root, &db.cfg, false).await.expect("sync");
+        assert!(written, "a missing action is noticed without a new catalog");
+        assert_eq!(receipt.failures, Vec::<String>::new());
+        assert_eq!(db.scalar(actions).await, receipt.action_types_count.to_string());
+        let retired = "SELECT string_agg(id, ',') FROM ontology_resource WHERE properties ? 'retired'";
+        assert_eq!(db.scalar(retired).await, "ops.old-action");
+        let link = "SELECT string_agg(to_id, ',') FROM ontology_link WHERE properties ? 'retired'";
+        assert_eq!(db.scalar(link).await, "ops.old-action");
+        assert!(!synchronize(&root, &db.cfg, false).await.expect("sync").1, "a rerun writes nothing");
     })
     .await;
 }

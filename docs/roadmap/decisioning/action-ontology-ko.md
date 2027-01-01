@@ -1,8 +1,8 @@
 ---
 title: Action 온톨로지
 translation_of: action-ontology.md
-translation_source_sha: 4b6f78b65883bf2b7ddc936f515b389cbabf6b12
-translation_revised: 2026-11-30
+translation_source_sha: 0f820cf5e027953148b27a3b37a6c03fd793f516
+translation_revised: 2027-01-01
 ---
 
 # 액션 온톨로지
@@ -722,6 +722,12 @@ ActionType 을 조용히 shadow 할 수 없다 (shadowing 은 7.1 오버레이 �
 > ([`catalog_materializer.rs`](../../../services_rs/core-control-plane/src/catalog_materializer.rs)와
 > [`ontology_catalog_sync.rs`](../../../services_rs/core-control-plane/src/ontology_catalog_sync.rs))는
 > 선언을 저장할 뿐 이 검사를 실행하지 않으므로, 이런 실수는 검토에서 찾아야 합니다.
+>
+> **상태(2027-01-01):** Core는 시작할 때마다 ActionType, PolicyArtifact, 보안·운영 표준 항목, 신호 유형도
+> 온톨로지 노드로 쓰고, 규칙에서 나온 관계를 함께 씁니다
+> ([`catalog_declarations.rs`](../../../services_rs/core-control-plane/src/catalog_declarations.rs)).
+> 한쪽 끝이 없는 관계가 있으면 불러오기를 멈춥니다. 카탈로그에서 빠진 항목은 지난 실행 기록이 계속
+> 가리키므로 지우지 않고 `retired: true`로 표시합니다.
 
 - 로드할 때마다 실행하는 교차 검증:
   - 모든 룰의 `remediates:` 는 로딩된 ActionType 을 pointing.

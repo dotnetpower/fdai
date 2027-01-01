@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: PolicyArtifact
-version: 1.1.0
+version: 1.2.0
 key: id
 description: Authored deterministic policy artifact referenced by one or more Rules.
 properties:
@@ -26,10 +26,12 @@ properties:
     type: string
   normalized_semantic_digest:
     type: string
+  retired:
+    type: boolean
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: object-type:PolicyArtifact@1.1.0
-  content_hash: sha256:313ec816bd335bb298e4eec36fcde02f05d4978cd0345074c5a413bf72b2e332
+  resolved_ref: object-type:PolicyArtifact@1.2.0
+  content_hash: sha256:29d80cb698d4637e9d3dfd2605bc3d2a432751007b72e355d03df00be3617414
   license: MIT
   retrieved_at: '2026-08-04T00:00:00Z'
 authority_class: catalog_as_code

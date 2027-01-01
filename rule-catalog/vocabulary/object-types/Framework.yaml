@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: Framework
-version: 1.0.0
+version: 1.1.0
 key: id
 description: Version-pinned advisory framework definition that grants no policy or
   execution authority.
@@ -23,10 +23,12 @@ properties:
   completeness_scope:
     type: string
     required: true
+  retired:
+    type: boolean
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: object-type:Framework@1.0.0
-  content_hash: sha256:9d1a834428c08d382f455c5c5e84e916c90c936f06d188646b528d98c173f50d
+  resolved_ref: object-type:Framework@1.1.0
+  content_hash: sha256:7b58d0e7d5dba9780fd2dfe395ee3cfbc23cf641498a053157c32d4245e4924e
   license: MIT
   retrieved_at: '2026-08-31T00:00:00Z'
 authority_class: catalog_as_code

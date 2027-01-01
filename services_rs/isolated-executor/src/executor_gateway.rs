@@ -6,7 +6,7 @@
 //! The executor is the only service that may change a customer resource. It checks the seven
 //! safeguards itself: approvals, effects, and rollback orders count only when the responsible
 //! agent published them, not because the caller says so. An action without a provider adapter is
-//! recorded and never reported as done.
+//! refused. One that does not fit the resource is recorded and never reported as done.
 //!
 //! When a change must stop and how much it may affect come from the action catalog that Core
 //! stores. That an undo works must have been observed. A refused request is a part of the audit.
@@ -52,65 +52,12 @@ const REFUSED: &str = "refused_by_provider";
 const TASK_FAILED: &str = "task_failed";
 const RESTORE_FAILED: &str = "restore_failed";
 
-/// Governed security containment ActionTypes eligible for isolated Direct-API dispatch
-/// once Shadow-First promotion, seven safeguards, and A3-E / A3-H authorization pass.
-pub const DIRECT_API_SECURITY_ACTIONS: &[&str] = &[
-    "remediate.revoke-entra-sessions",
-    "remediate.remove-rogue-app-credential",
-    "remediate.revoke-oauth-consent",
-    "remediate.block-ca-named-location",
-    "remediate.restrict-network-access",
-    "remediate.kubernetes-network-policy",
-    "remediate.rotate-secret",
-    "remediate.enable-backup-protection",
-    "remediate.deploy-security-sensor",
-    "remediate.enforce-ca-mfa-policy",
-    "remediate.emergency-patch-workload",
-    "remediate.enforce-edr-hardening-policy",
-    "remediate.enforce-ai-mcp-guardrail",
-];
-
-/// Governed `tool_call` security orchestration actions registered at the isolated executor boundary.
-pub const GOVERNED_SECURITY_TOOL_ACTIONS: &[&str] = &[
-    "tool.sync-siem-incident",
-    "tool.mde-isolate-machine",
-    "tool.purview-dlp-alert",
-    "tool.block-cicd-deployment-and-rotate-token",
-    "tool.revoke-developer-deploy-token",
-];
-
 const BOUNDED_READBACK_ACTIONS: &[&str] = &[
     "azure.vm.readback_check",
     "shadow.reconcile.probe",
     "policy.remediate.shadow",
     "inspect_security_posture_delta_and_reconcile_policy",
 ];
-const ALLOWED_PROVIDER_ACTIONS: &[&str] = &[
-    "aks.pod.restart",
-    "azure.nsg.tighten_rule",
-    "azure.storage.disable_public_access",
-    "azure.keyvault.enable_soft_delete",
-    "verify_deletion_change_ticket_and_restore_if_unplanned",
-    "remediate.revoke-entra-sessions",
-    "remediate.remove-rogue-app-credential",
-    "remediate.revoke-oauth-consent",
-    "remediate.block-ca-named-location",
-    "remediate.restrict-network-access",
-    "remediate.kubernetes-network-policy",
-    "remediate.rotate-secret",
-    "remediate.enable-backup-protection",
-    "remediate.deploy-security-sensor",
-    "remediate.enforce-ca-mfa-policy",
-    "remediate.emergency-patch-workload",
-    "remediate.enforce-edr-hardening-policy",
-    "remediate.enforce-ai-mcp-guardrail",
-    "tool.sync-siem-incident",
-    "tool.mde-isolate-machine",
-    "tool.purview-dlp-alert",
-    "tool.block-cicd-deployment-and-rotate-token",
-    "tool.revoke-developer-deploy-token",
-];
-
 
 fn listed(actions: &[&str], action: &str) -> bool {
     actions.iter().any(|known| known.eq_ignore_ascii_case(action))
@@ -120,13 +67,14 @@ fn is_bounded_readback(action: &str) -> bool {
     listed(BOUNDED_READBACK_ACTIONS, action)
 }
 
-/// Whether this build can perform the action on some resource type. Everything else is recorded.
+/// Whether this build can perform the action on some resource type. Any other name is refused, so
+/// nobody takes a record without an effect for a change.
 fn has_adapter(action: &str) -> bool {
     EXECUTABLE_ACTIONS.contains(&action)
 }
 
 fn is_reviewed(action: &str) -> bool {
-    is_bounded_readback(action) || has_adapter(action) || listed(ALLOWED_PROVIDER_ACTIONS, action)
+    is_bounded_readback(action) || has_adapter(action)
 }
 
 fn execution_mode(action: &str) -> &'static str {
@@ -422,8 +370,6 @@ async fn get_capabilities(State(state): State<IsolatedExecutorState>) -> Answer 
             "durable_refusal_audit"
         ],
         "provider_adapters": EXECUTABLE_ACTIONS,
-        "direct_api_security_actions": DIRECT_API_SECURITY_ACTIONS,
-        "governed_security_tool_actions": GOVERNED_SECURITY_TOOL_ACTIONS,
         "store": if state.store.database().is_some() { "postgres" } else { "unavailable" },
         "denied_audit_count": state.denied.load(Ordering::Relaxed),
     });

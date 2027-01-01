@@ -84,6 +84,7 @@ classes:
       - network.bastion-host
       - network.cdn-origin-group
       - network.cdn-profile
+      - network.cdn-endpoint
       - network.connection
       - network.ddos-protection-plan
       - network.dns-resolver
@@ -158,6 +159,8 @@ classes:
     description: Resource that retains images, objects, files, disks, or snapshots.
     members:
       - container-registry
+      - container-registry.replication
+      - container-registry.task
       - application-configuration
       - backup-vault
       - compute.gallery-image

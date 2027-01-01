@@ -1059,7 +1059,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
         db.query_single_readonly(
             concat!("SELECT count(*), \
              count(*) FILTER (WHERE object_type = 'Rule'), \
-             count(*) FILTER (WHERE object_type = 'PolicyArtifact'), \
+             count(*) FILTER (WHERE object_type = 'PolicyArtifact' AND properties->>'retired' IS NULL), \
              COALESCE(MAX(revision), 1), \
              count(*) FILTER (WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), ") \
              FROM ontology_resource"),

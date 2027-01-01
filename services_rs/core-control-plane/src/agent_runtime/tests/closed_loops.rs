@@ -286,26 +286,26 @@ agent_tests! {
                 now() - interval '{days} days')");
         lab.db.query("INSERT INTO ontology_object_type (name, version, key_field, properties) \
             VALUES ('CausalHypothesis', '1.0.0', 'id', '{}'::jsonb) ON CONFLICT DO NOTHING").await;
-        lab.db.query(&hypothesis("1", "/s/gateway-1", "supported", "VM-1", 0)).await;
-        lab.db.query(&hypothesis("2", "/s/refuted", "refuted", "vm-1", 0)).await;
-        lab.db.query(&hypothesis("3", "/s/old", "supported", "vm-1", 2)).await;
+        lab.db.query(&hypothesis("1", "/s/gateway-1", "supported", &SCALE_SET.to_uppercase(), 0)).await;
+        lab.db.query(&hypothesis("2", "/s/refuted", "refuted", SCALE_SET, 0)).await;
+        lab.db.query(&hypothesis("3", "/s/old", "supported", SCALE_SET, 2)).await;
         lab.db.query(&hypothesis("4", "/s/other", "supported", "vm-9", 0)).await;
         let mut values = vec![20.0; 30];
         values.push(95.0);
-        lab.sample("vm-1", "percentage_cpu", 1, &values).await;
+        lab.sample(SCALE_SET, "percentage_cpu", 1, &values).await;
         lab.sample("vm-2", "percentage_cpu", 1, &values).await;
         lab.settle().await;
-        let known = "SELECT value->'problem'->'likely_causes' FROM agent_state \
-            WHERE key LIKE 'advice:%' AND value->'problem'->>'resource_ref' = 'vm-1'";
-        let known: Value = serde_json::from_str(&lab.db.scalar(known).await).expect("json");
+        let known = format!("SELECT value->'problem'->'likely_causes' FROM agent_state \
+            WHERE key LIKE 'advice:%' AND value->'problem'->>'resource_ref' = '{SCALE_SET}'");
+        let known: Value = serde_json::from_str(&lab.db.scalar(&known).await).expect("json");
         assert_eq!(known, json!([{"resource_ref": "/s/gateway-1", "concept": "traffic_load_surge",
             "strength": 0.4, "evidence": "hyp:causal:1"}]));
         assert_eq!(lab.count(topic::VERDICT, "payload->>'resource_ref' = 'vm-2' \
             AND NOT payload ? 'likely_causes'").await, 1);
 
-        lab.db.query("UPDATE agent_state SET value = value || '{\"state\": \"answered\", \
-            \"advice\": {\"action_type\": \"ops.scale-out\", \"session_id\": \"delib-1\"}}' \
-            WHERE key LIKE 'advice:%' AND value->'problem'->>'resource_ref' = 'vm-1'").await;
+        lab.db.query(&format!("UPDATE agent_state SET value = value || '{{\"state\": \"answered\", \
+            \"advice\": {{\"action_type\": \"ops.scale-out\", \"session_id\": \"delib-1\"}}}}' \
+            WHERE key LIKE 'advice:%' AND value->'problem'->>'resource_ref' = '{SCALE_SET}'")).await;
         lab.settle().await;
         let summary = lab.db.scalar("SELECT value->'approval_context'->>'summary' FROM state_kv \
             WHERE key LIKE 'hil_park:%'").await;

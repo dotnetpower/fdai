@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: ActionType
-version: 1.0.0
+version: 1.1.0
 key: id
 description: Meta object describing one registered ontology ActionType declaration.
 properties:
@@ -20,10 +20,12 @@ properties:
     - operation
     - 작업
     - 동작
+  retired:
+    type: boolean
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: object-type:ActionType@1.0.0
-  content_hash: sha256:4e732d5fee301a7cb6e12d99c13a528e4953b11351ac1e9466095bc1cd13fa06
+  resolved_ref: object-type:ActionType@1.1.0
+  content_hash: sha256:42bfe1cb0bfc2beedcfeb3750b5eaa50b1845db18a0bd2071c1fe811165fb86a
   license: MIT
   retrieved_at: '2026-07-29T00:00:00Z'
 authority_class: catalog_as_code

@@ -257,7 +257,7 @@ fn fate(status: &str, decision: &str, decided_by: &str, run: &str) -> String {
         "" => "",
         "planned" => "FDAI checks the change and its dry run before anybody has to decide. Nothing was changed yet",
         "awaiting_approval" => "checked with a dry run, and waits for a person to approve it. Nothing was changed yet",
-        "recommended" => "left as a recommendation, because nobody can approve in this edition. Nothing was changed",
+        "recommended" => "left as a recommendation for a person to carry out, because this edition has no approvals or FDAI cannot make this change itself. Nothing was changed",
         "held" | "queued" if status == "pending" => "waits, because a check before the approval is not done yet. Nothing was changed yet",
         "held" | "queued" => "approved, and waits for its turn. Nothing was changed yet",
         "executing" => "Azure works on it now",

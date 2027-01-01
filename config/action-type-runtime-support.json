@@ -1,1592 +1,382 @@
 {
-  "schema_version": "1.0.0",
-  "description": "Source-grounded ActionType runtime support by binding surface. Catalog presence and source wiring do not claim deployed or live operational evidence.",
-  "catalog_root": "rule-catalog/action-types",
-  "bindings": {
-    "core-pr-native": {
-      "runtime_surface": "core",
-      "route_status": "wired",
-      "mode_support": {
-        "shadow": "conditional",
-        "enforce": "unsupported"
-      },
-      "activation_conditions": [
-        "A real Git provider requires configured credentials; the default recording publisher is test-only evidence."
-      ],
-      "source_assertion": {
-        "kind": "catalog_execution_path",
-        "path": "rule-catalog/action-types",
-        "value": "pr_native"
-      }
-    },
-    "core-azure-gateway": {
-      "runtime_surface": "core",
-      "route_status": "conditional",
-      "mode_support": {
-        "shadow": "conditional",
-        "enforce": "conditional"
-      },
-      "activation_conditions": [
-        "The operations gateway URL, audience, HTTP client, workload identity, promotion, and authorization must all be available."
-      ],
-      "source_assertion": {
-        "kind": "mapping_keys",
-        "path": "services/core-control-plane/src/fdai/delivery/azure/gateway_direct_api.py",
-        "symbol": "_ACTION_OPERATIONS"
-      }
-    },
-    "core-kubernetes-direct-api": {
-      "runtime_surface": "core",
-      "route_status": "conditional",
-      "mode_support": {
-        "shadow": "conditional",
-        "enforce": "conditional"
-      },
-      "activation_conditions": [
-        "An exact HTTPS API server, cluster identity, mounted token and CA paths, and namespace allowlist must be configured.",
-        "Enforce additionally requires the shared safeguards, current target UID and resourceVersion, promotion, human approval where required, and independent effect observation.",
-        "An unresolved adapter reservation blocks redispatch until authoritative reconciliation."
-      ],
-      "source_assertion": {
-        "kind": "set_values",
-        "path": "services/core-control-plane/src/fdai/delivery/kubernetes_direct_api.py",
-        "symbol": "KUBERNETES_ACTION_TYPES"
-      }
-    },
-    "isolated-kubernetes-direct-api": {
-      "runtime_surface": "isolated_executor",
-      "route_status": "conditional",
-      "mode_support": {
-        "shadow": "unsupported",
-        "enforce": "conditional"
-      },
-      "activation_conditions": [
-        "The isolated Executor authority cutover, exact in-cluster API server, projected token and CA paths, and namespace allowlist must all be configured.",
-        "Only safeguard-bound enforce commands for the four registered Kubernetes ActionTypes are accepted.",
-        "Current target UID and resourceVersion, promotion, human approval where required, target lock, idempotency, audit, and independent effect observation remain mandatory."
-      ],
-      "source_assertion": {
-        "kind": "set_values",
-        "path": "services/isolated-executor/src/fdai_executor_service/adapters/kubernetes_direct_api.py",
-        "symbol": "KUBERNETES_ACTION_TYPES"
-      }
-    },
-    "isolated-azure-gateway": {
-      "runtime_surface": "isolated_executor",
-      "route_status": "conditional",
-      "mode_support": {
-        "shadow": "conditional",
-        "enforce": "conditional"
-      },
-      "activation_conditions": [
-        "The isolated Executor, command and receipt transport, PostgreSQL state, managed identity, gateway, promotion, and authorization must all be available."
-      ],
-      "source_assertion": {
-        "kind": "mapping_keys",
-        "path": "packages/service-contracts/src/fdai_service_contracts/executor_targets.py",
-        "symbol": "_ACTION_OPERATIONS"
-      }
-    },
-    "isolated-subscription-tag-direct-api": {
-      "runtime_surface": "isolated_executor",
-      "route_status": "conditional",
-      "mode_support": {
-        "shadow": "conditional",
-        "enforce": "conditional"
-      },
-      "activation_conditions": [
-        "The isolated Executor authority cutover, exact subscription id, change identity, temporary tag-only role, promotion, and authorization must all be available.",
-        "Independent effect observation requires a distinct Core reader identity with current subscription read scope."
-      ],
-      "source_assertion": {
-        "kind": "constant_value",
-        "path": "services/isolated-executor/src/fdai_executor_service/adapters/subscription_tag_direct_api.py",
-        "symbol": "_ACTION_TYPE",
-        "value": "remediate.subscription-tag-add"
-      }
-    },
-    "core-action-promotion": {
-      "runtime_surface": "core",
-      "route_status": "conditional",
-      "mode_support": {
-        "shadow": "conditional",
-        "enforce": "conditional"
-      },
-      "activation_conditions": [
-        "A StateStore action-promotion registry and independently admitted promotion evidence must be bound."
-      ],
-      "source_assertion": {
-        "kind": "constant_value",
-        "path": "services/core-control-plane/src/fdai/delivery/promotion.py",
-        "symbol": "PROMOTION_ACTION_TYPE"
-      }
-    },
-    "core-typed-selection-read-promotion": {
-      "runtime_surface": "core",
-      "route_status": "conditional",
-      "mode_support": {
-        "shadow": "conditional",
-        "enforce": "conditional"
-      },
-      "activation_conditions": [
-        "An independently admitted exact typed-selection qualification and a persistent registry must be bound.",
-        "Current exact Var approval, the existing Forseti/Thor/Saga lifecycle and Vidar recovery remain required; missing qualification leaves the read disabled."
-      ],
-      "source_assertion": {
-        "kind": "constant_value",
-        "path": "services/core-control-plane/src/fdai/core/ontology_platform/typed_selection_contracts.py",
-        "symbol": "READ_PROMOTION_ACTION"
-      }
-    },
-    "core-override-action-promotion": {
-      "runtime_surface": "core",
-      "route_status": "conditional",
-      "mode_support": {
-        "shadow": "conditional",
-        "enforce": "conditional"
-      },
-      "activation_conditions": [
-        "A StateStore action-promotion registry and independently admitted Var override approval evidence must be bound."
-      ],
-      "source_assertion": {
-        "kind": "constant_value",
-        "path": "services/core-control-plane/src/fdai/delivery/promotion_override.py",
-        "symbol": "OVERRIDE_PROMOTION_ACTION_TYPE"
-      }
-    },
-    "core-effect-model-promotion": {
-      "runtime_surface": "core",
-      "route_status": "conditional",
-      "mode_support": {
-        "shadow": "conditional",
-        "enforce": "conditional"
-      },
-      "activation_conditions": [
-        "A graph-model promotion registry and independently admitted promotion evidence must be bound."
-      ],
-      "source_assertion": {
-        "kind": "constant_value",
-        "path": "services/core-control-plane/src/fdai/delivery/graph_model_promotion.py",
-        "symbol": "PROMOTE_EFFECT_MODEL_ACTION_TYPE"
-      }
-    },
-    "core-human-access": {
-      "runtime_surface": "core",
-      "route_status": "conditional",
-      "mode_support": {
-        "shadow": "conditional",
-        "enforce": "unsupported"
-      },
-      "activation_conditions": [
-        "Role-group configuration, a dedicated managed identity, HTTP access, and the human-access feature must be available."
-      ],
-      "source_assertion": {
-        "kind": "set_values",
-        "path": "services/core-control-plane/src/fdai/delivery/identity/direct_api.py",
-        "symbol": "HUMAN_ACCESS_ACTIONS"
-      }
-    },
-    "pantheon-t2-route": {
-      "runtime_surface": "pantheon",
-      "route_status": "conditional",
-      "mode_support": {
-        "shadow": "unsupported",
-        "enforce": "conditional"
-      },
-      "activation_conditions": [
-        "Pantheon enforce mode, the T2 route selector, durable Saga audit, resource locking, and Vidar recovery must all be bound."
-      ],
-      "source_assertion": {
-        "kind": "constant_value",
-        "path": "services/core-control-plane/src/fdai/runtime/t2_route_registry.py",
-        "symbol": "_ROUTE_ACTION"
-      }
-    },
-    "core-github-workflow-tools": {
-      "runtime_surface": "core",
-      "route_status": "conditional",
-      "mode_support": {
-        "shadow": "conditional",
-        "enforce": "conditional"
-      },
-      "activation_conditions": [
-        "GitHub credentials, owner, repository, and HTTP access are required; enforce additionally requires the workflow-tools enforce ceiling."
-      ],
-      "source_assertion": {
-        "kind": "set_values",
-        "path": "services/core-control-plane/src/fdai/runtime/delivery.py",
-        "symbol": "github_workflow_actions"
-      }
-    },
-    "core-chaos-tool": {
-      "runtime_surface": "core",
-      "route_status": "wired",
-      "mode_support": {
-        "shadow": "wired",
-        "enforce": "conditional"
-      },
-      "activation_conditions": [
-        "Enforce requires promoted scenarios, a bounded chaos context, and a governed execution provider."
-      ],
-      "source_assertion": {
-        "kind": "subscript_key",
-        "path": "services/core-control-plane/src/fdai/runtime/delivery.py",
-        "symbol": "routes",
-        "value": "tool.run-chaos-experiment"
-      }
-    },
-    "core-investigation-tool": {
-      "runtime_surface": "core",
-      "route_status": "conditional",
-      "mode_support": {
-        "shadow": "conditional",
-        "enforce": "conditional"
-      },
-      "activation_conditions": [
-        "A metric provider must be bound."
-      ],
-      "source_assertion": {
-        "kind": "subscript_key",
-        "path": "services/core-control-plane/src/fdai/runtime/delivery.py",
-        "symbol": "routes",
-        "value": "tool.run-investigation"
-      }
-    },
-    "core-kubernetes-segmentation-shadow": {
-      "runtime_surface": "core",
-      "route_status": "conditional",
-      "mode_support": {
-        "shadow": "conditional",
-        "enforce": "unsupported"
-      },
-      "activation_conditions": [
-        "An active policy engine (Cilium, Calico, or Azure Network Policy), preserved DNS/API/gateway management dependencies, a namespace-scoped Executor Role without Secret reads, and independent positive and negative probe observations must all be present."
-      ],
-      "source_assertion": {
-        "kind": "constant_value",
-        "path": "services/core-control-plane/src/fdai/delivery/kubernetes_connector_segmentation.py",
-        "symbol": "SEGMENTATION_ACTION_TYPE",
-        "value": "remediate.kubernetes-network-policy"
-      }
-    },
-    "isolated-security-orchestration-tools": {
-      "runtime_surface": "isolated_executor",
-      "route_status": "conditional",
-      "mode_support": {
-        "shadow": "conditional",
-        "enforce": "conditional"
-      },
-      "activation_conditions": [
-        "The isolated Executor commit fence, distinct human approver, dry-run receipt, two-phase audit, and target SIEM/EDR/DLP/CI-CD connector credentials must be configured."
-      ],
-      "source_assertion": {
-        "kind": "catalog_execution_path",
-        "path": "rule-catalog/action-types",
-        "value": "tool_call"
-      }
-    },
-    "isolated-executor-azure": {
-      "runtime_surface": "isolated_executor",
-      "route_status": "conditional",
-      "mode_support": {
-        "shadow": "conditional",
-        "enforce": "conditional"
-      },
-      "activation_conditions": [
-        "The isolated Executor must be installed, and its identity needs rights on the target scope.",
-        "The action type must be promoted with shadow evidence, and a person approves each change."
-      ],
-      "source_assertion": {
-        "kind": "mapping_keys",
-        "path": "crates/core/fdai-agents/src/change.rs",
-        "symbol": "EXECUTABLE_ACTIONS"
-      }
-    }
-  },
-  "support_profiles": {
-    "isolated-gateway-security-containment": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "conditional",
-        "refs": [
-          {
-            "path": "services_rs/isolated-executor/src/executor_persistence.rs",
-            "symbol": "dispatch_effect_observation_request"
-          },
-          {
-            "path": "crates/core/fdai-domain-core/src/identity_containment_engine.rs",
-            "symbol": "verify_identity_containment_effect"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "wired",
-        "refs": [
-          {
-            "path": "services_rs/isolated-executor/src/executor_gateway.rs",
-            "symbol": "DIRECT_API_SECURITY_ACTIONS"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services_rs/isolated-executor/src/executor_gateway.rs"
-          },
-          {
-            "path": "crates/core/fdai-domain-core/src/threat_coverage_control_plane.rs"
-          }
-        ]
-      }
-    },
-    "isolated-k8s-network-policy": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "conditional",
-        "refs": [
-          {
-            "path": "services_rs/isolated-executor/src/executor_persistence.rs",
-            "symbol": "dispatch_effect_observation_request"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "wired",
-        "refs": [
-          {
-            "path": "services_rs/isolated-executor/src/executor_gateway.rs",
-            "symbol": "DIRECT_API_SECURITY_ACTIONS"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services_rs/isolated-executor/src/executor_gateway.rs"
-          },
-          {
-            "path": "crates/core/fdai-domain-core/src/egress_updater_dlp_engine.rs"
-          }
-        ]
-      }
-    },
-    "governed-security-orchestration-tool": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "conditional",
-        "refs": [
-          {
-            "path": "services_rs/isolated-executor/src/executor_persistence.rs",
-            "symbol": "dispatch_effect_observation_request"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "declared_only",
-        "refs": [
-          {
-            "path": "docs/roadmap/decisioning/execution-model.md"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services_rs/isolated-executor/src/executor_gateway.rs"
-          },
-          {
-            "path": "crates/core/fdai-domain-core/src/edge_devpc_living_rules.rs"
-          }
-        ]
-      }
-    },
-    "core-kubernetes": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "conditional",
-        "refs": [
-          {
-            "path": "extensions/aks-commerce/src/fdai_aks_commerce/effect.py",
-            "symbol": "verify_business_effect"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "conditional",
-        "refs": [
-          {
-            "path": "rule-catalog/action-types/ops.rollback-kubernetes-rollout.yaml"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services/core-control-plane/tests/delivery/test_kubernetes_direct_api.py"
-          },
-          {
-            "path": "extensions/aks-commerce/tests/test_effect.py"
-          }
-        ]
-      }
-    },
-    "isolated-kubernetes": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "conditional",
-        "refs": [
-          {
-            "path": "extensions/aks-commerce/src/fdai_aks_commerce/effect.py",
-            "symbol": "verify_business_effect"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "conditional",
-        "refs": [
-          {
-            "path": "rule-catalog/action-types/ops.rollback-kubernetes-rollout.yaml"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services/isolated-executor/tests/test_kubernetes_direct_api.py"
-          },
-          {
-            "path": "extensions/aks-commerce/tests/test_effect.py"
-          }
-        ]
-      }
-    },
-    "pr-native-shadow": {
-      "delivery_status": "shadow_only",
-      "effect_observation": {
-        "status": "source_only",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/github/effect_state_source.py"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "declared_only",
-        "refs": [
-          {
-            "path": "docs/roadmap/decisioning/execution-model.md"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services/core-control-plane/tests/core/executor/test_executor.py"
-          }
-        ]
-      }
-    },
-    "core-gateway": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "missing",
-        "refs": []
-      },
-      "recovery": {
-        "status": "declared_only",
-        "refs": [
-          {
-            "path": "docs/roadmap/decisioning/execution-model.md"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services/core-control-plane/tests/delivery/azure/test_gateway_direct_api.py"
-          }
-        ]
-      }
-    },
-    "core-gateway-tag": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "conditional",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/runtime/tag_effect.py",
-            "symbol": "build_default_tag_effect_bindings"
-          },
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/azure/gateway_tag_effect.py",
-            "symbol": "GatewayTagEffectVerifier"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "declared_only",
-        "refs": [
-          {
-            "path": "docs/roadmap/decisioning/execution-model.md"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services/core-control-plane/tests/delivery/azure/test_gateway_direct_api.py"
-          },
-          {
-            "path": "services/core-control-plane/tests/delivery/azure/test_gateway_tag_effect.py"
-          }
-        ]
-      }
-    },
-    "core-start-vm": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "wired",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/runtime/observation_evidence.py",
-            "symbol": "_OBSERVED_ACTION_TYPES"
-          },
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/azure/vm_power_state_observation.py",
-            "symbol": "AzureVmStartObservationCollector"
-          },
-          {
-            "path": "services/core-control-plane/tests/delivery/azure/test_vm_power_state_observation.py"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "source_only",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/core/standing_authority/effect_shadow_reversion.py"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services/core-control-plane/tests/delivery/azure/test_gateway_direct_api.py"
-          },
-          {
-            "path": "services/core-control-plane/tests/delivery/azure/test_vm_power_state_observation.py"
-          },
-          {
-            "path": "services/core-control-plane/tests/delivery/test_executed_action_observation.py"
-          },
-          {
-            "path": "services/core-control-plane/tests/runtime/test_observation_evidence.py"
-          }
-        ]
-      }
-    },
-    "core-scale-out": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "wired",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/runtime/observation_evidence.py",
-            "symbol": "_OBSERVED_ACTION_TYPES"
-          },
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/azure/executed_action_observation.py",
-            "symbol": "AzureScaleOutObservationCollector"
-          },
-          {
-            "path": "services/core-control-plane/src/fdai/composition/wire_azure_operational_evidence.py"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "declared_only",
-        "refs": [
-          {
-            "path": "docs/roadmap/decisioning/execution-model.md"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services/core-control-plane/tests/delivery/azure/test_executed_action_observation.py"
-          },
-          {
-            "path": "services/core-control-plane/tests/delivery/azure/test_gateway_direct_api.py"
-          }
-        ]
-      }
-    },
-    "isolated-gateway": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "missing",
-        "refs": []
-      },
-      "recovery": {
-        "status": "declared_only",
-        "refs": [
-          {
-            "path": "docs/roadmap/decisioning/execution-model.md"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "packages/service-contracts/tests/test_executor_contract_sdk.py"
-          },
-          {
-            "path": "services/isolated-executor/tests/test_effect_safety.py"
-          }
-        ]
-      }
-    },
-    "isolated-gateway-tag": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "conditional",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/runtime/tag_effect.py",
-            "symbol": "build_default_tag_effect_bindings"
-          },
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/azure/gateway_tag_effect.py",
-            "symbol": "GatewayTagEffectVerifier"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "declared_only",
-        "refs": [
-          {
-            "path": "docs/roadmap/decisioning/execution-model.md"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "packages/service-contracts/tests/test_executor_contract_sdk.py"
-          },
-          {
-            "path": "services/isolated-executor/tests/test_effect_safety.py"
-          },
-          {
-            "path": "services/core-control-plane/tests/delivery/azure/test_gateway_tag_effect.py"
-          }
-        ]
-      }
-    },
-    "isolated-subscription-tag": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "wired",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/azure/subscription_tag_effect.py",
-            "symbol": "_ACTION_TYPE"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "wired",
-        "refs": [
-          {
-            "path": "services/isolated-executor/src/fdai_executor_service/adapters/subscription_tag_direct_api.py",
-            "symbol": "_ACTION_TYPE"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services/isolated-executor/tests/test_subscription_tag_direct_api.py"
-          },
-          {
-            "path": "services/core-control-plane/tests/delivery/azure/test_subscription_tag_effect.py"
-          }
-        ]
-      }
-    },
-    "isolated-start-vm": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "wired",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/runtime/observation_evidence.py",
-            "symbol": "_OBSERVED_ACTION_TYPES"
-          },
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/azure/vm_power_state_observation.py",
-            "symbol": "AzureVmStartObservationCollector"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "source_only",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/core/standing_authority/effect_shadow_reversion.py"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services/core-control-plane/tests/runtime/test_isolated_executor_client_safeguard.py"
-          },
-          {
-            "path": "services/isolated-executor/tests/test_safeguard_bundle_revalidation.py"
-          },
-          {
-            "path": "services/core-control-plane/tests/delivery/azure/test_vm_power_state_observation.py"
-          },
-          {
-            "path": "services/core-control-plane/tests/delivery/test_executed_action_observation.py"
-          },
-          {
-            "path": "services/core-control-plane/tests/runtime/test_observation_evidence.py"
-          }
-        ]
-      }
-    },
-    "promotion-direct": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "source_only",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/promotion.py",
-            "symbol": "PersistedActionPromotionRegistry"
-          },
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/promotion_override.py",
-            "symbol": "OverridePromotionRegistry"
-          },
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/graph_model_promotion.py",
-            "symbol": "GraphModelPromotionDirectApiExecutor"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "wired",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/promotion.py",
-            "symbol": "PROMOTION_ACTION_TYPE"
-          },
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/promotion_override.py",
-            "symbol": "OVERRIDE_PROMOTION_ACTION_TYPE"
-          },
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/graph_model_promotion.py",
-            "symbol": "PROMOTE_EFFECT_MODEL_ACTION_TYPE"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services/core-control-plane/tests/delivery/test_promotion_executor.py"
-          },
-          {
-            "path": "services/core-control-plane/tests/delivery/test_graph_model_promotion.py"
-          }
-        ]
-      }
-    },
-    "typed-selection-read-direct": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "missing",
-        "refs": []
-      },
-      "recovery": {
-        "status": "source_only",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/runtime/typed_selection_read_lifecycle.py"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services/core-control-plane/tests/delivery/catalog_search/test_governed_typed_selection_read.py"
-          }
-        ]
-      }
-    },
-    "human-access-apply-shadow": {
-      "delivery_status": "shadow_only",
-      "effect_observation": {
-        "status": "source_only",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/identity/direct_api.py",
-            "symbol": "HumanAccessDirectApiExecutor"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "wired",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/identity/direct_api.py",
-            "symbol": "HUMAN_ACCESS_ACTIONS"
-          },
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/identity/direct_api.py",
-            "symbol": "HumanAccessDirectApiExecutor"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services/core-control-plane/tests/delivery/identity/test_human_access_direct_api.py"
-          }
-        ]
-      }
-    },
-    "human-access-revoke-shadow": {
-      "delivery_status": "shadow_only",
-      "effect_observation": {
-        "status": "source_only",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/identity/direct_api.py",
-            "symbol": "HumanAccessDirectApiExecutor"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "wired",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/identity/direct_api.py",
-            "symbol": "HUMAN_ACCESS_ACTIONS"
-          },
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/identity/direct_api.py",
-            "symbol": "HumanAccessDirectApiExecutor"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services/core-control-plane/tests/delivery/identity/test_human_access_direct_api.py"
-          }
-        ]
-      }
-    },
-    "pantheon-t2-route": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "conditional",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/runtime/bootstrap_pantheon.py"
-          },
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/executed_action_observation.py"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "wired",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/runtime/t2_route_registry.py",
-            "symbol": "_ROUTE_ACTION"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services/core-control-plane/tests/runtime/test_t2_route_registry.py"
-          }
-        ]
-      }
-    },
-    "github-workflow-tool": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "source_only",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/github/effect_state_source.py"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "declared_only",
-        "refs": [
-          {
-            "path": "docs/roadmap/decisioning/execution-model.md"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services/core-control-plane/tests/delivery/github/test_tool.py"
-          }
-        ]
-      }
-    },
-    "chaos-tool": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "wired",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/chaos/governed_records.py",
-            "symbol": "CHAOS_ACTION_TYPE"
-          },
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/chaos/governed_outcome.py",
-            "symbol": "GovernedChaosOutcome"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "wired",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/chaos/governed_records.py",
-            "symbol": "CHAOS_ACTION_TYPE"
-          },
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/chaos/governed_closure.py",
-            "symbol": "GovernedChaosClosure"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services/core-control-plane/tests/delivery/chaos/test_tool.py"
-          }
-        ]
-      }
-    },
-    "investigation-tool": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "source_only",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/investigation/tool.py",
-            "symbol": "InvestigationToolExecutor"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "not_applicable",
-        "refs": []
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services/core-control-plane/tests/delivery/investigation/test_tool.py"
-          }
-        ]
-      }
-    },
-    "kubernetes-segmentation-shadow": {
-      "delivery_status": "shadow_only",
-      "effect_observation": {
-        "status": "source_only",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/kubernetes_connector_segmentation.py",
-            "symbol": "assess_segmentation_probes"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "source_only",
-        "refs": [
-          {
-            "path": "services/core-control-plane/src/fdai/delivery/kubernetes_connector_segmentation.py",
-            "symbol": "build_segmentation_rollback_plan"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services/core-control-plane/tests/delivery/test_kubernetes_connector_segmentation.py"
-          }
-        ]
-      }
-    },
-    "isolated-executor-restorable": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "wired",
-        "refs": [
-          {
-            "path": "services_rs/core-control-plane/src/agent_runtime/agents/heimdall.rs",
-            "symbol": "check_effects"
-          }
-        ]
-      },
-      "recovery": {
-        "status": "wired",
-        "refs": [
-          {
-            "path": "services_rs/isolated-executor/src/executor_gateway.rs",
-            "symbol": "roll_back"
-          }
-        ]
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services_rs/isolated-executor/src/executor_gateway/tests.rs"
-          },
-          {
-            "path": "services_rs/core-control-plane/src/agent_runtime/tests.rs"
-          }
-        ]
-      }
-    },
-    "isolated-executor-forward-only": {
-      "delivery_status": "executable",
-      "effect_observation": {
-        "status": "missing",
-        "refs": []
-      },
-      "recovery": {
-        "status": "not_applicable",
-        "refs": []
-      },
-      "evidence": {
-        "level": "focused_tests",
-        "refs": [
-          {
-            "path": "services_rs/isolated-executor/src/executor_gateway/tests.rs"
-          },
-          {
-            "path": "services_rs/core-control-plane/src/agent_runtime/tests.rs"
-          }
-        ]
-      }
-    }
-  },
   "actions": {
     "governance.grant-exemption@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow"
-      },
-      "note": "Catalogued PR-native governance proposal; no current-revision deployment receipt is registered."
+      "provider_types": [],
+      "support": "not_executable"
     },
     "governance.override-ceiling@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow"
-      },
-      "note": "Catalogued PR-native governance proposal; no current-revision deployment receipt is registered."
+      "provider_types": [],
+      "support": "not_executable"
     },
     "governance.override-promote-action-type@1.0.0": {
-      "bindings": {
-        "core-override-action-promotion": "promotion-direct"
-      },
-      "note": "Direct override promotion is conditional on a durable registry and independently admitted Var approval evidence; it never counts as gate-evidence promotion."
+      "provider_types": [],
+      "support": "not_executable"
     },
     "governance.promote-action-type@1.0.0": {
-      "bindings": {
-        "core-action-promotion": "promotion-direct"
-      },
-      "note": "Direct promotion is conditional on a durable registry and independently admitted approval evidence."
-    },
-    "governance.promote-typed-selection-read@1.0.0": {
-      "bindings": {
-        "core-typed-selection-read-promotion": "typed-selection-read-direct"
-      },
-      "note": "Source-wired exact read promotion remains conditional on independent qualification, finalized human approval and existing fixed-role safeguards; no installed or live quality evidence is claimed."
+      "provider_types": [],
+      "support": "not_executable"
     },
     "governance.promote-effect-model@1.0.0": {
-      "bindings": {
-        "core-effect-model-promotion": "promotion-direct"
-      },
-      "note": "Direct effect-model promotion is conditional on a durable registry and independently admitted evidence."
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "governance.promote-typed-selection-read@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
     },
     "governance.reapply-rule-assignment@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow"
-      },
-      "note": "Catalogued PR-native governance proposal; no current-revision deployment receipt is registered."
+      "provider_types": [],
+      "support": "not_executable"
     },
     "governance.retire-rule@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow"
-      },
-      "note": "Catalogued PR-native governance proposal; no current-revision deployment receipt is registered."
+      "provider_types": [],
+      "support": "not_executable"
     },
     "ops.apply-human-access@1.0.0": {
-      "bindings": {
-        "core-human-access": "human-access-apply-shadow"
-      },
-      "note": "The built-in adapter validates a shadow plan; enforce requires a separately reviewed promotion."
+      "provider_types": [],
+      "support": "not_executable"
     },
     "ops.deallocate-vm@1.1.0": {
-      "bindings": {
-        "core-azure-gateway": "core-gateway",
-        "isolated-azure-gateway": "isolated-gateway",
-        "isolated-executor-azure": "isolated-executor-restorable"
-      },
-      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
+      "provider_types": [
+        "microsoft.compute/virtualmachines"
+      ],
+      "support": "executable"
     },
     "ops.delete-network-rule@1.0.0": {
-      "bindings": {
-        "core-azure-gateway": "core-gateway",
-        "isolated-azure-gateway": "isolated-gateway"
-      },
-      "note": "Both runtime surfaces recognize the action; independent NSG effect observation remains missing."
-    },
-    "ops.drain-connection@1.0.0": {
-      "bindings": {},
-      "unsupported_reason": "No built-in Core, isolated Executor, or Pantheon runtime binding was found.",
-      "note": "Catalog presence does not imply executable support."
-    },
-    "ops.failover-primary@1.0.0": {
-      "bindings": {
-        "isolated-executor-azure": "isolated-executor-restorable"
-      },
-      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
-    },
-    "ops.flush-cache@1.0.0": {
-      "bindings": {},
-      "unsupported_reason": "No built-in Core, isolated Executor, or Pantheon runtime binding was found.",
-      "note": "Catalog presence does not imply executable support."
-    },
-    "ops.publish-change-summary@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow"
-      },
-      "note": "Catalogued PR-native action; real publication depends on Git provider configuration."
-    },
-    "ops.restart-service@1.0.0": {
-      "bindings": {
-        "core-kubernetes-direct-api": "core-kubernetes",
-        "isolated-kubernetes-direct-api": "isolated-kubernetes"
-      },
-      "note": "Core supports conditional dry-run compatibility; the isolated Executor owns safeguard-bound exact Kubernetes Pod replacement. For a container app it restarts the active revisions through Azure Resource Manager after approval."
-    },
-    "ops.restore-alert-configuration@1.1.0": {
-      "bindings": {},
-      "unsupported_reason": "No alert provider mutation adapter is registered.",
-      "note": "The provider-neutral recovery plan remains shadow-only and requires separately current recovery authority plus independent observation."
-    },
-    "ops.rollback-container-app@1.0.0": {
-      "bindings": {
-        "isolated-executor-azure": "isolated-executor-restorable"
-      },
-      "note": "The isolated Executor performs and restores it for a container app, after a person chose the revision and another person approved the request."
-    },
-    "ops.rollback-kubernetes-rollout@1.0.0": {
-      "bindings": {
-        "core-kubernetes-direct-api": "core-kubernetes",
-        "isolated-kubernetes-direct-api": "isolated-kubernetes"
-      },
-      "note": "The isolated Executor restores reviewed digest-pinned images after safeguard-bound approval; effect evidence remains conditional."
-    },
-    "ops.revoke-human-access@1.0.0": {
-      "bindings": {
-        "core-human-access": "human-access-revoke-shadow"
-      },
-      "note": "The built-in adapter validates a shadow replacement-coverage revocation plan; enforce requires isolated dispatch and a separately reviewed promotion."
-    },
-    "ops.rotate-cert@1.0.0": {
-      "bindings": {},
-      "unsupported_reason": "No built-in Core, isolated Executor, or Pantheon runtime binding was found.",
-      "note": "Catalog presence does not imply executable support."
-    },
-    "ops.scale-in@1.1.0": {
-      "bindings": {
-        "core-kubernetes-direct-api": "core-kubernetes",
-        "isolated-executor-azure": "isolated-executor-restorable",
-        "isolated-kubernetes-direct-api": "isolated-kubernetes"
-      },
-      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
-    },
-    "ops.scale-out@1.1.0": {
-      "bindings": {
-        "core-azure-gateway": "core-scale-out",
-        "core-kubernetes-direct-api": "core-kubernetes",
-        "isolated-executor-azure": "isolated-executor-restorable",
-        "isolated-kubernetes-direct-api": "isolated-kubernetes"
-      },
-      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
-    },
-    "ops.set-alert-notification-window@1.1.0": {
-      "bindings": {},
-      "unsupported_reason": "No alert provider mutation adapter is registered.",
-      "note": "The provider-neutral finite-window proposal remains shadow-only; provider activation and expiry require a future explicit adapter and separate evidence."
-    },
-    "ops.start-vm@1.1.0": {
-      "bindings": {
-        "core-azure-gateway": "core-start-vm",
-        "isolated-azure-gateway": "isolated-start-vm",
-        "isolated-executor-azure": "isolated-executor-restorable"
-      },
-      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
-    },
-    "ops.switch-t2-proposer-route@1.0.0": {
-      "bindings": {
-        "pantheon-t2-route": "pantheon-t2-route"
-      },
-      "note": "Thor and Vidar are wired conditionally for this control-plane route change; do not present it as an Azure resource recovery."
-    },
-    "ops.tune-alert-evaluation@1.1.0": {
-      "bindings": {},
-      "unsupported_reason": "No alert provider mutation adapter is registered.",
-      "note": "The provider-neutral single-axis proposal remains shadow-only and retains independently admitted detector evidence."
-    },
-    "ops.update-alert-routing@1.1.0": {
-      "bindings": {},
-      "unsupported_reason": "No alert provider mutation adapter is registered.",
-      "note": "The provider-neutral routing proposal remains shadow-only and cannot reach the generic direct-API fallback."
-    },
-    "ops.upsert-network-rule@1.0.0": {
-      "bindings": {
-        "core-azure-gateway": "core-gateway",
-        "isolated-azure-gateway": "isolated-gateway"
-      },
-      "note": "Both runtime surfaces recognize the action; independent NSG effect observation remains missing."
-    },
-    "remediate.apply-preflight-toggle@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow"
-      },
-      "note": "Generic PR-native shadow path only."
-    },
-    "remediate.assign-identity@1.1.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow",
-        "isolated-executor-azure": "isolated-executor-restorable"
-      },
-      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
-    },
-    "remediate.azure-policy-managed@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow"
-      },
-      "note": "Generic PR-native shadow path only."
-    },
-    "remediate.block-ca-named-location@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow",
-        "isolated-azure-gateway": "isolated-gateway-security-containment"
-      },
-      "note": "Governed Entra Conditional Access blocked named-location path (Shadow-First -> A3-E/A3-H Direct-API); requires distinct human approver and executor, dry-run, rollback, and two-phase audit."
-    },
-    "remediate.disable-public-access@1.1.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow",
-        "isolated-executor-azure": "isolated-executor-restorable"
-      },
-      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
-    },
-    "remediate.enable-backup-protection@1.1.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow",
-        "isolated-azure-gateway": "isolated-gateway-security-containment",
-        "isolated-executor-azure": "isolated-executor-restorable"
-      },
-      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
-    },
-    "remediate.enable-diagnostic-settings@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow"
-      },
-      "note": "Generic PR-native shadow path only."
-    },
-    "remediate.enable-encryption@1.1.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow",
-        "isolated-executor-azure": "isolated-executor-restorable"
-      },
-      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
-    },
-    "remediate.enable-purge-protection@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow"
-      },
-      "note": "Generic PR-native shadow path only; the catalog marks this action irreversible."
-    },
-    "remediate.enable-rbac@1.1.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow",
-        "isolated-executor-azure": "isolated-executor-restorable"
-      },
-      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
-    },
-    "remediate.enable-tde@1.1.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow",
-        "isolated-executor-azure": "isolated-executor-restorable"
-      },
-      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
-    },
-    "remediate.enable-zone-redundancy@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow"
-      },
-      "note": "Generic PR-native shadow path only."
-    },
-    "remediate.remove-orphan-resource@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow"
-      },
-      "note": "Generic PR-native shadow path only."
-    },
-    "remediate.remove-rogue-app-credential@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow",
-        "isolated-azure-gateway": "isolated-gateway-security-containment"
-      },
-      "note": "Governed Entra application/service-principal rogue credential removal path (Shadow-First -> A3-E/A3-H Direct-API); requires distinct human approver and executor, dry-run, rollback, and two-phase audit."
-    },
-    "remediate.revoke-entra-sessions@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow",
-        "isolated-azure-gateway": "isolated-gateway-security-containment"
-      },
-      "note": "Governed Entra user session revocation path (Shadow-First -> A3-E/A3-H Direct-API); requires distinct human approver and executor, dry-run, rollback, and independent reader verification."
-    },
-    "remediate.revoke-oauth-consent@1.0.0": {
-      "bindings": {
-        "isolated-azure-gateway": "isolated-gateway-security-containment"
-      },
-      "note": "Governed Entra oauth2PermissionGrant revocation path (Shadow-First -> A3-E/A3-H Direct-API); requires distinct human approver and executor, dry-run, rollback, and independent reader verification."
-    },
-    "remediate.kubernetes-network-policy@1.0.0": {
-      "bindings": {
-        "core-kubernetes-segmentation-shadow": "kubernetes-segmentation-shadow",
-        "isolated-kubernetes-direct-api": "isolated-k8s-network-policy"
-      },
-      "note": "Namespace NetworkPolicy containment path. Rejects clusters without an active policy engine, preserves observer DNS/API/gateway egress dependencies, renders a namespace-scoped Executor without Secret access, and requires Assurance Twin blast-radius check, independent verification, and rollback."
-    },
-    "remediate.restrict-network-access@1.2.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow",
-        "isolated-azure-gateway": "isolated-gateway-security-containment",
-        "isolated-executor-azure": "isolated-executor-restorable"
-      },
-      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
-    },
-    "remediate.right-size-role@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow"
-      },
-      "note": "Generic PR-native shadow path only."
-    },
-    "remediate.right-size@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow"
-      },
-      "note": "Generic PR-native shadow path only."
-    },
-    "remediate.rotate-secret@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow",
-        "isolated-azure-gateway": "isolated-gateway-security-containment"
-      },
-      "note": "Governed post-patch/compromise secret rotation path (Shadow-First -> A3-E/A3-H Direct-API) with independent rotation receipt verification."
-    },
-    "remediate.set-retention-policy@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow"
-      },
-      "note": "Generic PR-native shadow path only."
-    },
-    "remediate.set-tls-policy@1.1.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow",
-        "isolated-executor-azure": "isolated-executor-restorable"
-      },
-      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
-    },
-    "remediate.subscription-tag-add@1.0.0": {
-      "bindings": {
-        "core-azure-gateway": "core-gateway-tag",
-        "isolated-azure-gateway": "isolated-gateway-tag",
-        "isolated-subscription-tag-direct-api": "isolated-subscription-tag"
-      },
-      "note": "Development-profile subscription tag support uses the isolated Executor change identity and a distinct Core reader. It requires exact logical scope, temporary tag-only RBAC, promotion, Owner approval, snapshot rollback, and independent effect verification."
-    },
-    "remediate.tag-add@1.1.0": {
-      "bindings": {
-        "core-azure-gateway": "core-gateway-tag",
-        "isolated-azure-gateway": "isolated-gateway-tag",
-        "isolated-executor-azure": "isolated-executor-restorable"
-      },
-      "note": "Development gateway support is conditional on exact logical scope, tag-only RBAC, promotion, authorization, snapshot rollback, and reader-identity effect verification."
-    },
-    "tool.file-irp-followup@1.0.0": {
-      "bindings": {
-        "core-github-workflow-tools": "github-workflow-tool"
-      },
-      "note": "GitHub-backed execution is configuration-dependent; a dynamic Jira mapping is not counted as built-in support."
-    },
-    "tool.file-security-followup@1.0.0": {
-      "bindings": {
-        "core-github-workflow-tools": "github-workflow-tool"
-      },
-      "note": "GitHub-backed execution is configuration-dependent; a dynamic Jira mapping is not counted as built-in support."
-    },
-    "tool.generate-pdf@1.0.0": {
-      "bindings": {},
-      "unsupported_reason": "No built-in static tool route is registered; a downstream or deployment adapter is required.",
-      "note": "The ActionType and workflow reference exist, but catalog validity is not runtime support."
-    },
-    "tool.open-fix-pr@1.0.0": {
-      "bindings": {
-        "core-github-workflow-tools": "github-workflow-tool"
-      },
-      "note": "GitHub-backed execution is configuration-dependent."
-    },
-    "tool.open-incident-ticket@1.0.0": {
-      "bindings": {
-        "core-github-workflow-tools": "github-workflow-tool"
-      },
-      "note": "GitHub-backed execution is configuration-dependent; a dynamic Jira mapping is not counted as built-in support."
-    },
-    "tool.request-release@1.0.0": {
-      "bindings": {
-        "core-github-workflow-tools": "github-workflow-tool"
-      },
-      "note": "GitHub-backed execution is configuration-dependent."
-    },
-    "tool.run-chaos-experiment@1.0.0": {
-      "bindings": {
-        "core-chaos-tool": "chaos-tool",
-        "isolated-executor-azure": "isolated-executor-restorable"
-      },
-      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
-    },
-    "tool.run-investigation@1.0.0": {
-      "bindings": {
-        "core-investigation-tool": "investigation-tool"
-      },
-      "note": "The route is available only when a metric provider is bound."
-    },
-    "remediate.deploy-security-sensor@1.0.0": {
-      "bindings": {
-        "isolated-azure-gateway": "isolated-gateway-security-containment"
-      },
-      "note": "Governed security sensor deployment path (Shadow-First -> A3-E/A3-H Direct-API) for unmonitored cloud workloads with independent telemetry readback."
-    },
-    "remediate.enforce-ca-mfa-policy@1.0.0": {
-      "bindings": {
-        "isolated-azure-gateway": "isolated-gateway-security-containment"
-      },
-      "note": "Governed Entra Conditional Access and MFA drift remediation path (Shadow-First -> A3-E/A3-H Direct-API) with independent Graph readback verification."
-    },
-    "remediate.emergency-patch-workload@1.0.0": {
-      "bindings": {
-        "isolated-azure-gateway": "isolated-gateway-security-containment"
-      },
-      "note": "Governed KEV/CVE emergency workload patch orchestration path with Assurance Twin blast-radius check, rollback snapshot, and independent verification."
-    },
-    "remediate.enforce-edr-hardening-policy@1.0.0": {
-      "bindings": {
-        "isolated-azure-gateway": "isolated-gateway-security-containment"
-      },
-      "note": "Governed EDR tamper protection, HVCI, and BYOVD blocklist policy enforcement path with independent compliance readback."
-    },
-    "remediate.enforce-ai-mcp-guardrail@1.0.0": {
-      "bindings": {
-        "isolated-azure-gateway": "isolated-gateway-security-containment"
-      },
-      "note": "Governed customer AI gateway and MCP tool-boundary guardrail enforcement path requiring human approval and independent readback."
-    },
-    "tool.sync-siem-incident@1.0.0": {
-      "bindings": {
-        "isolated-security-orchestration-tools": "governed-security-orchestration-tool"
-      },
-      "note": "Governed tool_call SIEM/SOAR incident synchronization boundary."
-    },
-    "tool.mde-isolate-machine@1.0.0": {
-      "bindings": {
-        "isolated-security-orchestration-tools": "governed-security-orchestration-tool"
-      },
-      "note": "Governed tool_call Microsoft Defender for Endpoint machine isolation boundary requiring distinct human or A3-E standing authorization."
-    },
-    "tool.purview-dlp-alert@1.0.0": {
-      "bindings": {
-        "isolated-security-orchestration-tools": "governed-security-orchestration-tool"
-      },
-      "note": "Governed tool_call Microsoft Purview DLP data-exfiltration escalation boundary."
-    },
-    "tool.block-cicd-deployment-and-rotate-token@1.0.0": {
-      "bindings": {
-        "isolated-security-orchestration-tools": "governed-security-orchestration-tool"
-      },
-      "note": "Governed tool_call CI/CD pipeline block and deploy token rotation boundary."
-    },
-    "tool.revoke-developer-deploy-token@1.0.0": {
-      "bindings": {
-        "isolated-security-orchestration-tools": "governed-security-orchestration-tool"
-      },
-      "note": "Governed tool_call developer cloud deployment token revocation boundary."
-    },
-    "tool.run-python-on-vm@1.1.0": {
-      "bindings": {
-        "isolated-executor-azure": "isolated-executor-forward-only"
-      },
-      "note": "The isolated Executor runs a stored task on a Linux VM after a person approves the run. The exit code is the only result, because no inventory shows what a program did."
-    },
-    "remediate.add-waf-rule@1.0.0": {
-      "bindings": {
-        "isolated-executor-azure": "isolated-executor-restorable"
-      },
-      "note": "The isolated Executor performs and restores it with the published rules in crates/core/fdai-agents/src/waf_rules.json, after a person approved the request."
+      "provider_types": [],
+      "support": "not_executable"
     },
     "ops.deploy-waf-gateway@1.0.0": {
-      "bindings": {
-        "isolated-executor-azure": "isolated-executor-restorable"
-      },
-      "note": "The isolated Executor performs and restores it with the published rules in crates/core/fdai-agents/src/waf_rules.json, after a person approved the request."
+      "provider_types": [
+        "microsoft.network/virtualnetworks"
+      ],
+      "support": "executable"
+    },
+    "ops.drain-connection@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "ops.failover-primary@1.0.0": {
+      "provider_types": [
+        "microsoft.dbforpostgresql/flexibleservers"
+      ],
+      "support": "executable"
+    },
+    "ops.flush-cache@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "ops.publish-change-summary@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "ops.restart-service@1.0.0": {
+      "provider_types": [
+        "microsoft.app/containerapps",
+        "microsoft.compute/virtualmachines",
+        "microsoft.containerservice/managedclusters/namespaces/deployments",
+        "microsoft.web/sites"
+      ],
+      "support": "executable"
+    },
+    "ops.restore-alert-configuration@1.1.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "ops.revoke-human-access@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "ops.rollback-container-app@1.0.0": {
+      "provider_types": [
+        "microsoft.app/containerapps"
+      ],
+      "support": "executable"
+    },
+    "ops.rollback-kubernetes-rollout@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "ops.rotate-cert@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "ops.scale-in@1.1.0": {
+      "provider_types": [
+        "microsoft.app/containerapps",
+        "microsoft.compute/virtualmachinescalesets",
+        "microsoft.containerservice/managedclusters/namespaces/deployments",
+        "microsoft.web/serverfarms"
+      ],
+      "support": "executable"
+    },
+    "ops.scale-out@1.1.0": {
+      "provider_types": [
+        "microsoft.app/containerapps",
+        "microsoft.compute/virtualmachinescalesets",
+        "microsoft.containerservice/managedclusters/namespaces/deployments",
+        "microsoft.web/serverfarms"
+      ],
+      "support": "executable"
+    },
+    "ops.set-alert-notification-window@1.1.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "ops.start-vm@1.1.0": {
+      "provider_types": [
+        "microsoft.compute/virtualmachines"
+      ],
+      "support": "executable"
+    },
+    "ops.switch-t2-proposer-route@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "ops.tune-alert-evaluation@1.1.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "ops.update-alert-routing@1.1.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "ops.upsert-network-rule@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.add-waf-rule@1.0.0": {
+      "provider_types": [
+        "microsoft.network/applicationgatewaywebapplicationfirewallpolicies"
+      ],
+      "support": "executable"
+    },
+    "remediate.apply-preflight-toggle@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.assign-identity@1.2.0": {
+      "provider_types": [
+        "microsoft.compute/virtualmachines"
+      ],
+      "support": "executable"
+    },
+    "remediate.azure-policy-managed@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.block-ca-named-location@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.deploy-security-sensor@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.disable-public-access@1.1.0": {
+      "provider_types": [
+        "microsoft.storage/storageaccounts"
+      ],
+      "support": "executable"
+    },
+    "remediate.emergency-patch-workload@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.enable-backup-protection@1.1.0": {
+      "provider_types": [
+        "microsoft.dbforpostgresql/flexibleservers",
+        "microsoft.storage/storageaccounts"
+      ],
+      "support": "executable"
+    },
+    "remediate.enable-diagnostic-settings@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.enable-encryption@1.1.0": {
+      "provider_types": [
+        "microsoft.dbforpostgresql/flexibleservers"
+      ],
+      "support": "executable"
+    },
+    "remediate.enable-purge-protection@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.enable-rbac@1.1.0": {
+      "provider_types": [
+        "microsoft.keyvault/vaults",
+        "microsoft.storage/storageaccounts"
+      ],
+      "support": "executable"
+    },
+    "remediate.enable-tde@1.1.0": {
+      "provider_types": [
+        "microsoft.sql/servers/databases"
+      ],
+      "support": "executable"
+    },
+    "remediate.enable-zone-redundancy@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.enforce-ai-mcp-guardrail@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.enforce-ca-mfa-policy@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.enforce-edr-hardening-policy@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.kubernetes-network-policy@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.remove-orphan-resource@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.remove-rogue-app-credential@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.restrict-network-access@1.2.0": {
+      "provider_types": [
+        "microsoft.cache/redis",
+        "microsoft.containerregistry/registries",
+        "microsoft.dbforpostgresql/flexibleservers",
+        "microsoft.documentdb/databaseaccounts",
+        "microsoft.keyvault/vaults",
+        "microsoft.network/networksecuritygroups",
+        "microsoft.sql/servers",
+        "microsoft.storage/storageaccounts"
+      ],
+      "support": "executable"
+    },
+    "remediate.revoke-entra-sessions@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.revoke-oauth-consent@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.right-size-role@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.right-size@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.rotate-secret@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.set-retention-policy@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.set-tls-policy@1.1.0": {
+      "provider_types": [
+        "microsoft.storage/storageaccounts"
+      ],
+      "support": "executable"
+    },
+    "remediate.subscription-tag-add@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "remediate.tag-add@1.1.0": {
+      "provider_types": [
+        "microsoft.app/containerapps",
+        "microsoft.cache/redis",
+        "microsoft.compute/virtualmachines",
+        "microsoft.compute/virtualmachinescalesets",
+        "microsoft.containerregistry/registries",
+        "microsoft.dbforpostgresql/flexibleservers",
+        "microsoft.documentdb/databaseaccounts",
+        "microsoft.keyvault/vaults",
+        "microsoft.network/applicationgatewaywebapplicationfirewallpolicies",
+        "microsoft.network/networksecuritygroups",
+        "microsoft.network/virtualnetworks",
+        "microsoft.sql/servers",
+        "microsoft.sql/servers/databases",
+        "microsoft.storage/storageaccounts",
+        "microsoft.web/serverfarms",
+        "microsoft.web/sites"
+      ],
+      "support": "executable"
+    },
+    "tool.block-cicd-deployment-and-rotate-token@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "tool.file-irp-followup@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "tool.file-security-followup@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "tool.generate-pdf@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "tool.mde-isolate-machine@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "tool.open-fix-pr@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "tool.open-incident-ticket@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "tool.purview-dlp-alert@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "tool.request-release@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "tool.revoke-developer-deploy-token@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "tool.run-chaos-experiment@1.0.0": {
+      "provider_types": [
+        "microsoft.compute/virtualmachinescalesets",
+        "microsoft.dbforpostgresql/flexibleservers",
+        "microsoft.web/serverfarms"
+      ],
+      "support": "executable"
+    },
+    "tool.run-investigation@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
+    },
+    "tool.run-python-on-vm@1.1.0": {
+      "provider_types": [
+        "microsoft.compute/virtualmachines"
+      ],
+      "support": "executable"
+    },
+    "tool.sync-siem-incident@1.0.0": {
+      "provider_types": [],
+      "support": "not_executable"
     }
-  }
+  },
+  "catalog_root": "rule-catalog/action-types",
+  "description": "What the isolated executor of this source can change. Generated from crates/core/fdai-agents/src/change.rs. It says nothing about a deployment or about a proof on Azure.",
+  "schema_version": "2.0.0"
 }

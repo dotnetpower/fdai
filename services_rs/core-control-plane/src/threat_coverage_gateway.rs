@@ -763,10 +763,6 @@ mod tests {
         .expect("read action-type-runtime-support.json");
         let runtime: Value =
             serde_json::from_str(&runtime_raw).expect("parse action-type-runtime-support.json");
-        let bindings = runtime["bindings"].as_object().expect("bindings map");
-        let profiles = runtime["support_profiles"]
-            .as_object()
-            .expect("support_profiles map");
         let actions = runtime["actions"].as_object().expect("actions map");
 
         for action_name in CANONICAL_SECURITY_ACTION_TYPES {
@@ -784,27 +780,7 @@ mod tests {
                 .trim()
                 .trim_matches(['"', '\'']);
             let versioned = format!("{action_name}@{version}");
-            let entry = actions
-                .get(&versioned)
-                .unwrap_or_else(|| panic!("missing runtime-support entry for {versioned}"));
-            let entry_bindings = entry["bindings"]
-                .as_object()
-                .expect("action bindings map");
-            assert!(
-                !entry_bindings.is_empty(),
-                "runtime-support bindings must not be empty for {versioned}"
-            );
-            for (b_key, p_val) in entry_bindings {
-                assert!(
-                    bindings.contains_key(b_key),
-                    "dangling binding `{b_key}` referenced by {versioned}"
-                );
-                let p_name = p_val.as_str().expect("profile string");
-                assert!(
-                    profiles.contains_key(p_name),
-                    "dangling support_profile `{p_name}` referenced by {versioned}"
-                );
-            }
+            assert!(actions.contains_key(&versioned), "missing runtime-support entry for {versioned}");
         }
     }
 

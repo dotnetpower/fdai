@@ -44,7 +44,7 @@ fn runs_sql() -> String {
          SELECT grp, jsonb_strip_nulls(jsonb_build_object( \
                   'run_id', value->'run_id', 'state', value->'state', 'mode', value->'mode', \
                   'action_type', value->'action_type', 'rule_id', value->'rule_id', \
-                  'reason', value->'reason', 'hold_reason', value->'hold_reason', \
+                  'reason', value->'reason', 'hold_reason', value->'hold_reason', 'by_hand', value->'by_hand', \
                   'severity', value->'severity', \
                   'resource_ref', value->'resource_ref', 'resource_name', value->'resource_name', \
                   'resource_type', value->'resource_type', 'correlation_id', value->'correlation_id', \
