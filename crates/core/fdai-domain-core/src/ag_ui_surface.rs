@@ -1230,6 +1230,35 @@ pub fn build_connection_path_surface(surface_id: &str, way: &Value, as_of_kst: &
     })
 }
 
+/// The causes that were weighed for a question, each with its verdict and the reason.
+#[must_use]
+pub fn build_cause_candidates_surface(surface_id: &str, causes: &[Value], as_of_kst: &str) -> Option<AgUiSurface> {
+    let text = |value: &Value, most: usize| sanitize_text(value.as_str().unwrap_or(""), most);
+    let rows: Vec<Value> = causes.iter().take(6).filter_map(|one| {
+        let (cause, because) = (text(&one["cause"], 200), text(&one["because"], 600));
+        let verdict = one["verdict"].as_str().filter(|verdict| ["yes", "no"].contains(verdict)).unwrap_or("unknown");
+        (!cause.is_empty() && !because.is_empty()).then(|| json!({"cause": cause, "kind": text(&one["kind"], 20), "verdict": verdict, "because": because}))
+    }).collect();
+    if rows.len() < 2 {
+        return None;
+    }
+    let count = |verdict: &str| rows.iter().filter(|row| row["verdict"] == verdict).count();
+    let (yes, no, unknown) = (count("yes"), count("no"), count("unknown"));
+    Some(AgUiSurface {
+        surface_id: sanitize_text(surface_id, 64),
+        kind: "cause_candidates",
+        title_ko: format!("원인 후보 {}개", rows.len()),
+        title_en: format!("{} possible causes", rows.len()),
+        subtitle_ko: format!("맞음 {yes} · 아님 {no} · 모름 {unknown}"),
+        subtitle_en: format!("Confirmed {yes} · Ruled out {no} · Not known {unknown}"),
+        epistemic_rank: 5,
+        as_of_kst: sanitize_text(as_of_kst, 40),
+        execution_authority: false,
+        actions: Vec::new(),
+        payload: json!({"causes": rows}),
+    })
+}
+
 /// Surface 5: recorded changes per hour or day. The bars hold every change of the period, and the
 /// events only name some of them.
 #[must_use]
@@ -1393,6 +1422,10 @@ mod tests {
         assert_eq!(drawn["payload"]["steps"].as_array().map(Vec::len), Some(3), "a step without a name in both languages is not drawn");
         assert_eq!(drawn["payload"]["steps"][2]["is"], "unknown");
         assert!(build_connection_path_surface("way-1", &Value::Null, "KST").is_none());
+        let causes = [json!({"cause": "a", "verdict": "yes", "because": "x"}), json!({"cause": "b", "verdict": "?", "because": "y"})];
+        let drawn = build_cause_candidates_surface("causes", &causes, "KST").unwrap().to_json();
+        assert_eq!((&drawn["subtitle_ko"], &drawn["payload"]["causes"][1]["verdict"]), (&json!("맞음 1 · 아님 0 · 모름 1"), &json!("unknown")));
+        assert!(build_cause_candidates_surface("causes", &causes[..1], "KST").is_none());
     }
 
     #[test]

@@ -14,7 +14,7 @@
 //! the reason, and an email or an object ID can still be typed.
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::{
@@ -215,7 +215,13 @@ impl Graph {
         match get_answer(&url, &self.bearer, MAX_BYTES, WAIT).await {
             Ok(body) => Ok(serde_json::from_slice(&body).ok().and_then(|row| read(&row, group))),
             Err(Some(StatusCode::NOT_FOUND | StatusCode::BAD_REQUEST)) => Ok(None),
-            Err(status) => Err(Miss::from_status(status)),
+            Err(status) => {
+                let miss = Miss::from_status(status);
+                if miss == Miss::Denied {
+                    note_refusal(if group { "Group.ReadBasic.All" } else { "User.ReadBasic.All" });
+                }
+                Err(miss)
+            }
         }
     }
 
@@ -456,7 +462,11 @@ fn home(kind: &str) -> Option<(&'static str, &'static str, &'static str)> {
 /// They stay in memory for some minutes and are never stored.
 pub(crate) async fn names_of(trust_easy_auth: bool, ids: &[(String, String)]) -> Asked {
     match Graph::connect(trust_easy_auth).await {
-        Ok(graph) => graph.names(ids).await,
+        Ok(graph) => {
+            let asked = graph.names(ids).await;
+            asked.needs.iter().copied().for_each(note_refusal);
+            asked
+        }
         Err(miss) => Asked { why: miss.word(), ..Asked::default() },
     }
 }
@@ -533,6 +543,39 @@ impl Graph {
     }
 }
 
+tokio::task_local! {
+    static REFUSED: Mutex<Vec<&'static str>>;
+}
+
+fn note_refusal(permission: &'static str) {
+    let _ = REFUSED.try_with(|refused| {
+        let mut refused = refused.lock().unwrap_or_else(PoisonError::into_inner);
+        if !refused.contains(&permission) {
+            refused.push(permission);
+        }
+    });
+}
+
+/// Does `work` and collects the read permissions that Microsoft Graph missed meanwhile.
+pub(crate) async fn with_refusals<F: std::future::Future>(work: F) -> (F::Output, Vec<&'static str>) {
+    REFUSED
+        .scope(Mutex::default(), async {
+            let done = work.await;
+            (done, REFUSED.with(|refused| std::mem::take(&mut *refused.lock().unwrap_or_else(PoisonError::into_inner))))
+        })
+        .await
+}
+
+/// The object ID of the managed identity that asks Microsoft Graph. `None` on the computer of a person, whose
+/// own sign-in gets no application permission.
+pub(crate) async fn own_identity(trust_easy_auth: bool) -> Option<String> {
+    if !is_gate_enforced(trust_easy_auth) {
+        return None;
+    }
+    let graph = Graph::connect(trust_easy_auth).await.ok()?;
+    claims_of(&graph.bearer)?["oid"].as_str().filter(|id| is_uuid(id)).map(String::from)
+}
+
 /// Accounts that certainly cannot sign in any more, by ID in lower case: `deleted` or `disabled`.
 /// An account is left out when the directory did not answer, a permission is missing, or the directory
 /// is not the one that people sign in with.
@@ -545,13 +588,17 @@ pub(crate) async fn closed_accounts(trust_easy_auth: bool, ids: &[String]) -> Ha
     graph.closed(ids).await
 }
 
-/// Whether Entra issued the token for this tenant. The token is our own, so nothing is verified here.
-fn is_token_of(bearer: &str, tenant: &str) -> bool {
+/// What a token says. The token is our own, so nothing is verified here.
+fn claims_of(bearer: &str) -> Option<Value> {
     use fdai_http_runtime::base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-    let claims = bearer.split('.').nth(1).and_then(|part| URL_SAFE_NO_PAD.decode(part).ok());
-    let claims: Option<Value> = claims.and_then(|raw| serde_json::from_slice(&raw).ok());
+    let claims = bearer.split('.').nth(1).and_then(|part| URL_SAFE_NO_PAD.decode(part).ok())?;
+    serde_json::from_slice(&claims).ok()
+}
+
+/// Whether Entra issued the token for this tenant.
+fn is_token_of(bearer: &str, tenant: &str) -> bool {
     is_uuid(tenant.trim())
-        && claims.is_some_and(|c| c["tid"].as_str().is_some_and(|tid| tid.eq_ignore_ascii_case(tenant.trim())))
+        && claims_of(bearer).is_some_and(|c| c["tid"].as_str().is_some_and(|tid| tid.eq_ignore_ascii_case(tenant.trim())))
 }
 
 impl Graph {

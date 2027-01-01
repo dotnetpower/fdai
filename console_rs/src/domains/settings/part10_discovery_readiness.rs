@@ -125,6 +125,12 @@ for PERMISSION in {permissions}; do
 done
 # 2) Private AKS or disableLocalAccounts=true clusters: deploy fdai-aks-observer from /v1/connector/render"#;
 
+/// The commands for one identity and some read permissions. Running them twice does no harm.
+pub(crate) fn graph_grant_command(object_id: &str, permissions: &[&str]) -> String {
+    let steps = GRAPH_GRANT_CLI.split("\n# 2)").next().unwrap_or_default();
+    steps.replace("# 1) Entra ID: run", "# Run").replace("<UAMI_CORE_OBJECT_ID>", object_id).replace("CORE_ID", "IDENTITY_ID").replace("{permissions}", &permissions.join(" "))
+}
+
 /// Pure, deterministic builder for the 9-domain Discovery Readiness & Access Matrix.
 /// Contains strictly customer-agnostic placeholders (`<UAMI_CORE_OBJECT_ID>`, `<SUBSCRIPTION_ID>`,
 /// `<RESOURCE_GROUP>`) and never leaks tenant/subscription identifiers or secrets.

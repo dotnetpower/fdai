@@ -13,6 +13,34 @@ window.fdaiAccessSetup = ({ T, esc, same, azure, refused, plan, asked }) => {
   const roleOf = a => String(a?.properties?.roleDefinitionId || "").split("/").pop();
   const pause = () => new Promise(done => setTimeout(done, plan().poll_ms || 2000));
 
+  // What the person may do on a scope. Azure answers with the actions of each of their roles there, also those of a group.
+  const KNOWN = { owner: T("소유자", "Owner"), access: T("사용자 액세스 관리자", "User Access Administrator"), roles: T("역할 기반 액세스 제어 관리자", "Role Based Access Control Administrator"), change: T("기여자", "Contributor"), read: T("읽기 권한만 있음", "Read only"), none: T("역할 없음", "No role") };
+  const WRITE = "microsoft.authorization/roleassignments/write";
+  const fits = (pattern, action) => new RegExp(`^${String(pattern).toLowerCase().split("*").map(part => part.replace(/[.\\/]/g, "\\$&")).join(".*")}$`).test(action);
+  const may = (right, action) => (right.actions || []).some(p => fits(p, action)) && !(right.notActions || []).some(p => fits(p, action));
+  function standing(rights) {
+    const any = action => rights.some(right => may(right, action));
+    const gives = any(WRITE);
+    const everything = rights.some(right => may(right, WRITE) && may(right, "microsoft.compute/virtualmachines/write"));
+    const name = everything ? "owner" : gives ? (any("microsoft.authorization/roledefinitions/write") ? "access" : "roles") : any("microsoft.compute/virtualmachines/write") ? "change" : rights.length ? "read" : "none";
+    return { gives, name: KNOWN[name] };
+  }
+  const known = new Map();
+  function mine(target) {
+    if (!target.own_rights) return null;
+    if (!known.has(target.own_rights)) known.set(target.own_rights, (async () => {
+      const read = await azure("GET", target.own_rights).catch(() => null);
+      // Without an answer nothing is claimed, and the change itself shows whether it is allowed.
+      if (read?.status !== 200 || !Array.isArray(read.body?.value)) return null;
+      const now = standing(read.body.value);
+      if (now.gives) return now;
+      const later = await azure("GET", target.own_eligible, null, target.own_eligible_query).catch(() => null);
+      const role = (later?.status === 200 ? later.body?.value || [] : []).map(one => one.properties?.expandedProperties?.roleDefinition?.displayName).find(name => ["Owner", "User Access Administrator", "Role Based Access Control Administrator"].includes(name));
+      return { ...now, later: role || "" };
+    })());
+    return known.get(target.own_rights);
+  }
+
   // Azure is asked again, because the list of FDAI can be an hour old.
   async function inspect(target, undoing) {
     if (undoing) {
@@ -24,14 +52,19 @@ window.fdaiAccessSetup = ({ T, esc, same, azure, refused, plan, asked }) => {
       const ours = same(now.principalId, part.principal) && same(roleOf(read.body), target.role_id) && same(now.scope, target.scope);
       return ours ? { target, ours, mine: [], missing: [] } : { target, problem: "access_changed" };
     }
+    const own = await mine(target);
     const missing = [];
     for (const part of target.parts) {
       const read = await azure("GET", part.list_path, null, part.list_query);
       if (read.status !== 200) return { target, problem: refused(read) };
       if (!(read.body?.value || []).some(a => same(roleOf(a), target.role_id))) missing.push(part);
     }
-    return { target, ours: false, mine: missing.length ? [] : ["role"], missing };
+    return { target, ours: false, mine: missing.length ? [] : ["role"], missing, own };
   }
+  const barred = s => !!s.own && !s.own.gives && s.missing?.length > 0;
+  const PIM = "https://portal.azure.com/#view/Microsoft_Azure_PIMCommon/ActivationMenuBlade/~/azurerbac";
+  const ownLine = s => (s.own ? `${T("내 역할", "My role")}: ${s.own.name}${s.own.later ? T(` · ${s.own.later} 역할을 켤 수 있음`, ` · ${s.own.later} can be switched on`) : ""}` : "");
+  const pimHint = list => (list.some(s => barred(s) && s.own.later) ? `<p>${T("켤 수 있는 역할이 있습니다.", "You have a role that can be switched on.")} <a href="${PIM}" target="_blank" rel="noopener">${T("Azure에서 역할 켜기", "Switch the role on in Azure")}</a> ${T("켠 뒤 이 창을 새로 고치세요.", "Then reload this window.")}</p>` : "");
 
   async function turnOn(state) {
     for (const part of state.missing) {
@@ -64,15 +97,16 @@ window.fdaiAccessSetup = ({ T, esc, same, azure, refused, plan, asked }) => {
     return `<h2>${T("줄 권한", "Permissions to give")}</h2><div class="ls-card">${states.map(s => {
       const t = s.target;
       if (s.problem) return `<div class="ls-line"><span>${esc(t.role)}<small>${esc(detail(t))}</small></span><em class="bad">${T("확인하지 못함", "Not readable")}</em></div>`;
-      const has = !s.missing.length;
-      return `<label class="ls-line"><input type="checkbox" data-pick="${esc(t.path)}"${picked.has(t.path) ? " checked" : ""}${has ? " disabled" : ""}><span>${esc(t.role)}<small>${esc(detail(t))}</small><small>${esc(words(t.effect))}</small></span>${has ? `<em class="ok">${T("이미 있음", "Already there")}</em>` : ""}</label>`;
-    }).join("")}</div>`;
+      const has = !s.missing.length, no = barred(s);
+      return `<label class="ls-line"><input type="checkbox" data-pick="${esc(t.path)}"${picked.has(t.path) && !no ? " checked" : ""}${has || no ? " disabled" : ""}><span>${esc(t.role)}<small>${esc(detail(t))}</small><small>${esc(words(t.effect))}</small>${has || !s.own ? "" : `<small>${esc(ownLine(s))}</small>`}</span>${no ? `<em>${T("줄 수 없음", "Not allowed")}</em>` : has ? `<em class="ok">${T("이미 있음", "Already there")}</em>` : ""}</label>`;
+    }).join("")}</div>${pimHint(states)}${states.some(barred) ? `<p>${T("줄 수 없는 권한은 아래 명령을 그 범위의 소유자에게 보내세요.", "For a permission that you cannot give, send the command below to an Owner of that scope.")}</p><pre>${esc(states.filter(barred).map(s => s.target.command).join("\n"))}</pre><button type="button" class="ls-copy" data-act="copyNext">${T("복사", "Copy")}</button>` : ""}`;
   }
-  const changes = s => s.missing.length > 0;
-  const wrong = chosen => (chosen.some(changes) ? "" : one ? T("Azure에 이미 있는 권한입니다. 바꿀 것이 없습니다. 화면에는 다음 수집 뒤에 반영됩니다.", "Azure has this permission already. There is nothing to change. The screen follows after the next reading.") : T("줄 권한을 고르세요.", "Pick a permission."));
+  const changes = s => s.missing.length > 0 && !barred(s);
+  const wrong = chosen => (chosen.some(changes) ? "" : one && chosen.some(barred) ? T(`본인의 역할(${chosen[0].own.name})로는 이 범위에서 권한을 줄 수 없습니다. `, `Your role (${chosen[0].own.name}) does not allow giving permissions on this scope. `) + (chosen[0].own.later ? T(`Azure의 PIM에서 ${chosen[0].own.later} 역할을 켠 뒤 다시 확인하세요.`, `Switch on the role ${chosen[0].own.later} in PIM in Azure and check again.`) : T("아래 명령을 그 범위의 소유자에게 보내세요.", "Send the command below to an Owner of that scope.")) : one ? T("Azure에 이미 있는 권한입니다. 바꿀 것이 없습니다. 화면에는 다음 수집 뒤에 반영됩니다.", "Azure has this permission already. There is nothing to change. The screen follows after the next reading.") : T("줄 권한을 고르세요.", "Pick a permission."));
   const review = chosen => `<div class="ls-card">${chosen.filter(changes).map(({ target: t }) => `<div class="ls-line"><span>${esc(t.role)}<small>${esc(detail(t))}</small></span><em>${T("없음 → 있음", "Missing → Given")}</em></div>`).join("")}</div>
     <dl class="ls-facts" style="margin-top:16px">
     ${line(T("지금 안 되는 일", "What does not work now"), esc([...new Set(chosen.map(s => words(s.target.effect)))].join(" ")))}
+    ${chosen.some(s => s.own) ? line(T("내 역할", "My role"), esc([...new Set(chosen.map(s => s.own?.name).filter(Boolean))].join(", "))) : ""}
     ${line(T("그대로 두는 것", "Not touched"), T("다른 계정과 다른 권한.", "Other accounts and other permissions."))}</dl>`;
 
   return {

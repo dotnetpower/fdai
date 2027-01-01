@@ -1,8 +1,8 @@
 // Copyright (c) 2026 FDAI contributors
 // SPDX-License-Identifier: BUSL-1.1
 
-// Real-browser check of the drawing of a connection under an answer: every step in words, the blocked one in
-// sight, both languages and a phone. All data here is invented.
+// Real-browser check of the drawing of a connection and of the weighed causes under an answer: every step and every
+// verdict in words, the blocked one in sight, both languages and a phone. All data here is invented.
 //
 // Run: node console_rs/tests/chat_connection_path_browser.check.cjs [folder for pictures]. Exit codes: 0 = passed, 1 = failed.
 const assert = require("node:assert/strict");
@@ -25,6 +25,14 @@ const SURFACE = {
     steps: [step("전원", "Power", "open", "vm-web-in-a-group-with-a-very-long-name-0001"), step("나가는 규칙", "Rules on the way out", "open", "nsg-web · AllowVnetOutBound"), step("네트워크 연결(피어링)", "Peering", "open"),
       step("방화벽 자체 규칙", "Rules of the firewall", "unknown"), step("들어오는 규칙", "Rules on the way in", "blocked", "nsg-data · deny-everything-from-the-web"), step("DNS 이름", "DNS name", "open")],
   },
+};
+
+const CAUSES = {
+  schema_version: "fdai-ag-ui-v1", surface_id: "causes", kind: "cause_candidates", title_ko: "원인 후보 3개", title_en: "3 possible causes",
+  subtitle_ko: "맞음 1 · 아님 1 · 모름 1", subtitle_en: "Confirmed 1 · Ruled out 1 · Not known 1",
+  payload: { causes: [
+    { cause: "psql-orders refuses vm-web", verdict: "yes", because: "nsg-data-with-a-very-long-name-that-must-wrap-somewhere denies TCP 5432 since 05:10." },
+    { cause: "psql-orders", verdict: "no", because: "CPU 12%, 30 of 400 connections." }, { cause: "DNS", verdict: "unknown", because: "-" }] },
 };
 
 async function check(browser, [lang, theme, width]) {
@@ -50,6 +58,10 @@ async function check(browser, [lang, theme, width]) {
   assert.equal(await page.locator(".ed-way-step.is-after").count(), 2, "what lies behind the block is set apart");
   if (lang === "en") assert.doesNotMatch(await page.locator(".ed-agui-card").textContent(), /[가-힣]/);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll(".ed-way-step")].every((row) => row.scrollWidth <= row.clientWidth)), "nothing is cut off");
+  await page.evaluate((surface) => document.getElementById("inner").append(window.fdaiAgUiRenderer.renderDock([surface])), CAUSES);
+  const verdicts = await page.locator(".ed-cause .ed-way-word").allTextContents();
+  assert.deepEqual(verdicts, lang === "ko" ? ["맞음", "아님", "모름"] : ["Confirmed", "Ruled out", "Not known"]);
+  assert.ok(await page.evaluate(() => [...document.querySelectorAll(".ed-cause")].every((row) => row.scrollWidth <= row.clientWidth)), "no cause is cut off");
   if (PICTURES) await page.screenshot({ path: path.join(PICTURES, `way-${lang}-${theme}-${width}.png`) });
   assert.deepEqual(errors, []);
   await page.close();

@@ -675,8 +675,8 @@ impl DbHandle {
         }))
     }
 
-    /// The model calls of one chat answer: `(stage, model, input tokens, output tokens)`. The price is
-    /// not known here, so the cost stays empty.
+    /// The model calls of one chat answer: `(stage, model, input tokens, output tokens)`. The cost is an
+    /// estimate from the list prices and stays empty for a model without one.
     pub(crate) async fn insert_chat_llm_usage(
         &self,
         correlation_id: &str,
@@ -691,8 +691,9 @@ impl DbHandle {
         let rows: Vec<String> = calls
             .iter()
             .map(|(stage, model, input, output)| {
+                let cost = crate::repos::chat::usage::known_cost_usd(model, *input, *output).map_or_else(|| String::from("NULL"), |usd| format!("{usd:.8}"));
                 format!(
-                    "(now(), {}, {}, {}, {}, 'enforce', {input}, {output}, 'operator_chat')",
+                    "(now(), {}, {}, {}, {}, 'enforce', {input}, {output}, 'operator_chat', {cost}, 'USD')",
                     pg_quote_literal(correlation_id),
                     pg_quote_literal(stage),
                     pg_quote_literal(model),
@@ -703,7 +704,7 @@ impl DbHandle {
         // fdai-ignore: fdai-ql/rust-sql-unquoted-value reason=each row holds quoted literals and two numbers
         let sql = format!(
             "INSERT INTO llm_invocation (occurred_at, correlation_id, capability_id, model_key, tier, mode, \
-             prompt_tokens, completion_tokens, usage_scope) VALUES {} ON CONFLICT DO NOTHING",
+             prompt_tokens, completion_tokens, usage_scope, cost, currency) VALUES {} ON CONFLICT DO NOTHING",
             rows.join(", ")
         );
         tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, &sql))
@@ -922,7 +923,8 @@ impl DbHandle {
             || key.starts_with("runtime:entra-log-analysis:")
             || key.starts_with("runtime:evidence:site-login-captures:")
             || key.starts_with("runtime:gpu-observation:driver:")
-            || key.starts_with("runtime:gpu-probe-audit:");
+            || key.starts_with("runtime:gpu-probe-audit:")
+            || key == "runtime:regular-job-record:v1";
         if !valid_prefix
             || key.len() > 200
             || key.chars().any(|c| c.is_control() || c.is_whitespace())

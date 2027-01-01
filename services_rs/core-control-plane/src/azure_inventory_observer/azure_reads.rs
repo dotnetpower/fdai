@@ -22,6 +22,8 @@ pub(super) mod cluster;
 mod free_query;
 mod moments;
 mod path;
+mod refused;
+mod service;
 
 const DEADLINE: Duration = Duration::from_secs(22);
 /// Characters of one result.
@@ -74,6 +76,8 @@ struct Found {
     /// Measured values over time, and the steps of a connection, which only the drawing under the answer needs.
     series: Vec<Value>,
     way: Value,
+    /// The same values as in the lines, for a program that compares them by itself.
+    values: Vec<Value>,
 }
 
 impl Found {
@@ -907,6 +911,7 @@ impl Reader<'_> {
                 "releases" => self.releases(read).await,
                 "before_after" => self.before_after(read).await,
                 "boot" => self.boot(read).await,
+                "service" => self.service(read).await,
                 "access" => self.access(&strings(read, "roles")).await,
                 "health" => self.health().await,
                 "expiry" => self.expiry().await,
@@ -920,7 +925,7 @@ impl Reader<'_> {
         match found {
             Ok(found) => json!({
                 "title": read["title"], "kind": read["kind"], "ok": true, "lines": found.lines, "total": found.total,
-                "note": found.notes.join("; "), "series": found.series, "way": found.way, "ms": ms,
+                "note": found.notes.join("; "), "series": found.series, "way": found.way, "values": found.values, "ms": ms,
             }),
             Err(why) => {
                 let why = tokio::time::timeout(Duration::from_secs(4), self.helped(read, why.clone())).await.unwrap_or(why);

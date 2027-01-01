@@ -69,6 +69,8 @@ pub(super) struct PlannedEvidence {
     pub(super) points: Vec<String>,
     /// The points that pass the check of an answer. They stand in for it when the model writes none.
     pub(super) sound_points: Vec<String>,
+    /// The causes that were weighed, each with its verdict and the reason.
+    pub(super) causes: Vec<Value>,
     /// The screens that this console has, by the names and paths of its menu.
     pub(super) screens: String,
     /// The subscription or resource group that the records and the look into Azure hold.
@@ -171,6 +173,7 @@ async fn fetch_plan(
         access: AccessNeeds::default(),
         points: Vec::new(),
         sound_points: Vec::new(),
+        causes: Vec::new(),
         screens: String::new(),
         scope: chat_scope::AppliedScope::default(),
         asked_plan: v.get("plan").cloned(),
@@ -360,6 +363,20 @@ pub(super) async fn plan_and_read(
     principal: Option<&Value>,
     progress: Option<&tokio::sync::mpsc::Sender<Event>>,
 ) -> Option<PlannedEvidence> {
+    let (planned, refused) = crate::directory_search::with_refusals(plan_and_read_all(state, auth, req, history, principal, progress)).await;
+    let mut planned = planned?;
+    entra_rights::add(state, &req.raw_prompt, &mut planned, &refused, asked_in_english(req)).await;
+    Some(planned)
+}
+
+async fn plan_and_read_all(
+    state: &AppState,
+    auth: &SafeAuthHeaders,
+    req: &ParsedStreamRequest,
+    history: &[Value],
+    principal: Option<&Value>,
+    progress: Option<&tokio::sync::mpsc::Sender<Event>>,
+) -> Option<PlannedEvidence> {
     let catalog = evidence_plan_catalog(&state.db).await?;
     let picked = asked_resources::known(state, &req.asked_resources, &catalog).await;
     let (turns, screen) = (recent_turns(history), screen_of(req) + &asked_resources::for_plan(&picked));
@@ -469,6 +486,12 @@ pub(super) async fn plan_and_read(
         }
         found
     });
+    let change_rights = change_judgment::missing_rights(judged.as_ref());
+    if !change_rights.is_empty() {
+        let needs = crate::domains::settings::access_needs_for_chat(state, change_rights);
+        let missing = tokio::time::timeout(azure_investigation::RIGHTS_DEADLINE, needs).await.unwrap_or_default();
+        planned.access.missing.extend(missing);
+    }
     // Only what the inventory does not know is worth a look into Azure, which takes a minute or more.
     let is_unknown = protection.as_ref().is_some_and(|p| p.is_read && !p.not_found.is_empty() && p.servers.is_empty() && p.firewalls.is_empty());
     let firewall_order = protection.filter(|_| firewall_order);
@@ -535,7 +558,7 @@ pub(super) async fn plan_and_read(
         planned.plan.live = false;
     } else if only_outside {
         planned.plan.live = false;
-    } else if is_unknown || firewall_order.is_none() && left_open && !no_resource {
+    } else if is_unknown || firewall_order.is_none() && left_open && !no_resource || planned.plan.intent == "answer" && saved_queries::of_question(state, &req.raw_prompt).await.1 {
         planned.plan.live = true;
     } else if firewall_order.is_none() && (left_open || may_lack_something(&planned.plan)) {
         planned.plan.live = records_lack_the_answer(state, auth, req, &turns, &mut planned).await.unwrap_or(left_open);
@@ -828,6 +851,7 @@ impl PlannedEvidence {
             access: AccessNeeds::default(),
             points: Vec::new(),
             sound_points: Vec::new(),
+        causes: Vec::new(),
             screens: String::new(),
             scope: chat_scope::AppliedScope::default(),
             asked_plan: None,
@@ -1128,6 +1152,7 @@ pub(super) fn records_step(planned: &PlannedEvidence, english: bool) -> Value {
         .map(|r| {
             json!({
                 "stage": r.source,
+                "log_query": r.log_query,
                 "title": result_label(r, english),
                 "row_count": r.total,
                 "summary": match r.total {
@@ -1530,6 +1555,7 @@ mod tests {
             access: AccessNeeds::default(),
             points: Vec::new(),
             sound_points: Vec::new(),
+        causes: Vec::new(),
             screens: String::new(),
             scope: chat_scope::AppliedScope::default(),
             asked_plan: None,

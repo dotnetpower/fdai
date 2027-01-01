@@ -650,6 +650,10 @@
         const data = await resp.json();
         if (ctrl.signal.aborted) return;
         const rawItems = Array.isArray(data?.sessions) ? data.sessions : [];
+        // The server stores a new conversation with its first finished answer.
+        (window.fdaiAnswerReady?.writing() || []).filter((one) => !rawItems.some((item) => String(item.id) === one.id)).forEach((one) => {
+          rawItems.push({ id: one.id, title: one.question, display_title: one.question, record_kind: "user_session", updated_at: new Date(one.at).toISOString(), turn_count: 0 });
+        });
         const pendingId = state.pendingDelete ? state.pendingDelete.id : "";
         const qLower = state.searchQuery.toLowerCase();
         const filtered = sortSessionsConsistent(
@@ -676,7 +680,7 @@
           }),
         );
         const sig = JSON.stringify(
-          filtered.map((s) => [s.id, s.display_title || s.title, s.updated_at, s.turn_count, s.id === state.activeSessionId, isSessionPinned(s.id)]),
+          filtered.map((s) => [s.id, s.display_title || s.title, s.updated_at, s.turn_count, s.id === state.activeSessionId, isSessionPinned(s.id), window.fdaiAnswerReady?.stateOf(s.id)]),
         );
         state.sessions = filtered;
         state.sessionsError = false;
@@ -743,6 +747,13 @@
         : "";
       const fullMetaTip = (pinned ? chatT("고정 · ", "Pinned · ") : "") + timeLabel + turnText;
       meta.setAttribute("data-ut-tip", fullMetaTip);
+      const answerState = window.fdaiAnswerReady?.stateOf(id);
+      if (answerState) {
+        const isWriting = answerState === "writing";
+        const mark = el("span", "cd-session-state" + (isWriting ? " is-writing" : ""), isWriting ? chatT("작성 중", "Writing") : chatT("새 답변", "New answer"));
+        mark.setAttribute("data-i18n-skip", "");
+        meta.appendChild(mark);
+      }
       if (pinned) meta.appendChild(document.createTextNode(chatT("고정 · ", "Pinned · ")));
       const timeSpan = el("span", "cd-session-time", rawTs ? shortSessionTime(rawTs) : timeLabel);
       if (rawTs && typeof rawTs === "string") {
@@ -1083,6 +1094,13 @@
         const data = await resp.json();
         if (ctrl.signal.aborted || myLoadSeq !== state.sessionLoadSeq) return;
         const turns = Array.isArray(data?.turns) ? data.turns : [];
+        window.fdaiAnswerReady?.seen(id);
+        const unfinished = (window.fdaiAnswerReady?.writing() || []).find((one) => one.id === id);
+        if (!turns.length && unfinished) {
+          if (turnsContainerEl) turnsContainerEl.replaceChildren(unfinishedTurn(unfinished.question));
+          syncThreadNotice(0);
+          return;
+        }
         if (!turns.length) {
           if (turnsContainerEl) turnsContainerEl.textContent = "";
           syncThreadNotice(0);
@@ -1117,6 +1135,7 @@
               }
             }
           });
+          if (unfinished) frag.appendChild(unfinishedTurn(unfinished.question));
           turnsContainerEl.replaceChildren(frag);
           annotateTurnButtons();
         }
@@ -1158,6 +1177,32 @@
         if (state.sessionTurnsAbort === ctrl) state.sessionTurnsAbort = null;
       }
     }
+
+    /* The question of an answer that is still being written. The page shows the answer once it is stored. */
+    function unfinishedTurn(question) {
+      const box = el("div", "cd-unfinished");
+      box.setAttribute("data-unfinished", "");
+      box.setAttribute("data-i18n-skip", "");
+      const asked = el("div", "chat-turn-user");
+      asked.appendChild(el("div", "chat-bubble-user", question));
+      const note = el("p", "ed-turn-note", chatT("답변을 쓰고 있습니다. 끝나면 여기에 나타납니다.", "The answer is being written. It appears here when it is ready."));
+      note.setAttribute("role", "status");
+      box.append(asked, note);
+      return box;
+    }
+
+    let answerStates = "";
+    window.addEventListener("fdai:answers", () => {
+      const now = JSON.stringify([window.fdaiAnswerReady.writing().map((one) => one.id), state.sessions.map((s) => window.fdaiAnswerReady.stateOf(s.id))]);
+      if (now === answerStates) return;
+      answerStates = now;
+      const active = state.activeSessionId;
+      if (!state.streaming && document.querySelector("[data-unfinished]") && window.fdaiAnswerReady.stateOf(active) !== "writing") {
+        const open = state.sessions.find((s) => String(s.id) === String(active));
+        if (open) selectLiveSession(open, { fromHistory: true });
+      }
+      loadSessions(false);
+    });
 
     function resetInspectorEvidence() {
       state.lastEvidence = null;

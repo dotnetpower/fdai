@@ -518,6 +518,19 @@
       if (sec < 1) return opsTx("1초 미만", "Under 1 s");
       return sec < 60 ? opsTx(`${sec}초`, `${sec} s`) : opsTx(`${Math.floor(sec / 60)}분 ${sec % 60}초`, `${Math.floor(sec / 60)} min ${sec % 60} s`);
     };
+    /** Success rate of the last 30 days. It counts the runs that FDAI saw, which is at most one a minute. */
+    function jobRecord(r) {
+      const seen = r.record;
+      if (!seen) return [];
+      const all = seen.ok + seen.partial + seen.failed;
+      // A single failure among many runs must not round up to 100%.
+      const rate = Math.floor((seen.ok / all) * 1000) / 10;
+      const since = Date.now() - Date.parse(seen.since) > 28 * 86400000 ? opsTx("최근 30일", "Last 30 days") : opsTx(`${taskNumber(Math.max(1, Math.ceil((Date.now() - Date.parse(seen.since)) / 86400000)))}일간`, `Last ${Math.max(1, Math.ceil((Date.now() - Date.parse(seen.since)) / 86400000))} d`);
+      return [
+        [opsTx("성공률", "Success rate"), opsTx(`${rate}% (${since} ${taskNumber(all)}회 중 실패 ${taskNumber(seen.failed)}회, 일부 완료 ${taskNumber(seen.partial)}회)`, `${rate}% (${since}: ${taskNumber(all)} runs, ${taskNumber(seen.failed)} failed, ${taskNumber(seen.partial)} partly done)`)],
+        [opsTx("마지막 실패", "Last failure"), seen.last_failure ? taskWhen(taskMs(seen.last_failure)) : opsTx("없음", "None")],
+      ];
+    }
     const jobFacts = (row) => [
       [opsTx("마지막 실행", "Last run"), taskWhen(row.ms), opsTx("아직 실행하지 않았습니다", "It has not run yet")],
       jobTook(row.took) ? [opsTx("걸린 시간", "Time taken"), jobTook(row.took)] : null,
@@ -566,6 +579,7 @@
         ],
         facts: [
           ...jobFacts(row),
+          ...jobRecord(r),
           row.every ? [opsTx("보통 실행하는 간격", "Usual interval"), jobEvery(row.every)] : null,
           row.planned ? [opsTx("일정", "Schedule"), r.cron_expression || r.schedule_kind] : null,
           r.owner_agent ? [opsTx("담당 에이전트", "Agent"), opsTx(hActor(r.owner_agent), opsEnOf(hActor(r.owner_agent)))] : null,

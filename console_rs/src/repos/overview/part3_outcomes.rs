@@ -841,9 +841,11 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
     );
 
     let scopes_sql = format!(
-        "SELECT COALESCE(usage_scope, 'unknown'), count(*), \
+        "SELECT CASE WHEN q.value->>'session_id' LIKE 'check-%' OR correlation_id LIKE 'check-%' THEN 'regular_check' \
+             WHEN q.value->>'session_id' LIKE 'investigation-%' THEN 'background_investigation' \
+             ELSE COALESCE(usage_scope, 'unknown') END, count(*), \
          COALESCE(SUM(prompt_tokens + completion_tokens), 0), SUM(cost)::text, count(cost) \
-         FROM llm_invocation \
+         FROM llm_invocation LEFT JOIN state_kv q ON usage_scope = 'operator_chat' AND q.key = 'chat:question:' || correlation_id \
          WHERE occurred_at >= NOW() - CAST({q_iv} AS interval) \
          GROUP BY 1 ORDER BY count(*) DESC LIMIT 50"
     );

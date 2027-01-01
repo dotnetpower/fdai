@@ -19,6 +19,10 @@ pub(super) const NAME: &str = "fdai-access";
 pub(super) const API: &str = "2022-04-01";
 const ENV: &str = "FDAI_PENDING_ACCESS_B64";
 const SUFFIX: &str = "/providers/Microsoft.Authorization/roleAssignments";
+/// What the person who signs in may do on a scope, and which roles they can switch on for a time there. Both only read.
+const OWN_RIGHTS: &str = "/providers/Microsoft.Authorization/permissions";
+const OWN_ELIGIBLE: &str = "/providers/Microsoft.Authorization/roleEligibilityScheduleInstances";
+const OWN_ELIGIBLE_QUERY: &str = "api-version=2020-10-01&$filter=asTarget()";
 const DESCRIPTION: &str = "FDAI Console";
 const MAX_ROWS: usize = 300;
 /// Purpose and reason of a permission that a question in the chat needed.
@@ -49,6 +53,33 @@ const ROLES: [(&str, &str); 19] = [
     ("Azure Kubernetes Service RBAC Reader", "7f6c6a51-bcf8-42ba-9220-52d62157d7db"),
     ("Key Vault Reader", "21090545-7ca7-4776-b22c-e363652d74d2"),
 ];
+
+/// The roles with which the identity that carries out approved changes can change one kind of resource. They are
+/// offered only for that identity, only on the one resource of an order, and only when Azure would refuse it.
+const CHANGE_ROLES: [(&str, &str); 10] = [
+    ("Tag Contributor", "4a9ae827-6dc8-4573-8ac7-8239d42aa03f"),
+    ("Disk Snapshot Contributor", "7efff54f-a5b4-42b5-a1c5-5411624893ce"),
+    ("Virtual Machine Contributor", "9980e02c-c2be-4d73-94e8-173b1dc7cf3c"),
+    ("Network Contributor", "4d97b98b-1d4f-4787-a291-c67834d212e7"),
+    ("Storage Account Contributor", "17d1049b-9a84-46fb-8f53-869881c3d3ab"),
+    ("Key Vault Contributor", "f25e0fa2-a7c8-4377-a976-54943a77a395"),
+    ("Website Contributor", "de139f84-1756-47ae-9be6-808fbbe84772"),
+    ("SQL DB Contributor", "9b7fa17d-e63e-47b0-bb0a-15c516ac86ec"),
+    ("Log Analytics Contributor", "92aaf0da-9dab-42b6-94a3-d43ce8d16293"),
+    ("Container Apps Contributor", "358470bc-b998-42bd-ab17-a7e34c199c0f"),
+];
+/// The parts of FDAI that carry out approved changes, by their names in `azure-identity-manifest.json`.
+const CHANGERS: [&str; 6] = ["isolated-executor", "core-executor", "devgw-executor", "vertical-change", "vertical-resilience", "vertical-finops"];
+
+/// A role that is asked for. One that changes resources counts only for a change, at one resource.
+fn asked_role(one: &Value) -> Option<&'static str> {
+    let name = one["role"].as_str().unwrap_or_default();
+    if one["for_change"] != true {
+        return role_id(name);
+    }
+    let at_resource = one["scope"].as_str().is_some_and(|scope| scope.split('/').count() >= 9);
+    CHANGE_ROLES.iter().find(|(role, _)| at_resource && role.eq_ignore_ascii_case(name.trim())).map(|(_, id)| *id)
+}
 
 fn role_id(name: &str) -> Option<&'static str> {
     ROLES.iter().find(|(role, _)| role.eq_ignore_ascii_case(name.trim())).map(|(_, id)| *id)
@@ -110,6 +141,9 @@ fn assignment_name(principal: &str, role: &str, scope: &str) -> String {
 
 /// What does not work without a permission.
 fn effect(purpose: &str, role: &str, component: &str) -> (&'static str, &'static str) {
+    if CHANGERS.contains(&component) && matches!(purpose, ASKED | "taken") && CHANGE_ROLES.iter().any(|(known, _)| *known == role) {
+        return ("승인해도 FDAI가 이 리소스를 변경하지 못합니다.", "FDAI cannot change this resource, even after an approval.");
+    }
     match (purpose, role) {
         (ASKED | "taken", "Azure Kubernetes Service Cluster User Role") => ("채팅이 이 AKS 클러스터 안을 읽지 못합니다.", "The chat cannot look inside this AKS cluster."),
         (ASKED | "taken", "Azure Kubernetes Service RBAC Reader") => ("채팅이 이 클러스터의 파드, 이벤트, 로그를 읽지 못합니다.", "The chat cannot read the pods, events and logs of this cluster."),
@@ -235,7 +269,8 @@ impl Known<'_> {
 
 #[allow(clippy::too_many_arguments)]
 fn grant_row(known: &Known<'_>, reason: &str, component: &str, name: &str, principals: &[&str], role: &str, scope: &str, purpose: &str) -> Option<Value> {
-    let role = ROLES.iter().find(|(known, _)| known.eq_ignore_ascii_case(role))?;
+    let all = ROLES.iter().chain(CHANGE_ROLES.iter().filter(|_| CHANGERS.contains(&component)));
+    let role = all.into_iter().find(|(known, _)| known.eq_ignore_ascii_case(role))?;
     if !is_scope(scope) || !principals.iter().all(|p| is_uuid(p)) {
         return None;
     }
@@ -254,6 +289,7 @@ fn grant_row(known: &Known<'_>, reason: &str, component: &str, name: &str, princ
         "path": key, "key": key, "change": "grant", "reason": reason, "component": component, "name": name,
         "role": role.0, "role_id": role.1, "scope": scope, "effect": pair(effect(purpose, role.0, component)),
         "parts": missing.iter().map(|p| grant_part(p, role.1, scope)).collect::<Vec<_>>(),
+        "own_rights": format!("{scope}{OWN_RIGHTS}"), "own_eligible": format!("{scope}{OWN_ELIGIBLE}"), "own_eligible_query": OWN_ELIGIBLE_QUERY,
         "command": command.join("\n")
     }))
 }
@@ -541,7 +577,10 @@ pub(super) fn add_asked(out: &mut Access, snapshot: &LiveRbacSnapshot, design: &
     for one in asked {
         let text = |key: &str| one[key].as_str().unwrap_or_default();
         let (principal, role, scope) = (text("principal"), text("role"), text("scope"));
-        let (Some(id), Some((name, component))) = (role_id(role), own_account(principal, snapshot, design)) else { continue };
+        let (Some(id), Some((name, component))) = (asked_role(one), own_account(principal, snapshot, design)) else { continue };
+        if one["for_change"] == true && !CHANGERS.contains(&component) {
+            continue;
+        }
         let mut steps = steps.clone();
         let key = part_key(principal, id, scope);
         let refused_later = |s: &Value| s["state"] == "granted" && s["at_ms"].as_u64().unwrap_or(0) + SETTLES_AFTER_MS < one["at_ms"].as_u64().unwrap_or(0);
@@ -569,11 +608,12 @@ pub(super) fn need_for_chat(one: &Value, plan: &Access, snapshot: &LiveRbacSnaps
             "is_person": one["is_person"], "lendable": one["lendable"], "settling": false, "only_lent": true,
             "effect": pair(match role {
                 "Virtual Machine Contributor" => ("VM이 켜질 때 남긴 마지막 기록을 읽습니다", "Reads the last record that the VM wrote while it started"),
+                "Website Contributor" => ("운영과 스테이징에서 서로 다른 앱 설정의 이름을 읽습니다. 값은 보여 주지 않습니다", "Reads the names of the app settings that differ between production and a slot. No value is shown"),
                 _ => ("Azure가 직접 확인한 네트워크 상태와 이유를 읽습니다", "Reads the network state that Azure itself checked, with the reason")
             })
         }));
     }
-    let id = role_id(role)?;
+    let id = asked_role(one)?;
     if !is_scope(scope) || !is_uuid(principal) {
         return None;
     }
@@ -581,7 +621,7 @@ pub(super) fn need_for_chat(one: &Value, plan: &Access, snapshot: &LiveRbacSnaps
     let row = plan.grants.iter().find(|g| g["parts"].as_array().into_iter().flatten().any(|p| p["path"].as_str().is_some_and(|p| p.eq_ignore_ascii_case(&path))));
     let own = own_account(principal, snapshot, design);
     Some(json!({
-        "key": row.map(|r| &r["key"]), "role": role, "scope": scope, "place": place_name(scope, names), "effect": pair(effect(ASKED, role, "core")),
+        "key": row.map(|r| &r["key"]), "role": role, "scope": scope, "place": place_name(scope, names), "effect": pair(effect(ASKED, role, if one["for_change"] == true { CHANGERS[0] } else { "core" })), "for_change": one["for_change"] == true,
         "account": own.map(|(name, _)| name), "is_person": one["is_person"], "lendable": one["lendable"],
         // An identity of FDAI without a row has the role already: Azure needs some minutes to apply it.
         "settling": row.is_none() && own.is_some(),
@@ -597,6 +637,12 @@ pub(super) fn pending_setting() -> String {
 pub(super) fn allowed(targets: &[Value], method: &str, path: &str, query: &str, body: &Value) -> Option<String> {
     let own = format!("api-version={API}");
     targets.iter().find_map(|t| {
+        if method == "GET" && t["own_rights"] == path {
+            return Some(own.clone());
+        }
+        if method == "GET" && t["own_eligible"] == path && t["own_eligible_query"] == query {
+            return Some(query.to_string());
+        }
         t["parts"].as_array()?.iter().find_map(|part| {
             if part["path"] == path {
                 let ok = match method {
@@ -733,6 +779,25 @@ mod tests {
         assert!(offer(&[verdict.clone()], &Map::new()).grants.is_empty());
         let shown = need(&verdict, &plan).unwrap();
         assert!(shown["key"].is_null() && shown.get("command").is_none() && shown["settling"] == false && shown["lendable"] == true && shown["only_lent"] == true);
+
+        // The identity that carries out changes gets such a role for the one resource of an order, and no other identity does.
+        let change = |principal: &str, role: &str, scope: &str| json!({ "principal": principal, "role": role, "scope": scope, "at_ms": 1, "for_change": true });
+        let executor = json!({ "identities": [{ "entry_id": "isolated-executor", "observed_instances": [{ "principal_id": CONSOLE, "name": "id-executor" }] }] });
+        let vm = format!("{SUB}/resourceGroups/rg-a/providers/Microsoft.Compute/virtualMachines/vm-a");
+        let give = |one: Value| {
+            let mut out = Access::default();
+            add_asked(&mut out, &snapshot, &executor, &Map::new(), &[one]);
+            out
+        };
+        let role = "Virtual Machine Contributor";
+        let offered = give(change(CONSOLE, role, &vm));
+        let shown = need_for_chat(&change(CONSOLE, role, &vm), &offered, &snapshot, &executor, &Value::Null).unwrap();
+        assert_eq!((&shown["key"], &shown["for_change"], offered.grants[0]["role"].as_str()), (&offered.grants[0]["key"], &json!(true), Some(role)));
+        let mut read = change(CONSOLE, role, &vm);
+        read["for_change"] = json!(false);
+        for refused in [read, change(AGENT, role, &vm), change(CONSOLE, "Contributor", &vm), change(CONSOLE, "User Access Administrator", &vm), change(CONSOLE, role, &format!("{SUB}/resourceGroups/rg-a"))] {
+            assert!(give(refused.clone()).grants.is_empty(), "{refused}");
+        }
 
         // Azure needs some minutes after it was given. A refusal much later means that it is gone.
         let done = described(&plan.targets(), &Value::Null, &[plan.grants[0]["key"].as_str().unwrap()]).unwrap();
@@ -877,6 +942,12 @@ mod tests {
         assert!(is_uuid(path.rsplit('/').next().unwrap()));
         assert_eq!(allowed(&targets, "PUT", path, "", body).as_deref(), Some("api-version=2022-04-01"));
         assert_eq!(allowed(&targets, "GET", list, query, &Value::Null).as_deref(), Some(query));
+        // The rights of the person who signs in are only read.
+        let (own, later) = (format!("{SUB}{OWN_RIGHTS}"), format!("{SUB}{OWN_ELIGIBLE}"));
+        assert_eq!(allowed(&targets, "GET", &own, "", &Value::Null).as_deref(), Some("api-version=2022-04-01"));
+        assert_eq!(allowed(&targets, "GET", &later, OWN_ELIGIBLE_QUERY, &Value::Null).as_deref(), Some(OWN_ELIGIBLE_QUERY));
+        assert_eq!(allowed(&targets, "GET", &later, "", &Value::Null), None);
+        assert_eq!(allowed(&targets, "PUT", &own, "", &Value::Null), None);
         let mut owner = body.clone();
         owner["properties"]["roleDefinitionId"] = json!("/providers/Microsoft.Authorization/roleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635");
         let mut other = body.clone();

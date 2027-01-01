@@ -213,6 +213,7 @@ use part8_deployment_identities::{
 };
 #[allow(unused_imports)]
 use part10_discovery_readiness::api_settings_discovery_readiness;
+pub(crate) use part10_discovery_readiness::graph_grant_command;
 
 #[cfg(test)]
 mod tests;

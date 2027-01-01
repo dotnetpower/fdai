@@ -36,7 +36,8 @@ window.ask = (message) => window.fdaiChatEngine.streamTurn({ message, transcript
 async function open(browser, { lang = "ko", theme = "light", width = 1000, insights, login = "good", app = true }) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1 });
   await context.addInitScript((value) => { try { localStorage.setItem("fdai.locale", value); } catch (_e) { /* not this page */ } }, lang);
-  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: HOME });
+  // The scenarios run side by side and share one clipboard, so each page keeps its own copy.
+  await context.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied = text; } } }));
   context.setDefaultTimeout(10000);
   const asked = [], errors = [];
   context.on("page", (page) => page.on("pageerror", (error) => errors.push(String(error))));
@@ -108,7 +109,7 @@ const SCENARIOS = {
     assert.deepEqual(await on.page.evaluate(() => window.opened), ["k1"]);
     await on.card.getByRole("button", { name: "Copy the command" }).click();
     await on.card.getByText("The command is copied", { exact: false }).waitFor();
-    assert.match(await on.page.evaluate(() => navigator.clipboard.readText()), /--role other$/);
+    assert.match(await on.page.evaluate(() => window.copied), /--role other$/);
     const other = await on.context.newPage();
     await other.goto(HOME);
     await other.evaluate(() => new BroadcastChannel("fdai-log-setup").postMessage({ item: "access", phase: "applied" }));
@@ -125,6 +126,34 @@ const SCENARIOS = {
       assert.deepEqual(await on.card.getByRole("button").allTextContents(), [lang === "ko" ? "이번 한 번만 내 권한으로 읽기" : "Read once with my rights"]);
       assert.match(await on.card.textContent(), lang === "ko" ? /FDAI에 주지 않습니다/ : /FDAI does not get it/);
       if (lang === "en") assert.doesNotMatch(await on.card.textContent(), /[가-힣]/);
+      assert.ok(await on.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing is cut off");
+      assert.deepEqual(on.errors, []);
+    }
+  },
+  async "the right for a change is offered for one target and does not replace the approval"(browser) {
+    const change = need({ lendable: false, for_change: true, role: "Virtual Machine Contributor", account: "id-fdai-executor", place: { ko: "vm-1", en: "vm-1" }, effect: { ko: "승인해도 FDAI가 이 리소스를 변경하지 못합니다.", en: "FDAI cannot change this resource, even after an approval." } });
+    for (const [lang, width] of [["ko", 390], ["en", 1000]]) {
+      const on = await open(browser, { lang, width, insights: [{ access_needs: [change] }] });
+      await on.shot(`change-${lang}`);
+      assert.match(await on.card.textContent(), lang === "ko" ? /변경을 실행할 권한이 없습니다[\s\S]*승인을 거쳐야/ : /still needs its approval/);
+      if (lang === "en") assert.doesNotMatch(await on.card.textContent(), /[가-힣]/);
+      await on.card.getByRole("button").click();
+      assert.deepEqual(await on.page.evaluate(() => window.opened), ["k1"]);
+      assert.ok(await on.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing is cut off");
+      assert.deepEqual(on.errors, []);
+    }
+  },
+  async "a missing read permission of Entra shows its command for an Entra administrator"(browser) {
+    const entra = need({ key: null, entra: true, lendable: false, role: "User.ReadBasic.All, Application.Read.All", command: "az rest --method POST example", account: { ko: "콘솔이 쓰는 관리 ID", en: "The managed identity of the Console" },
+      place: { ko: "Entra ID (읽기만)", en: "Entra ID (read only)" }, effect: { ko: "계정 ID를 사람, 그룹, 앱 이름으로 보여 줍니다", en: "Shows the names of people, groups and apps instead of their IDs" } });
+    for (const [lang, width] of [["ko", 390], ["en", 1000]]) {
+      const on = await open(browser, { lang, width, insights: [{ access_needs: [entra] }] });
+      await on.shot(`entra-${lang}`);
+      assert.match(await on.card.textContent(), lang === "ko" ? /Entra 관리자에게 보내세요[\s\S]*콘솔이 쓰는 관리 ID/ : /The managed identity of the Console/);
+      if (lang === "en") assert.doesNotMatch(await on.card.textContent(), /[가-힣]/);
+      await on.card.getByRole("button").click();
+      await on.card.getByText(lang === "ko" ? "전역 관리자나" : "Global Administrator", { exact: false }).waitFor();
+      assert.equal(await on.page.evaluate(() => window.copied), entra.command);
       assert.ok(await on.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing is cut off");
       assert.deepEqual(on.errors, []);
     }

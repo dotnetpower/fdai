@@ -64,6 +64,8 @@
                   <button type="button" class="cd-rail-overlay-close cd-left-close-mobile" id="cdCloseLeftOverlayBtn" data-action-surface="none" aria-label="대화 목록 닫기" data-ut-title="대화 목록 닫기" data-ut-body="대화 목록을 닫고 대화로 돌아갑니다.">×</button>
                 </div>
                 <button type="button" class="rc-open" id="cdChecksBtn" data-action-surface="none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8.5" r="5.5"/><path d="M8 5.5v3l2 1.5M3 2.5 1.5 4M13 2.5 14.5 4"/></svg><span>정기 점검</span><small></small></button>
+                <button type="button" class="rc-open" id="cdQueriesBtn" data-action-surface="none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.5h8v11l-4-2.5-4 2.5z"/></svg><span>저장한 쿼리</span><small></small></button>
+                <button type="button" class="rc-open" id="cdUsageBtn" data-action-surface="none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V3.5M11.5 11V6"/></svg><span>사용량과 점수</span><small></small></button>
                 <div class="cd-rail-controls">
                   <input type="search" class="cs-input cd-rail-search" id="cdSessionSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="대화 검색 (⌘K)" aria-label="대화 검색">
                   <div class="cd-filter-pills" id="cdFilterPills" role="group" aria-label="세션 분류 필터">
@@ -104,6 +106,33 @@
                     <div class="rc-starters" id="cdChecksStarters" role="group" aria-label="새 점검"></div>
                     <p class="rc-note" id="cdChecksNote" role="status" hidden></p>
                     <div class="rc-list" id="cdChecksList"></div>
+                  </div>
+                </section>
+                <section class="rc-view" id="cdQueries" data-parts aria-labelledby="cdQueriesTitle" hidden>
+                  <div class="rc-body">
+                    <header class="rc-title">
+                      <h1 id="cdQueriesTitle" tabindex="-1">저장한 쿼리</h1>
+                      <span class="rc-actions">
+                        <button type="button" class="cs-btn" id="cdQueriesNew" data-action-surface="none">직접 추가</button>
+                        <button type="button" class="cs-btn" id="cdQueriesBack" data-action-surface="none">대화로 돌아가기</button>
+                      </span>
+                    </header>
+                    <p class="rc-lead">좋은 답을 준 로그 쿼리를 모아 두면 채팅이 비슷한 질문에 다시 씁니다. 모든 사용자가 함께 씁니다.</p>
+                    <p class="rc-note" id="cdQueriesNote" role="status" hidden></p>
+                    <div class="rc-list" id="cdQueriesList"></div>
+                  </div>
+                </section>
+                <section class="rc-view" id="cdUsage" data-parts aria-labelledby="cdUsageTitle" hidden>
+                  <div class="rc-body">
+                    <header class="rc-title">
+                      <h1 id="cdUsageTitle" tabindex="-1">사용량과 점수</h1>
+                      <span class="rc-actions">
+                        <button type="button" class="cs-btn" id="cdUsageCsv" data-action-surface="none" disabled>내보내기</button>
+                        <button type="button" class="cs-btn" id="cdUsageBack" data-action-surface="none">대화로 돌아가기</button>
+                      </span>
+                    </header>
+                    <p class="rc-lead">최근 30일에 내가 시작한 대화입니다. 점수는 평가와 답변 기록으로 정하고, 비용은 공개 가격으로 추정합니다.</p>
+                    <div class="us-content" id="cdUsageContent"></div>
                   </div>
                 </section>
                 <header class="cd-stage-header">
@@ -502,6 +531,8 @@
 /* @include: chat/scripts/02-render-inspector-context.js */
 /* @include: chat/scripts/03-refresh-health-and-context.js */
 /* @include: chat/scripts/04-regular-checks.js */
+/* @include: chat/scripts/05-saved-queries.js */
+/* @include: chat/scripts/06-usage.js */
   </script>
 </body>
 </html>

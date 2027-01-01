@@ -13,7 +13,7 @@
 use super::alert_works::{open_works_where, OpenWorks};
 use super::*;
 use crate::{directory_search::Asked, domains::chat::question_labels::alert_category_names};
-use crate::repos::chat::regular_checks::{Check, Progress};
+use crate::repos::chat::{after_changes::Compared, regular_checks::{Check, Progress}};
 use fdai_adapter_postgres::pg_quote_literal;
 use fdai_contracts::digest::sha256_hex_raw;
 use fdai_domain_core::{alert_mute::group_name, alert_words::{split_body, words_of_stored}, anti_hallucination::parse_rfc3339_epoch_secs};
@@ -319,6 +319,23 @@ pub(crate) fn check_rows(checks: &[(Check, Progress)]) -> Vec<Row> {
                     "href": format!("/chat/sessions/{}", check.session_id()),
                 }),
             })
+        })
+        .collect()
+}
+
+/// What came into a conversation by itself after a change that it had asked for.
+pub(crate) fn after_change_rows(compared: &[Compared]) -> Vec<Row> {
+    compared
+        .iter()
+        .map(|one| Row {
+            key: key_of("check", &one.run_id),
+            kind: "check",
+            news: vec![(0, one.at)],
+            rank: 2,
+            shown: json!({
+                "title": { "ko": format!("변경 앞뒤 비교: {}", one.resource), "en": format!("Before and after the change: {}", one.resource) }, "critical": 0,
+                "body": { "ko": one.summary_ko, "en": one.summary_en }, "href": format!("/chat/sessions/{}", one.session_id),
+            }),
         })
         .collect()
 }

@@ -71,6 +71,18 @@
     .rca-node strong { font-size: var(--fp-text-row); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
     .rca-next ul { display: grid; gap: 4px; margin: 0 0 10px; padding-left: 18px; font-size: var(--fp-text-body); line-height: 1.55; }
     .rca-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .rca-study { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius); }
+    .rca-study[hidden] { display: none; }
+    .rca-study .rca-sec-head { flex-wrap: wrap; }
+    .rca-causes > li > :first-child { justify-self: start; white-space: nowrap; }
+    .rca-study-text { margin: 0; font-size: var(--fp-text-body); line-height: 1.55; overflow-wrap: anywhere; }
+    .rca-causes { display: grid; margin: 0; padding: 0; list-style: none; }
+    .rca-causes > li { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 10px; align-items: start; padding: 8px 0; border-top: 1px solid var(--cs-hairline); font-size: var(--fp-text-body); }
+    .rca-causes div { display: grid; gap: 2px; overflow-wrap: anywhere; }
+    .rca-causes strong { font-weight: 600; }
+    .rca-causes div > span { color: var(--cs-text-soft); line-height: 1.5; }
+    .rca-study-foot { display: flex; align-items: center; gap: 10px; color: var(--cs-text-soft); font-size: var(--fp-text-meta); }
+    .rca-study-foot .cs-switch { flex: 0 0 auto; }
     .rca-gates { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; margin: 0; padding: 0; list-style: none; }
     .rca-gates > li { display: grid; align-content: start; gap: 2px; padding: 0 12px; border-left: 1px solid var(--cs-hairline); }
     .rca-gates > li:first-child { padding-left: 0; border-left: 0; }

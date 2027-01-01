@@ -6,7 +6,7 @@
 use super::*;
 use crate::repos::chat::LookupResult;
 use fdai_domain_core::ag_ui_surface::{
-    build_change_timeline_surface, build_connection_path_surface, build_metric_line_chart_surface, MetricLine,
+    build_cause_candidates_surface, build_change_timeline_surface, build_connection_path_surface, build_metric_line_chart_surface, MetricLine,
 };
 
 const MAX_SURFACES: usize = 4;
@@ -36,7 +36,7 @@ fn azure_unit(unit: &str) -> (&str, f64) {
 }
 
 /// `nth` tells the charts of several reads of one source apart.
-fn metric_lines(result: &LookupResult, nth: usize, now_kst: &str) -> Vec<Value> {
+pub(super) fn metric_lines(result: &LookupResult, nth: usize, now_kst: &str) -> Vec<Value> {
     let mut metrics: Vec<&str> = result.series.iter().map(|s| s.metric.as_str()).collect();
     metrics.dedup();
     metrics
@@ -152,9 +152,10 @@ pub(super) fn planned_surfaces(req: &ParsedStreamRequest, planned: &PlannedEvide
         );
         out.extend(counts(result, english, &at));
     }
+    out.extend(build_cause_candidates_surface("causes", &planned.causes, &now_kst).map(|s| s.to_json()));
     // The way of a connection comes first. Measured lines say more than a count, and the same metric read twice is drawn once.
     out.sort_by_key(|surface| match surface["kind"].as_str() {
-        Some("connection_path") => 0,
+        Some("connection_path" | "cause_candidates") => 0,
         Some("metric_line_chart") => 1,
         _ => 2,
     });
@@ -229,6 +230,7 @@ mod tests {
             access: Default::default(),
             points: Vec::new(),
             sound_points: Vec::new(),
+            causes: Vec::new(),
             screens: String::new(),
             scope: chat_scope::AppliedScope::default(),
             asked_plan: None,

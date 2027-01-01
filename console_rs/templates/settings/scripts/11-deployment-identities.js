@@ -508,9 +508,21 @@
     draw();
   }
 
+  // A messenger links to one missing permission. It opens once, when the list is there.
+  let asked = new URLSearchParams(location.search).get("right") || "";
+  function openAsked() {
+    const kit = gaps();
+    if (!asked || kit?.state().data?.missing === undefined) return;
+    const key = asked;
+    asked = "";
+    const row = kit.missing().find((r) => r.key === key);
+    if (row) kit.openRow(row, byId("slIamIdMissingCard"));
+    else window.fdaiToast?.(t("이 권한은 이미 주었거나 목록에서 빠졌습니다.", "This permission was given already or is no longer on the list."));
+  }
+
   function bindEvents() {
     const on = (id, event, fn) => byId(id)?.addEventListener(event, fn);
-    gaps()?.onChange(() => { if (P.parts()) drawGaps(); });
+    gaps()?.onChange(() => { if (P.parts()) { drawGaps(); openAsked(); } });
     on("slIamIdGiveAllBtn", "click", () => gaps()?.openWindow());
     const refetch = (key, value) => { state[key] = value || "all"; state.all = false; hydrate(); };
     on("slIamIdModeSelect", "change", (ev) => { state.mode = ev.target.value || "live"; hydrate(); });

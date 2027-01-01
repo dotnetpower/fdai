@@ -56,6 +56,8 @@
     "장애 앞뒤로 무엇이 바뀌었는지 비교해, 기록으로 확인된 원인만 보여 줍니다": "FDAI compares what changed around an incident and shows only causes that the records confirm",
     "분석한 일": "Cases",
     "원인 확인": "Cause found",
+    "평균 복구 시간": "Average recovery time",
+    "가장 많은 원인": "Most frequent cause",
     "장애, 리소스 검색": "Search incident or resource",
     "실행 추적 요약": "Trace summary",
     "추적한 작업 목록": "Traced work",

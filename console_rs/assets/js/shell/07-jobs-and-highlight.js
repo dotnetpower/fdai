@@ -351,6 +351,7 @@
   initOutboundPaths();
   initAccessGaps();
   initInbox();
+  initAnswerReady();
   initGlobalAsyncJobMonitor();
   renderRailAndExplorer();
   renderChatSidebar();

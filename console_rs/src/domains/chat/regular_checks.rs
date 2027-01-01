@@ -355,18 +355,24 @@ fn result_of(status: StatusCode, answer: &Value) -> Result<String, &'static str>
     Ok(text.to_string())
 }
 
-async fn asked(state: &AppState, store: &SharedChatStore, check: &Check, plan: &Value) -> Result<(String, TurnBasis), &'static str> {
+/// The answer as text, as the chat gave it, and what it rests on. A person who asks right now comes first.
+pub(super) async fn ask_when_free(state: &AppState, store: &SharedChatStore, asker: impl Fn() -> Asker, question: &Value) -> Result<(String, Value, TurnBasis), &'static str> {
     loop {
-        // A person who asks right now comes first.
         if let Some(_lease) = StreamLeaseGuard::try_acquire(MAX_CONCURRENT_CHAT_STREAMS) {
-            let answer = answer_in_one_piece(state, store, asker(check, Some(plan.clone()).filter(|plan| !plan.is_null())), &chat_question(check)).await;
+            let answer = answer_in_one_piece(state, store, asker(), question).await;
             let status = answer.status();
             let basis = answer.extensions().get::<TurnBasis>().cloned().unwrap_or_default();
             let body = to_bytes(answer.into_body(), 4 * 1024 * 1024).await.unwrap_or_default();
-            return result_of(status, &serde_json::from_slice(&body).unwrap_or(Value::Null)).map(|answer| (answer, basis));
+            let answer = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            return result_of(status, &answer).map(|text| (text, answer, basis));
         }
         tokio::time::sleep(BUSY).await;
     }
+}
+
+async fn asked(state: &AppState, store: &SharedChatStore, check: &Check, plan: &Value) -> Result<(String, TurnBasis), &'static str> {
+    let asker = || asker(check, Some(plan.clone()).filter(|plan| !plan.is_null()));
+    ask_when_free(state, store, asker, &chat_question(check)).await.map(|(text, _, basis)| (text, basis))
 }
 
 async fn outcome_of(state: &AppState, store: &SharedChatStore, check: &Check, before: &Progress) -> Outcome {
@@ -390,8 +396,20 @@ async fn outcome_of(state: &AppState, store: &SharedChatStore, check: &Check, be
     }
     let auth = asker(check, None).auth;
     let compared = post_to_operator(&state.upstream, &auth, "/chat/result-change", &ask, COMPARE_DEADLINE).await.unwrap_or(Value::Null);
+    count_comparison(&state.db, check, &compared).await;
     let (status, summary) = difference(&compared, summary);
     Outcome::Answered { answer, summary, status, plan, records }
+}
+
+/// The comparison belongs to no question, so its usage goes to the conversation of the check.
+async fn count_comparison(db: &crate::db::DbHandle, check: &Check, compared: &Value) {
+    let tokens = |key: &str| compared["usage"][key].as_u64();
+    let (Some(model), Some(input), Some(output)) = (compared["model"].as_str(), tokens("input_tokens"), tokens("output_tokens")) else { return };
+    let call = (String::from("chat.result_change"), model.to_string(), input, output);
+    if let Err(reason) = db.insert_chat_llm_usage(&check.session_id(), "auto", &[call]).await {
+        // fdai-ignore: fdai-ql/rust-log-injection reason=the id is generated, and line breaks and control characters of the error are escaped
+        eprintln!("[fdai-console] model usage of regular check {} was not recorded: {}", check.id, reason.escape_debug());
+    }
 }
 
 /// Without a comparison the result counts as changed, so that nothing is kept back by mistake.

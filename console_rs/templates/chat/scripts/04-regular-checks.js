@@ -385,6 +385,8 @@
 
     function openView(push) {
       if (!page.hidden) return;
+      // Only one view stands over the conversation.
+      window.dispatchEvent(new CustomEvent("fdai:chat-view", { detail: "checks" }));
       page.hidden = false;
       stage.classList.add("is-checks");
       opener.setAttribute("aria-current", "page");
@@ -395,15 +397,20 @@
       read();
       document.getElementById("cdChecksTitle").focus({ preventScroll: true });
     }
-    function closeView() {
+    function hideView() {
       if (page.hidden) return;
       page.hidden = true;
       stage.classList.remove("is-checks");
       opener.removeAttribute("aria-current");
       window.clearTimeout(timer);
+    }
+    function closeView() {
+      if (page.hidden) return;
+      hideView();
       if (new URLSearchParams(window.location.search).get("view") === "checks") window.history.replaceState(null, "", "/chat");
     }
 
+    window.addEventListener("fdai:chat-view", (ev) => { if (ev.detail !== "checks") hideView(); });
     window.addEventListener("beforeunload", (ev) => {
       if ([...cards.values()].some((card) => card.isDirty())) ev.preventDefault();
     });

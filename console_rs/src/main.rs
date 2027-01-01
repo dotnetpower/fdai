@@ -189,6 +189,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         state.trust_easy_auth,
     );
     fdai_console_v1::domains::chat::spawn_regular_checks(state.clone());
+    fdai_console_v1::domains::chat::spawn_after_changes(state.clone());
+    fdai_console_v1::domains::chat::spawn_incident_studies(state.clone());
+    fdai_console_v1::repos::operations::job_record::spawn_job_record(state.db.clone());
     let app = if addr.ip().is_loopback() {
         // A page can re-point its own DNS name at 127.0.0.1; only the Host header reveals it.
         build_router(state).layer(axum::middleware::from_fn(

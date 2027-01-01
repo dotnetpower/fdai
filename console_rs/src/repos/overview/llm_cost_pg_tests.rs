@@ -14,17 +14,19 @@ async fn calls_without_a_tier_are_not_t1_and_stay_in_the_token_trend() {
         .run(
             "CREATE TABLE llm_invocation (occurred_at timestamptz, capability_id text, model_key text, \
                tier text, prompt_tokens bigint, completion_tokens bigint, cost numeric, currency text, \
-               usage_scope text); \
+               usage_scope text, correlation_id text); \
+             CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
+             INSERT INTO state_kv VALUES ('chat:question:r1', '{\"session_id\":\"check-1\"}'); \
              CREATE TABLE audit_log (correlation_id text, entry jsonb, created_at timestamptz); \
              INSERT INTO audit_log VALUES \
                ('event-1', '{\"tier\":\"t0\"}', now()), ('event-1', '{\"tier\":\"t0\"}', now()), \
                ('event-2', '{\"tier\":\"t0\"}', now()), ('event-3', '{\"tier\":\"t1\"}', now()), \
                ('event-4', '{\"tier\":\"t0\"}', now() - interval '40 days'); \
              INSERT INTO llm_invocation VALUES \
-               (now(), 'chat.intent', 'm', 'auto', 100, 10, NULL, NULL, 'operator_chat'), \
-               (now(), 't1.embedding', 'e', 'T1', 7, 0, 0.0000006, 'USD', 'control_plane'), \
-               (now(), 't2.reasoner', 'r', 'T2', 20, 1, 0, 'USD', 'control_plane'), \
-               (now() - interval '40 days', 'chat.intent', 'old', 'auto', 5, 5, 1, 'USD', 'operator_chat')",
+               (now(), 'chat.intent', 'm', 'auto', 100, 10, NULL, NULL, 'operator_chat', 'r1'), \
+               (now(), 't1.embedding', 'e', 'T1', 7, 0, 0.0000006, 'USD', 'control_plane', NULL), \
+               (now(), 't2.reasoner', 'r', 'T2', 20, 1, 0, 'USD', 'control_plane', NULL), \
+               (now() - interval '40 days', 'chat.intent', 'old', 'auto', 5, 5, 1, 'USD', 'operator_chat', 'r2')",
         )
         .await;
     let answer = fetch_llm_cost(&graph.db, "30d").await;
@@ -54,6 +56,10 @@ async fn calls_without_a_tier_are_not_t1_and_stay_in_the_token_trend() {
     assert_eq!(data["priced_invocations"], 2, "{data}");
     assert_eq!(data["model_invocations"], 3, "{data}");
     assert_eq!(data["total_cost_usd"], 6e-7, "{data}");
+
+    // A question that FDAI asks by itself is apart from the questions of people.
+    let scopes: Vec<_> = data["scopes"].as_array().into_iter().flatten().map(|s| (s["usage_scope"].as_str().unwrap_or(""), s["invocations"].as_i64())).collect();
+    assert_eq!(scopes, [("control_plane", Some(2)), ("regular_check", Some(1))], "{data}");
 
     // Several records of one event count once, and records before the period do not count.
     assert_eq!(data["t0_invocations"], 2, "{data}");

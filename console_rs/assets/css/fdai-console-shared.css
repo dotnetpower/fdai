@@ -13246,6 +13246,14 @@ html[data-chat-visuals="off"] [data-agui-surface] {
 .ed-way-text > strong { color: var(--ed-ink); font-weight: 600; }
 .ed-way-word { color: var(--ed-ink-2); white-space: nowrap; }
 .ed-way-step.is-blocked .ed-way-word { color: var(--ed-ink); font-weight: 600; }
+.ed-causes { display: grid; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.ed-cause { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 10px; padding: 10px 8px 10px 0; }
+.ed-cause + .ed-cause { border-top: 1px solid var(--ed-line); }
+.ed-cause-text { display: grid; gap: 2px; min-width: 0; color: var(--ed-ink-2); overflow-wrap: anywhere; }
+.ed-cause-text > strong { color: var(--ed-ink); font-weight: 600; }
+.ed-cause.is-yes .ed-way-mark { border-color: #2f7d57; background: #2f7d57; color: #fff; }
+.ed-cause.is-yes .ed-way-word { color: var(--ed-ink); font-weight: 600; }
+.ed-cause.is-no .ed-cause-text > strong { font-weight: 500; }
 .ed-agui-values { margin-top: 8px; font-size: 13px; }
 .ed-agui-values > summary { width: fit-content; color: var(--ed-ink-2); cursor: pointer; }
 .ed-agui-values > .chat-md-table-wrap { max-height: 260px; overflow: auto; }

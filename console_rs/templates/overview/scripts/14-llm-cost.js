@@ -70,6 +70,8 @@
         "chat.intent": ["채팅 질문 이해", "Chat: reading the question"],
         "chat.generation": ["채팅 답변 작성", "Chat: writing the answer"],
         "chat.generation_repair": ["채팅 답변 다시 쓰기", "Chat: rewriting the answer"],
+        "chat.number_review": ["채팅 답변의 숫자 확인", "Chat: checking the numbers"],
+        "chat.result_change": ["정기 점검 결과 비교", "Regular checks: comparing results"],
         "t1.embedding": ["비슷한 사례 찾기", "Finding similar cases"],
         "t1.narrator": ["상황 설명 작성", "Describing the situation"],
         "t1.judge": ["1차 판단", "First judgment"],
@@ -81,6 +83,8 @@
         "t2.reasoner.escalated": ["추가 심층 분석", "Further deep analysis"],
       };
       const OV_LLM_SCOPES = [
+        [/^regular_check/, "정기 점검", "Regular checks"],
+        [/^background_inv/, "백그라운드 조사", "Background investigations"],
         [/control/, "자동 운영 점검", "Automatic operation"],
         [/chat|deck/, "AI 채팅", "AI chat"],
         [/incident|rca/, "장애 원인 분석", "Incident analysis"],
