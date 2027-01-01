@@ -173,7 +173,7 @@
         });
         if (!engine) return false;
         const bar = document.getElementById("ovResZoom");
-        bar.replaceChildren();
+        bar.replaceChildren(window.FdaiParts.zoomNote({ touch: true }));
         const button = (text, label, run) => {
           const b = createEl("button", "", text);
           b.type = "button";

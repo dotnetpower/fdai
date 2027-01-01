@@ -56,30 +56,12 @@
         setTile("signs", signs, signs ? "확인할 알림 중 보안 관련" : "열린 징후 없음", true);
         if (ovPanelOff("alert-quality")) sec.querySelector('[data-ov-tile="signs"]')?.removeAttribute("href");
         setTile("violations", baseViol, `최근 평가 기준 · ${evCount === null ? "정책 이탈 미측정" : `정책 이탈 ${policyEsc.toLocaleString()}건`}`, true, {
-          title: "감지된 운영 · 보안 리스크 현황",
-          badge: inc ? `진행 장애 ${inc.toLocaleString()}건` : "리스크 추적 중",
-          tone: "sre",
-          meta: baseViol !== null
-            ? `진행 장애 ${fmtNum(inc)}건 · 최근 평가 규칙 위반 ${baseViol.toLocaleString()}건`
-            : `진행 장애 ${fmtNum(inc)}건 · 보안 이슈 ${fmtNum(sig.code_security_issues)}건`,
-          body: "지금 우선 대응해야 할 진행 장애와 상위 기준선 규칙 위반 항목을 심각도 순으로 정리했습니다.",
+          title: "규칙 위반",
           itemId: "kpi:risks",
-          href: ovBuildItemUrl("incidents", ""),
-          hrefLabel: "장애 대응 화면 열기 →",
         });
         setTile("resources", azRes, `${covPct !== null ? `상태 확인 ${covPct.toFixed(1)}%` : "상태 미측정"} · 마지막 작업 실패 ${fmtNum(failedRes)}${lateRes ? ` · 수집 지연 ${fmtNum(lateRes)}` : ""}`, false, {
-          title: "관측 중인 Azure 리소스 현황",
-          badge: covPct !== null ? `수집률 ${covPct.toFixed(1)}%` : "실측 연동",
-          tone: covPct !== null ? "live" : "neutral",
-          meta: `Azure 리소스 ${fmtNum(azRes)}개 · 온톨로지 객체 ${fmtNum(data.observed_resources)}개`,
-          body: failedRes
-            ? `작업이 실패했거나 상태가 나빠진 리소스 ${failedRes.toLocaleString()}건과 중지된 리소스 ${fmtNum(data.stopped_resources)}건을 아래에서 바로 확인할 수 있습니다.`
-            : lateRes
-              ? `리소스 ${fmtNum(lateRes)}개는 3분 넘게 상태를 읽지 못해 지금 상태와 다를 수 있습니다.`
-              : `Azure 리소스 ${fmtNum(azRes)}개를 정상 관측 중이며, 주요 리소스 그룹별 상세 화면으로 이동할 수 있습니다.`,
+          title: "관측 중인 Azure 리소스",
           itemId: "kpi:resources",
-          href: failedRes ? "/overview/resources?status=failed" : ovBuildItemUrl("resources", ""),
-          hrefLabel: failedRes ? `실패 리소스 ${failedRes.toLocaleString()}건 보기 →` : "리소스 전체 보기 →",
         });
         renderDashboardTodo(data);
 
@@ -108,7 +90,7 @@
                 "data-ut-body",
                 tot > 0
                   ? `준수 ${fmtNum(d.compliant)}건 (${d.compliant_pct || 0}%) · 위반 ${fmtNum(d.violated)}건 (${d.violated_pct || 0}%) · 판정 보류 ${fmtNum(d.abstained)}건 (${d.abstained_pct || 0}%) · 판정 외 기록(장애, 비용 집계 등) ${fmtNum(d.other)}건 (${d.other_pct || 0}%)`
-                  : "해당 영역에서 관측된 실측 이벤트가 없어 비율을 0%로 추정하지 않습니다."
+                  : "이 영역의 기록이 없어 비율을 계산하지 않습니다."
               );
               row.setAttribute("data-ut-tone", d.tone || "live");
 
@@ -135,7 +117,7 @@
           } else {
             const emptyBox = createEl("div", "ov-uncollected-box");
             const cp = createEl("div", "ov-uncollected-copy");
-            cp.append(createEl("strong", "", "도메인별 실측 집계 데이터가 없습니다"), createEl("small", "", "Live 모드에서는 예제 도메인 분포를 표시하지 않습니다."));
+            cp.append(createEl("strong", "", "영역별 집계가 없습니다"), createEl("small", "", "기록이 모이면 여기에 나옵니다."));
             emptyBox.appendChild(cp);
             domainBars.replaceChildren(emptyBox);
           }
@@ -262,7 +244,7 @@
           if (tbody) {
             const emptyTr = createEl("tr", "empty-row");
             emptyTr.setAttribute("data-empty-row", "tbl-dashboard");
-            const emptyTd = createEl("td", "", "기록된 실측 주요 관측 항목이 없습니다 (예제 행 미표시).");
+            const emptyTd = createEl("td", "", "기록된 항목이 없습니다.");
             emptyTd.colSpan = 5;
             emptyTr.appendChild(emptyTd);
             tbody.replaceChildren(emptyTr);
@@ -278,24 +260,6 @@
       /* A panel the edition leaves out answers 403. Say so instead of reporting a failed read. */
       function ovPanelOff(panelId) {
         return typeof window.fdaiIsPanelDisabled === "function" && window.fdaiIsPanelDisabled(panelId);
-      }
-      function drEditionOffNote(what) {
-        return drState(createEl("div", "ov-dr-loading", `${what}은(는) 이 에디션에서 제공하지 않습니다.`), "info");
-      }
-
-      function drBaselineFindingLink(bf) {
-        const sevRaw = String(bf.severity || "low").toLowerCase();
-        const refs = Array.isArray(bf.sample_resources) && bf.sample_resources.length
-          ? `대상: ${bf.sample_resources.slice(0, 3).join(", ")}`
-          : (bf.summary || "");
-        return drItemLink({
-          icon: window.fdaiResolveAzureIcon(bf.sample_refs?.[0] || "", /^scope-/.test(bf.sample_resources?.[0] || "") ? bf.sample_resources[0] : ""),
-          title: ovFindingProblemKo(bf) || "규칙 위반",
-          sub: refs || `${bf.rule_id || ""}`,
-          badge: `${ovHumanize.severity(sevRaw)} · ${fmtNum(bf.count)}건`,
-          tone: sevRaw === "critical" || sevRaw === "high" ? "sec" : (sevRaw === "medium" ? "sre" : "neutral"),
-          href: ovBuildItemUrl("rules", bf.rule_id || ""),
-        });
       }
 
       let lastLiveResUrlReconcileKey = "";

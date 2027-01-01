@@ -469,7 +469,7 @@
       targets: [{ name: name(id), type: t, ref: id }],
       facts: [
         [T("서비스", "Service"), s ? svcName(s) : null, T("기록 없음", "Not recorded")],
-        [T("위치", "Region"), g.at.get(id).location && g.at.get(id).location !== "global" ? g.at.get(id).location : null, T("지역 구분이 없는 리소스입니다", "Not tied to a region")],
+        [T("위치", "Region"), g.at.get(id).location && g.at.get(id).location !== "global" ? window.FdaiParts.region(g.at.get(id).location) : null, T("지역 구분이 없는 리소스입니다", "Not tied to a region")],
         [T("가상 네트워크", "Virtual network"), v ? name(v) : null, t === "network.vnet" ? T("이 리소스입니다", "This resource") : T("네트워크에 속한 기록이 없습니다", "Nothing places it in a network")],
         [T("서브넷", "Subnet"), sn ? name(sn) : null, t === "network.subnet" ? T("이 리소스입니다", "This resource") : T("서브넷에 속한 기록이 없습니다", "Nothing places it in a subnet")],
         ...(range ? [[T("주소 범위 (CIDR)", "Address range (CIDR)"), net(id).join(", ") || null, T("Azure에서 읽은 주소 범위가 없습니다", "No range was read from Azure")]] : [

@@ -163,7 +163,7 @@ test("scoped dashboards and edition gates keep their guards", () => {
   assert.match(pulse, /sig && !scoped && typeof payload\.open_incidents === "number"/);
   assert.match(source(`${SCRIPTS}/12-dashboard-home.js`), /ovPanelOff\("hil-queue"\) \? \{ items: \[\] \} : read\("\/api\/v1\/operations\/hil-queue"\)/);
   const drawer = source(`${SCRIPTS}/09-enhance-dashboard-drawer.js`);
-  assert.ok(drawer.indexOf('ovPanelOff("hil-queue")') < drawer.indexOf('fetchDrawerLazyJson("/api/v1/operations/hil-queue'));
+  assert.match(source(`${SCRIPTS}/10-finding-drawer.js`), /needsApproval = [^;]*!ovPanelOff\("hil-queue"\)[\s\S]*needsApproval \? fetchDrawerLazyJson\("\/api\/v1\/operations\/hil-queue/);
   assert.doesNotMatch(drawer, /ovBuildItemUrl\("audit", rawRuleId/);
 });
 

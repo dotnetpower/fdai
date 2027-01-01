@@ -364,7 +364,8 @@
           group(tr("제안만 할 수 있는 조치", "Actions it can only propose"), false),
         ];
       }
-      function draftRow(draft, index) {
+      function draftRow(draft, index, { length }) {
+        const alone = length === 1;
         const id = `actDraft${index}`;
         const actions = el("div");
         const select = el("select", { cls: "cs-select", id: `${id}Action` }, actionOptions());
@@ -407,16 +408,24 @@
             lines: [tr("이 초안을 사용하지 않습니다. 지금 쓰는 규칙은 바뀌지 않습니다.", "This draft is not used. Rules in use do not change.")],
             done: tr("초안을 버렸습니다.", "The draft was discarded."),
           })))));
-        return el("li", {},
-          el("div", { cls: "mm-stack" },
-            el("strong", { text: signalText(draft.rule_id), title: draft.rule_id }),
-            el("span", { cls: "mm-muted" },
-              el("span", { text: hResourceType(draft.resource_type) }), " · ",
-              el("span", { text: tr(`심각도 ${hSeverity(draft.severity)}`, `Severity: ${draft.severity}`) }), " · ",
-              el("span", { text: tr(`사례 ${num(draft.evidence)}건`, `Cases: ${num(draft.evidence)}`) }), " · ",
-              el("span", { text: window.fdaiTime.short(draft.created_at) }))),
-          el("div", { cls: "mm-stack act-pick" }, el("label", { for: select.id, text: tr("적용할 조치", "Action to apply") }), select),
-          compared, actions);
+        // What was seen is the name of the signal itself when the draft is about a log and not about a resource.
+        const seen = /^observability\./.test(draft.resource_type || "") ? fdaiSignalName(`signal.anomaly.${draft.resource_type.split(".").pop().replace(/-/g, "_")}`) : null;
+        const [name, more] = [signalText(draft.rule_id), seen ? tr(...seen) : ""];
+        // Several drafts stay short until one is opened. A single one is ready to decide.
+        const box = el("details", { cls: "act-draft" },
+          el("summary", {},
+            el("span", { cls: "mm-stack" },
+              el("strong", { text: !more || more === name ? name : fdaiSignalName("signal.")[0] === name || fdaiSignalName("signal.")[1] === name ? more : `${name}: ${more}`, title: draft.rule_id }),
+              el("span", { cls: "mm-muted", text: [
+                !seen && draft.resource_type ? hResourceType(draft.resource_type) : "",
+                tr(`심각도 ${hSeverity(draft.severity)}`, `Severity: ${draft.severity}`),
+                tr(`사례 ${num(draft.evidence)}건`, `Cases: ${num(draft.evidence)}`),
+                window.fdaiTime.short(draft.created_at)].filter(Boolean).join(" · ") }))),
+          el("div", { cls: "act-draft-body" },
+            el("div", { cls: "mm-stack act-pick" }, el("label", { for: select.id, text: tr("적용할 조치", "Action to apply") }), select),
+            actions, compared));
+        box.open = alone;
+        return el("li", {}, box);
       }
       /** The latest judgments of the signal, counted as they are now and with the chosen action. */
       function whatIfNodes({ now, then }) {
@@ -897,7 +906,7 @@
       function render() {
         $("actStopTitle").textContent = tr("긴급 중지", "Emergency stop");
         $("actDraftsTitle").textContent = tr("새 규칙 초안", "Drafted rules");
-        $("actDraftsDesc").textContent = tr("같은 신호가 반복되지만 정해진 조치가 없어 만든 초안입니다. 사용할지 결정하세요.", "The same signal keeps appearing but no action is set for it. Decide whether to use each draft.");
+        $("actDraftsDesc").textContent = tr("같은 신호가 반복됐지만 정해진 조치가 없습니다. 하나씩 열어 조치를 고르거나 버리세요.", "The same signal came back but no action is set for it. Open each one, then choose an action or discard it.");
         $("actLearnedTitle").textContent = tr("학습으로 바뀐 규칙", "Rules changed by learning");
         $("actLearnedDesc").textContent = tr("지난 결정과 결과에서 배워 사람이 켠 규칙입니다. 맞지 않으면 끌 수 있습니다.", "FDAI learned these from earlier decisions and results, and a person turned them on. You can turn off a rule that does not fit.");
         $("actObjectivesTitle").textContent = tr("서비스 목표", "Service objectives");

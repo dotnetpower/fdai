@@ -1200,9 +1200,8 @@ pub async fn fetch_settings_runtime(db: &DbHandle) -> Option<Value> {
         if !ov_ts.is_empty() {
             updated_at = ov_ts;
         }
-        if let Some(r) = ov.get("revision").and_then(Value::as_u64) {
-            revision = Some(r);
-        }
+        // The screen saves the revision that it read, so the first save stores 0. It is a change all the same.
+        revision = Some(ov.get("revision").and_then(Value::as_u64).or(revision).unwrap_or(0).max(1));
         let changes = ov.get("changes").unwrap_or(&ov);
         if let Some(p) = changes.get("autonomy_profile").and_then(Value::as_str) {
             autonomy_profile = Some(p.to_string());

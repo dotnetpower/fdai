@@ -96,7 +96,7 @@ async function run(harness) {
         const panel = document.querySelector(sel);
         const visible = (el) => Boolean(el && el.getClientRects().length);
         const details = Array.from(panel.querySelectorAll("details")).filter(visible);
-        // Reading order of an incident: what it is, what is violated, who is affected, what to do, references.
+        // Reading order of an incident: what it is, what to do, what is known, related screens, references.
         const order = Array.from(panel.querySelectorAll(".ov-dr-section .ov-dr-sec-title, details.drawer-tech-details > summary > :first-child"))
           .filter(visible)
           .sort((x, y) => x.getBoundingClientRect().top - y.getBoundingClientRect().top)
@@ -111,6 +111,8 @@ async function run(harness) {
           // A closed <details> keeps layout boxes for its hidden content, so ask for real visibility.
           refsVisible: Boolean(refs && refs.checkVisibility()),
           hasRefs: Boolean(refs),
+          nextText: ((panel.querySelector('[data-drawer-block="actions"]') || {}).textContent || "").trim(),
+          primary: Array.from(panel.querySelectorAll(".ov-dr-action.is-primary")).filter(visible).map((a) => ({ text: a.textContent.trim(), href: a.getAttribute("href") })),
           steps: Array.from(panel.querySelectorAll(".ov-dr-steps li")).filter(visible).length,
           summaryLines: Array.from(panel.querySelectorAll(".ov-dr-section:first-of-type p")).filter(visible).length,
           bodyLinks: Array.from(panel.querySelectorAll("#fdaiDrawerBody a.cs-btn, #fdaiDrawerBody button.cs-btn, #fdaiDrawerBody .ov-dr-action")).filter(visible).length,
@@ -128,11 +130,11 @@ async function run(harness) {
       measures.desktop = g;
       check("deep link opens the panel with no page error", errors.length === 0, errors.slice(0, 3));
       check("deep link keeps ?item", blocks.item === harness.INCIDENT_ID, blocks.item);
-      check("incident reads in order: summary, violation, affected, next step, references", blocks.order.join(">") === "요약>위반 내용>영향 대상>지금 할 일>추적 정보", blocks.order);
-      check("an incident without a recorded rule still names a next step", blocks.steps >= 1, blocks.steps);
+      check("incident reads in order: summary, next step, facts, related screens, references", blocks.order.join(">") === "요약>지금 할 일>내용>관련 화면>추적 정보", blocks.order);
+      check("an incident without a recorded rule still names a next step with one button", blocks.nextText.length > 5 && blocks.primary.length === 1 && /^\//.test(blocks.primary[0].href || ""), [blocks.nextText, blocks.primary]);
       check("a sidebar stays short: at most four steps, two summary lines, six facts in one group and three links in the body",
         blocks.steps <= 4 && blocks.summaryLines <= 2 && blocks.facts <= 6 && blocks.bodyLinks <= 3, blocks);
-      check("footer has one primary action, then ask-chat and close", blocks.accent === 1 && blocks.footButtons.join(",") === "fdaiDrawerJump,fdaiDrawerAskChat,fdaiDrawerDismiss", blocks.footButtons);
+      check("the main button stands in the next step, the footer only asks the chat and closes", blocks.accent === 1 && blocks.footButtons.join(",") === "fdaiDrawerAskChat,fdaiDrawerDismiss", blocks.footButtons);
       check("the state stands under the title", blocks.head.join(",") === "fdaiDrawerTitle,fdaiDrawerMeta", blocks.head);
       check("one closed disclosure holds the references", blocks.detailsCount === 1 && blocks.detailsOpen[0] === false && blocks.hasRefs && !blocks.refsVisible, blocks);
       check("desktop is a modal overlay dialog", g.mode === "overlay" && g.ariaModal === "true" && g.role === "dialog", g);

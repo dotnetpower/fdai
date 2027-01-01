@@ -580,10 +580,10 @@
       const detail = opsLiveTileDetail(t, kind);
       const audit = buildSafeAuditLink(t.rawId || t.id, t.target || t.title || t.id);
       const links = t.filter === "hil"
-        ? [{ label: opsTx("승인 요청에서 보기 →", "View in Approval Queue →"), href: buildPanelItemUrl("hil-queue", t.rawId || t.id) }]
+        ? [{ label: opsTx("승인 요청 열기", "Open the approval request"), href: buildPanelItemUrl("hil-queue", t.rawId || t.id) }]
         : kind === "policy_evaluation"
-          ? [{ label: opsTx("운영 규칙에서 보기 →", "View in Operating Rules →"), href: buildPanelItemUrl("rules", "") }, audit]
-          : incident ? [{ label: opsTx("장애 대응에서 보기 →", "View in Incidents →"), href: buildPanelItemUrl("incidents", t.rawId || t.id) }] : [audit];
+          ? [{ label: opsTx("운영 규칙 열기", "Open the operating rules"), href: buildPanelItemUrl("rules", "") }, audit]
+          : incident ? [{ label: opsTx("이 장애 대응하기", "Work on this incident"), href: buildPanelItemUrl("incidents", t.rawId || t.id) }] : [audit];
       const ask = kind === "policy_evaluation"
         ? `${t.title} 결과에서 어떤 기준을 어겼는지와 권장 조치를 쉽게 설명해 줘.`
         : kind === "deleted_resource"
@@ -613,9 +613,10 @@
         facts: [...detail.facts.filter((f) => f && !(placed && name && (isPlace.test(f[0]) || f[0] === "구독"))).map(([label, value]) => [liveSay(label), liveSay(value)]), ...(start.facts || [])],
         sections: start.sections || [],
         flow: [],
-        next: links.length > 1 ? { links: [page(links[0])] } : start.next,
+        // The step of an open incident or a request is on its own page, so that page is the button.
+        next: links.length > 1 ? { links: [page(links[0])] } : incident && start.next ? { ...start.next, links: [page(links[0]), ...(start.next.links || [])] } : start.next,
         refs: kind === "observer_source" ? [] : ids.map(([label, value]) => [liveSay(label), value]),
-        jump: page(links.at(-1)),
+        jump: incident && start.next ? undefined : page(links.at(-1)),
         ask,
         context: {
           source_domain: "operations", source_panel: "live", entity_kind: kind, entity_id: String(t.rawTarget || t.rawId || t.id || ""), audit_seq: seq,

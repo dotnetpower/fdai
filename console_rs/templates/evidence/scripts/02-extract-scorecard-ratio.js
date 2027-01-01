@@ -1162,7 +1162,7 @@
 
       function classifyVerifyRowStatus(resTxt) {
         var s = String(resTxt || "");
-        if (/결손\s*[1-9]|경고|위변조|실패/.test(s)) return { label: "확인 필요", tone: "sec" };
+        if (/(?:결손|빠진 기록)\s*[1-9]|경고|위변조|실패/.test(s)) return { label: "확인 필요", tone: "sec" };
         if (/진행 중\s*[1-9]|승인 대기\s*[1-9]|중요·높음\s*[1-9]/.test(s)) return { label: "주의 · 검토", tone: "human" };
         if (/미측정|미수집/.test(s)) return { label: "미측정", tone: "neutral" };
         return { label: "정상 검증", tone: "live" };

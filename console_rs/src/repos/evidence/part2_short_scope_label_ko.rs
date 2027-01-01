@@ -303,6 +303,12 @@ pub(crate) fn humanize_step_id_ko(step: &str) -> String {
 pub(super) fn classify_trace_lifecycle_stage(kind: &str, step_id: &str) -> &'static str {
     let k = kind.trim().to_ascii_lowercase();
     let s = step_id.trim().to_ascii_lowercase();
+    // The estimate and the plan belong to the judgement, and storing the result is no detection.
+    match k.as_str() {
+        "agent.prospective-lineage" | "agent.action_run.planned" | "agent.action_run.recommended" => return "policy",
+        "agent.action_run.recorded" | "agent.action_run.superseded" | "agent.context-index" => return "audit",
+        _ => {}
+    }
     if k.contains("verify") || k.contains("effect") || s.contains("verify") {
         "verify"
     } else if k.contains("rollback")
@@ -408,6 +414,25 @@ fn parse_iso_utc_epoch_ms(ts: &str) -> Option<i64> {
     Some(((days * 86400 + hh * 3600 + mm * 60 + ss) * 1000) + frac_ms)
 }
 
+/// What a step says about the approval of its work, or `None` when it says nothing.
+fn approval_state(span: &Value) -> Option<&'static str> {
+    let kind = span.get("kind").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| kind.contains(w));
+    if has(&["hil.timeout", "hil.expired"]) {
+        Some("승인 기한 지남")
+    } else if has(&["hil.rejected", "denied", "timeout"]) {
+        Some("승인 거절")
+    } else if has(&["hil.approved", "approval.granted"]) {
+        Some("승인 완료")
+    } else if has(&["superseded"]) {
+        Some("요청 종료")
+    } else if has(&["waiting", "awaiting_approval", "hil.requested"]) {
+        Some("승인 대기")
+    } else {
+        None
+    }
+}
+
 pub(super) fn build_honest_lifecycle_summary(
     spans: &[Value],
     integrity_status: &str,
@@ -423,15 +448,9 @@ pub(super) fn build_honest_lifecycle_summary(
     let app_cnt = stage_count("approval");
     let exe_cnt = stage_count("execute");
     let ver_cnt = stage_count("verify");
-    let has_waiting = spans.iter().any(|s| {
-        let st = s.get("status").and_then(Value::as_str).unwrap_or("");
-        let kd = s.get("kind").and_then(Value::as_str).unwrap_or("");
-        st.contains("대기")
-            || st.contains("요청")
-            || kd.contains("waiting")
-            || kd.contains("awaiting_approval")
-            || kd.contains("hil.requested")
-    });
+    // Steps come in the order of time. The newest word about the approval counts: a request that was
+    // answered afterwards no longer waits.
+    let approval = spans.iter().filter_map(approval_state).next_back();
     // A way back that was only prepared, or a change recorded in monitor-only mode, did not run.
     let only_prepared = exe_cnt > 0
         && spans
@@ -441,11 +460,6 @@ pub(super) fn build_honest_lifecycle_summary(
                 s.pointer("/entry/state").and_then(Value::as_str) == Some("prepared")
                     || s.get("mode_label_ko").and_then(Value::as_str) == Some("관찰 전용")
             });
-    let has_blocked = spans.iter().any(|s| {
-        let st = s.get("status").and_then(Value::as_str).unwrap_or("");
-        let kd = s.get("kind").and_then(Value::as_str).unwrap_or("");
-        st.contains("차단") || kd.contains("timeout") || kd.contains("denied")
-    });
     let all_shadow = !spans.is_empty()
         && spans.iter().all(|s| {
             let m = s
@@ -483,10 +497,8 @@ pub(super) fn build_honest_lifecycle_summary(
             "step": "3. 담당자 승인",
             "owner": "Var",
             "span_count": app_cnt,
-            "state": if has_blocked {
-                "승인 차단"
-            } else if has_waiting {
-                "승인 대기"
+            "state": if let Some(state) = approval {
+                state
             } else if app_cnt > 0 {
                 "승인 완료"
             } else if all_shadow {
@@ -494,7 +506,7 @@ pub(super) fn build_honest_lifecycle_summary(
             } else {
                 "미요청"
             },
-            "current": has_waiting && !has_blocked
+            "current": approval == Some("승인 대기")
         }),
         json!({
             "key": "execute",
@@ -748,8 +760,14 @@ pub(crate) fn build_trace_from_audit_items(
 
 /// Incidents listed in the trace selector. Older ones open by their number.
 const TRACE_LIST_LIMIT: usize = 100;
-/// Steps read per source for one incident.
+/// Steps read per source for one incident. Of a longer one the newest are read.
 const TRACE_SPAN_LIMIT: usize = 100;
+/// Records that say how far a piece of work has come. The newest one is its state. The screen knows the
+/// same list (`TRACE_STATE_KINDS` in `04b-trace-screen.js`).
+const TRACE_STATE_SQL: &str = "(action_kind LIKE 'hil.%' OR action_kind IN ('agent.action_run.planned', \
+    'agent.action_run.awaiting_approval', 'agent.action_run.recommended', 'agent.action_run.superseded', \
+    'agent.context-index', 'control_loop.t0_evaluate', 'control_loop.abstain', 'control_loop.compliant', \
+    'risk_gate.unified', 'incident.open', 'incident.transition'))";
 
 pub async fn fetch_trace(
     db: &DbHandle,
@@ -770,14 +788,23 @@ pub async fn fetch_trace(
         GROUP BY correlation_id ORDER BY 2 DESC LIMIT {TRACE_LIST_LIMIT}), \
         opened AS (SELECT DISTINCT ON (correlation_id) correlation_id, action_kind AS opened_kind, \
         actor AS opened_actor, {detail} AS opened_entry FROM audit_log JOIN recent USING (correlation_id) \
-        ORDER BY correlation_id, seq ASC) \
+        ORDER BY correlation_id, seq ASC), \
+        reached AS (SELECT DISTINCT ON (correlation_id) correlation_id, action_kind AS state_kind, \
+        {detail} AS state_entry FROM audit_log JOIN recent USING (correlation_id) WHERE {TRACE_STATE_SQL} \
+        ORDER BY correlation_id, seq DESC), \
+        problem AS (SELECT DISTINCT ON (correlation_id) correlation_id, entry->>'rule_id' AS problem_rule, \
+        {detail} AS problem_entry FROM audit_log JOIN recent USING (correlation_id) \
+        WHERE action_kind = 'control_loop.t0_evaluate' AND COALESCE(entry->>'rule_title', entry->>'rule_id', '') <> '' \
+        ORDER BY correlation_id, seq DESC) \
         SELECT correlation_id, count(*), \
         to_char(min(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
         to_char(max(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
         max(action_kind), \
         COALESCE(max(NULLIF(COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', entry->>'resource_ref', entry->>'subject_ref', ''), '')), ''), \
-        max(opened_kind), max(opened_actor), max(opened_entry) \
+        max(opened_kind), max(opened_actor), max(opened_entry), \
+        max(state_kind), max(state_entry), max(problem_rule), max(problem_entry) \
         FROM audit_log JOIN recent USING (correlation_id) JOIN opened USING (correlation_id) \
+        LEFT JOIN reached USING (correlation_id) LEFT JOIN problem USING (correlation_id) \
         GROUP BY correlation_id \
         ORDER BY max(last_seq) DESC", detail = entry_detail_sql());
     // The list is bounded; these are the numbers behind it.
@@ -948,6 +975,10 @@ pub async fn fetch_trace(
                 "opened_kind": cell_str(r, 6),
                 "opened_actor": cell_str(r, 7),
                 "opened_entry": serde_json::from_str::<Value>(&cell_str(r, 8)).unwrap_or(Value::Null),
+                "state_kind": cell_str(r, 9),
+                "state_entry": serde_json::from_str::<Value>(&cell_str(r, 10)).unwrap_or(Value::Null),
+                "problem_rule": cell_str(r, 11),
+                "problem_entry": serde_json::from_str::<Value>(&cell_str(r, 12)).unwrap_or(Value::Null),
                 "origin": "audit_log"
             }),
         );
@@ -992,7 +1023,7 @@ pub async fn fetch_trace(
              COALESCE(payload->>'reason', payload->>'step_kind', payload->>'workflow_ref', ''), \
              (EXTRACT(EPOCH FROM recorded_at) * 1000)::bigint, \
              COALESCE(payload->>'target_resource_ref', payload->>'resource_id', '') \
-             FROM process_event WHERE correlation_id = {q_cid} ORDER BY seq ASC LIMIT {lim}"
+             FROM process_event WHERE correlation_id = {q_cid} ORDER BY seq DESC LIMIT {lim}"
         );
         let a_sql = format!(
             "SELECT seq, event_id::text, actor, action_kind, mode, \
@@ -1003,7 +1034,7 @@ pub async fn fetch_trace(
              COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', NULLIF(entry->>'resource_ref', ''), entry->>'subject_ref', ''), \
              COALESCE(entry->>'resource_type', ''), \
              {detail} \
-             FROM audit_log WHERE correlation_id = {q_cid} ORDER BY seq ASC LIMIT {lim}",
+             FROM audit_log WHERE correlation_id = {q_cid} ORDER BY seq DESC LIMIT {lim}",
             detail = entry_detail_sql()
         );
         let (p_res, a_res) = tokio::join!(
@@ -1357,6 +1388,9 @@ pub(crate) fn humanize_incident_text_ko(raw: &str) -> String {
     };
     let res_label = extract_res_suffix(trimmed);
 
+    if low.starts_with("one actor gained privilege, removed logs") {
+        return String::from("권한 획득 뒤 로그 삭제와 키 조회");
+    }
     if low.contains("elevated container restart") || low.contains("container restart rate") {
         return if res_label.is_empty() {
             String::from("컨테이너 재시작 비율 급증 감지")

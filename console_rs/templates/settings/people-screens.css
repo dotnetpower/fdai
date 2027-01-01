@@ -53,14 +53,29 @@ body[data-domain="settings_labs"] .sl-people .sl-rows .settings-row { padding: 1
   .sl-people .sl-rows, .sl-people .fp-card-body { padding-inline: 14px; }
   .sl-people .sl-t2-grid { grid-template-columns: minmax(0, 1fr); }
   .sl-people .cs-select, .sl-people .cs-input { min-height: 44px; }
+  /* An account is a small block instead of a row with six columns */
+  .sl-people #slIamIdentitiesTable thead { display: none; }
+  .sl-people #slIamIdentitiesTable, .sl-people #slIamIdentitiesTable tbody { display: block; min-width: 0; width: 100%; }
+  .sl-people #slIamIdentitiesTable tr.sl-selectable { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 12px 14px; border-bottom: 1px solid var(--cs-hairline-soft); }
+  .sl-people #slIamIdentitiesTable tr.sl-selectable > td { display: block; width: auto; min-width: 0; padding: 0; border: 0; }
+  .sl-people #slIamIdentitiesTable tr.sl-selectable > td:nth-child(-n+2), .sl-people #slIamIdentitiesTable tr.sl-selectable > td:nth-child(4) { grid-column: 1 / -1; }
+  .sl-people #slIamIdentitiesTable tr.sl-selectable > td:nth-child(3) { order: 1; align-self: center; }
+  .sl-people #slIamIdentitiesTable tr.sl-selectable > td:nth-child(5) { order: 2; justify-self: end; align-self: center; }
+  .sl-people #slIamIdentitiesTable tr.sl-selectable > td:nth-child(6) { order: 3; grid-column: 1 / -1; }
+  .sl-people #slIamIdentitiesTable td[data-label]::before { content: attr(data-label) ": "; }
 }
 
 body[data-domain="settings_labs"] .sl-people .cs-btn.is-quiet { border-color: transparent; background: transparent; box-shadow: none; }
 body[data-domain="settings_labs"] .sl-people .cs-btn.is-quiet:hover { background: var(--cs-hover-tint); }
 
 /* People and access */
-.sl-people .sl-tabs-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.sl-people .sl-tabs-row .cs-subtabs { flex: 1 1 auto; min-width: 0; margin: 0; overflow-x: auto; }
+/* The line belongs to the whole row. Without a scroll area the underline of the active tab cannot make one. */
+.sl-people .sl-tabs-row { display: flex; align-items: center; gap: 8px; min-width: 0; border-bottom: 1px solid var(--cs-hairline-soft); }
+.sl-people .sl-tabs-row .cs-subtabs { flex: 1 1 auto; min-width: 0; margin: 0; border-bottom: 0; }
+.sl-people .sl-account .fp-res { font-weight: 600; }
+.sl-people .sl-account small { padding-left: 24px; }
+.sl-commands > summary { cursor: pointer; color: var(--cs-text-soft); font-size: var(--fp-text-body); }
+.sl-commands > div { margin-top: 12px; }
 .sl-people .fp-stack[hidden], .sl-people .fp-card[hidden] { display: none; }
 .sl-people .sl-form-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .sl-people .sl-form-foot > .sl-soft { flex: 1 1 260px; }

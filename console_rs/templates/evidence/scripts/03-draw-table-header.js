@@ -68,7 +68,7 @@
         var rightColX = M + leftColW + 26;
         var rightColW = CW - leftColW - 26;
         blindSpots.forEach(function (bs, bi) {
-          var prioLbl = bs.priority || (bi === 1 ? "단기 · 즉시 보완" : "중기 · 차기 스프린트");
+          var prioLbl = bs.priority || (bi === 1 ? "먼저 하세요" : "급하지 않음");
           var expOutcome = bs.expected_outcome || bs.expectedOutcome || "";
           var statusDisp = fmtInlineNumbersKo(bs.status || "미측정");
           ctx.font = "400 13px " + FONT_SANS;

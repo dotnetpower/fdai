@@ -41,7 +41,11 @@
     const rtCount = (data, tier) => Number(data.tiers?.[RT_TIERS[tier].key]?.count || 0);
     const rtTypeOf = (ev) => gcTypeName(ev.resource_type, ev.resource_label);
     const rtProblem = (ev) => gcProblem(ev.rule_id) || (ev.tier === "T1" ? gcTx("비슷한 사례 찾기", "Search for a similar case") : gcTx("신호 판단", "Judgment of a signal"));
-    const rtTarget = (ev) => String(ev.resource_name || "").trim() || rtTypeOf(ev);
+    const rtTarget = (ev) => {
+      const name = String(ev.resource_name || "").trim(), where = window.FdaiParts.where;
+      const whole = [ev.resource_ref, name].find((ref) => where.isSubscription(ref));
+      return whole ? where.wholeName(whole) : name || rtTypeOf(ev);
+    };
     const rtAsList = (events) => events.map((ev) => ({ name: rtProblem(ev), sub: `${rtTarget(ev)} · ${gcShort(ev.created_at)}`, badge: { text: gcT(rtRoute(ev).name), tone: rtRoute(ev).tone }, onOpen: (node) => rtOpenEvent(ev, node) }));
     const rtRecent = (data, keep) => {
       const list = (data.recent_events || []).filter(keep).slice(0, 8);

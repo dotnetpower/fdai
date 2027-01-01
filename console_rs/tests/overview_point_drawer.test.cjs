@@ -19,12 +19,14 @@ function load({ queueOff = false } = {}) {
   // The shared words of a log signal, from the template as well.
   const shared = fs.readFileSync(path.join(__dirname, "../templates/shared/rule-text.js"), "utf8");
   const log = ["opsLogSignal", "opsLogReading"].map((name) => shared.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n    \\}`))[0]).join("\n");
-  return vm.runInNewContext(`(() => { ${log}; ${block}; return { ${NAMES.join(", ")} }; })()`, {
+  const signals = fs.readFileSync(path.join(__dirname, "../templates/shared/signal-text.js"), "utf8");
+  return vm.runInNewContext(`(() => { ${signals}; ${log}; ${block}; return { ${NAMES.join(", ")} }; })()`, {
     OV_ALERT_RULE_KO: { "fdai.alert.resource_health_outage": "Azure 쪽 문제로 리소스 중단" },
     opsReasonKo: () => "",
     opsRuleNameKo: (id) => (id === "storage.tls" ? "스토리지 TLS 버전" : ""),
     ovWholeSubscriptionKo: () => "Azure 구독 전체",
     ovBuildItemUrl: (panel, item) => `/${panel}?item=${item}`,
+    ruleFixHref: (id) => `/governance/rules?item=${id}`,
     ovPanelOff: () => queueOff,
     ovHumanize: { ruleId: (id) => id, action: (kind) => `기록 ${kind}`, resourceType: (type) => type, remediationAction: (kind) => kind },
   });
@@ -63,6 +65,21 @@ test("the first sentence does not turn a record into an incident or a change", (
   assert.match(f.ovPointLead(point("agent.event", {}), { trace: { span_total: 1 } }), /알림은 없습니다/);
 });
 
+test("every kind of record an agent writes has plain words", () => {
+  const f = load();
+  const title = (kind, fields) => f.ovPointTitle(point(kind, fields));
+  assert.equal(title("agent.cost-anomaly", { reason: "Foundry Models cost 0.67 USD, usually 0.00. Below the alert minimum of 10 USD a day" }), "Foundry Models 하루 비용 0.67달러, 평소 0.00달러 (알림 기준 10달러보다 적음)");
+  assert.equal(title("agent.anomaly", { reason: "AverageResponseTime is at a critical level: 21980.88" }), "평균 응답 시간 21,980.88 ms, 위험 수준");
+  assert.equal(title("hil.requested", { reason: "requested", rule_id: "storage.tls" }), "승인 요청: 스토리지 TLS 버전");
+  assert.equal(title("pantheon.deliberation.sealed", {}), "에이전트들이 논의한 결과를 저장함");
+  for (const kind of ["agent.cost-anomaly", "agent.issue", "agent.action_run.expired", "hil.requested", "hil.approved", "hil.timeout"]) assert.match(f.ovPointLead(point(kind, {})), /니다\.$/, kind);
+});
+
+test("an approval request of a problem that is over asks for nothing", () => {
+  const over = { trace: { spans: [{ kind: "control_loop.compliant" }] }, queue: { items: [], total_count: 250 } };
+  assert.match(load().ovPointNext(point("agent.action_run.awaiting_approval", { rule_id: "storage.tls" }), over, []).text, /할 일은 없습니다/);
+});
+
 test("the target comes from the point, then its trace, and is not guessed", () => {
   const f = load();
   const target = f.ovPointTarget(point("agent.anomaly", {}), { trace: { target_resource_ref: REF } });
@@ -82,7 +99,7 @@ test("the next step follows the current state of the approval, incident or probl
   assert.equal(labels(f.ovPointNext(ask, { queue: { items: [waiting], total_count: 1 } }, []))[0], "승인 요청 열기");
   assert.match(f.ovPointNext(ask, { queue: { items: [], total_count: 0 } }, []).text, /할 일은 없습니다/);
   assert.match(f.ovPointNext(ask, { queue: { items: [], total_count: 250 } }, []).text, /현재 상태를 확인/, "a partly read queue proves nothing");
-  assert.ok(!labels(load({ queueOff: true }).ovPointNext(ask, {}, [])).includes("승인 대기열 열기"));
+  assert.ok(!labels(load({ queueOff: true }).ovPointNext(ask, {}, [])).includes("승인 요청 화면 열기"));
 
   const opened = point("incident.open", {});
   const closed = { ...point("incident.transition", { reason: "resolved" }), seq: 9 };

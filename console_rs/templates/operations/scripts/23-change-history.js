@@ -478,6 +478,15 @@
             { label: opsTx("명령 복사", "Copy the command"), onClick: () => (typeof window.fdaiCopyText === "function" ? window.fdaiCopyText(command, opsTx("명령", "Command")) : navigator.clipboard.writeText(command)) },
             { label: opsTx("권한 다시 확인", "Check the access again"), onClick: () => histAsk("check") },
           ],
+        } : sub.check?.state === "failed" ? {
+          text: opsTx("잠시 후 다시 확인하세요. 계속 실패하면 이 구독을 읽을 권한이 있는지 확인하세요.", "Check again in a moment. If it keeps failing, check the access to this subscription."),
+          links: [{ label: opsTx("다시 확인", "Check again"), onClick: () => histAsk("check") }],
+        } : missing ? {
+          text: opsTx("빈 기간은 Azure에 남은 활동 로그로 채울 수 있습니다. 읽기만 하며 알림은 보내지 않습니다.", "The missing time can be filled from the activity log that Azure still keeps. It only reads and sends no alert."),
+          links: [{ label: opsTx("채울 기간 고르기", "Choose the time to fill"), onClick: () => {
+            parts.drawer.close();
+            window.setTimeout(() => document.getElementById("histFill")?.scrollIntoView({ block: "start" }), 80);
+          } }],
         } : null,
         sections: [
           ...(isDenied ? [{ title: opsTx("명령", "Command"), node: domEl("code", { className: "hist-command", text: command }) }] : []),

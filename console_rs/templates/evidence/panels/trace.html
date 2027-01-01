@@ -1,14 +1,14 @@
 <section class="panel-view" data-parts data-panel-id="trace" data-hub-root="trace" data-panel-title="실행 추적" data-panel-summary="하나의 일이 감지부터 판정, 승인, 실행, 결과 확인까지 거친 단계를 시간순으로 봅니다" hidden>
   <div class="fp-figures trc-figures" role="group" aria-label="실행 추적 요약">
-    <div class="fp-figure">
-      <span class="fp-figure-label">추적한 작업</span>
-      <span class="fp-figure-value trc-figure-value" id="evTraceStatCount">-</span>
-      <span class="fp-figure-note" id="evTraceStatCountNote"></span>
-    </div>
-    <button type="button" class="fp-figure" id="evTraceFigureTime" data-action-surface="sidebar">
-      <span class="fp-figure-label">선택한 작업의 시간</span>
-      <span class="fp-figure-value trc-figure-value" id="evTraceStatDuration">-</span>
-      <span class="fp-figure-note" id="evTraceStatDurationNote"></span>
+    <button type="button" class="fp-figure" id="evTraceFigureWait" data-action-surface="none">
+      <span class="fp-figure-label">승인을 기다리는 작업</span>
+      <span class="fp-figure-value trc-figure-value" id="evTraceStatWait">-</span>
+      <span class="fp-figure-note" id="evTraceStatWaitNote"></span>
+    </button>
+    <button type="button" class="fp-figure" id="evTraceFigureFail" data-action-surface="none">
+      <span class="fp-figure-label">실패하거나 막힌 작업</span>
+      <span class="fp-figure-value trc-figure-value" id="evTraceStatFail">-</span>
+      <span class="fp-figure-note" id="evTraceStatFailNote"></span>
     </button>
     <button type="button" class="fp-figure" id="evTraceFigureCheck" data-action-surface="sidebar">
       <span class="fp-figure-label">기록 변경 여부</span>
@@ -22,7 +22,7 @@
       <div class="fp-card-head"><h3>작업 목록</h3><span class="fp-count" id="evTraceCaseCount"></span></div>
       <div class="fp-card-body">
         <div class="fp-toolbar trc-lookup">
-          <input type="text" class="cs-input" id="evTraceLookupInput" maxlength="200" placeholder="추적 번호로 찾기" aria-label="추적 번호로 찾기" aria-describedby="evTraceLookupHint">
+          <input type="text" class="cs-input" id="evTraceLookupInput" maxlength="200" placeholder="이름, 리소스, 추적 번호" aria-label="작업 이름, 리소스, 추적 번호로 찾기" aria-describedby="evTraceLookupHint">
           <button type="button" class="cs-btn" id="evTraceLookupBtn" data-action-surface="none">찾기</button>
           <button type="button" class="cs-btn is-quiet" id="evTraceLookupReset" data-action-surface="none" hidden>최근 목록</button>
         </div>
@@ -37,7 +37,8 @@
       <div id="evTraceCaseBody" hidden>
         <div class="fp-card-head"><h3 id="evTraceTitle"></h3><span class="fp-count" id="evTraceSub"></span></div>
         <div class="fp-card-body">
-          <div class="trc-meta"><span id="evTraceTarget"></span><span id="evTraceCorrChipHost"></span></div>
+          <div class="trc-meta"><span id="evTraceTarget"></span><button type="button" class="trc-took" id="evTraceFigureTime" data-action-surface="sidebar"></button><span id="evTraceCorrChipHost"></span></div>
+          <div class="trc-result" id="evTraceResult" role="status"></div>
           <ol class="trc-stages" id="evTraceLifecycle" aria-label="처리 과정"></ol>
           <div class="fp-toolbar trc-tools">
             <div class="search-wrap">

@@ -169,7 +169,7 @@
         return m || !/^(구독 최상위|기본 그룹)$/.test(r.rg || "") ? r.rg || (m && m[1]) || "" : "";
       };
       const ovResDay = (iso) => ovHumanize.timestamp(iso).replace(/,?\s+\d{1,2}:\d{2}(:\d{2})?$/, "");
-      const ovResPlace = (r) => (!r.location || /^(global|전역)$/i.test(r.location) ? ovResTx("전역", "Global") : r.location);
+      const ovResPlace = (r) => (!r.location || /^(global|전역)$/i.test(r.location) ? ovResTx("전역", "Global") : window.FdaiParts.region(r.location));
 
       /* ---- Detail panel ---- */
       let resRulesRead = { at: 0, sub: "", answer: null };

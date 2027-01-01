@@ -111,7 +111,7 @@
           title: scopeTx("변경할 수 있는 범위", "Scope that may be changed"),
           summary: acts.length ? scopeTx(`변경할 수 있는 범위가 ${acts.length}개 있습니다. 사전 점검과 담당자 승인을 마쳐야 실행합니다.`, `${acts.length} scopes may be changed. Every change needs a check and an approval first.`) : scopeTx("변경할 수 있는 범위가 없습니다. 모든 구독을 읽기만 합니다.", "Nothing may be changed. Every subscription is read only."),
           sections: acts.length ? [{ title: scopeTx("변경할 수 있는 범위", "Scope that may be changed"), list: acts.map((e) => ({ name: e.resource_group || scopeSubName(e.subscription || e.address), icon: e.resource_group ? "/azure-icons/resource-groups.svg" : "/azure-icons/subscriptions.svg", sub: e.resource_group ? scopeSubName(e.subscription) : scopeTx("구독 전체", "Whole subscription") })) }] : [],
-          links: [{ label: scopeTx("승인 대기열 보기", "Open the approval queue"), href: "/operations/hil-queue" }],
+          links: [{ label: scopeTx("승인 요청 열기", "Open the approval requests"), href: "/operations/hil-queue" }],
         },
         outside: {
           title: scopeTx("범위 밖 변경 시도", "Changes outside the scope"),

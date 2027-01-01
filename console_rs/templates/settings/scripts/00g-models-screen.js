@@ -32,6 +32,11 @@
   }
   const useText = (cap) => (USES[cap] ? t(...USES[cap][1]) : t("이 역할에 연결된 AI 모델입니다.", "The AI model bound to this role."));
   const kind = (tier) => (tier === "T1" ? t("빠른 모델", "Fast model") : tier === "T2" ? t("심층 모델", "Deep model") : t("종류 미지정", "No kind set"));
+  // The button of the screen itself does it, so the drawer needs no way of its own.
+  const measure = () => {
+    const btn = byId("slT1ProbeRunNowBtn");
+    return btn && !btn.disabled ? { label: t("지금 속도 재기", "Measure speed now"), onClick: () => btn.click() } : speed();
+  };
   const speed = () => ({ label: t("빠른 모델 속도", "Speed of the fast models"), href: "/settings/models#slT1ProbeGroup" });
   const health = () => ({ label: t("시스템 상태", "System status"), href: "/settings/diagnostics" });
   const usageLink = (id) => ({ label: t("AI 비용과 사용량", "AI cost and usage"), href: window.fdaiV1Selection?.buildItemUrl ? window.fdaiV1Selection.buildItemUrl("llm-cost", id || null) : "/cost/llm" });
@@ -224,6 +229,19 @@
   // "gpt-6-luna-2026-09-22" was served by the family "gpt-6-luna", not by "gpt-6".
   const servedBy = (family) => (u) => u.model_key === family || (String(u.model_key || "").startsWith(`${family}-`) && /^\d{4}-/.test(String(u.model_key).slice(family.length + 1)));
 
+  // The same choices as in the table and in "Models by role", so the drawer never saves on a way of its own.
+  function fastControls(c) {
+    const chat = byId("slNarratorSelect"), row = [...document.querySelectorAll("#slT1LatencyTbody [data-t1-deployment]")].find((tr) => tr.dataset.t1Deployment === String(c.deployment));
+    const choice = [...(chat?.options || [])].find((o) => o.value === String(c.deployment));
+    const [up, down] = row ? row.querySelectorAll("button") : [];
+    // Only what can be pressed now is offered. The chat offers a part of the fast models.
+    const buttons = [];
+    if (choice && !chat.disabled && chat.value !== choice.value) buttons.push({ label: t("채팅 답변에 사용", "Use for chat"), kind: "main", onClick: () => { chat.value = choice.value; chat.dispatchEvent(new Event("change", { bubbles: true })); } });
+    if (up && !up.disabled) buttons.push({ label: t("순서 올리기", "Move up"), onClick: () => up.click() });
+    if (down && !down.disabled) buttons.push({ label: t("순서 내리기", "Move down"), onClick: () => down.click() });
+    return buttons.length ? el("div", "toolbar-inline sl-wrap", ...buttons.map((b) => P.parts().button(b))) : null;
+  }
+
   function describeFast(deployment) {
     const p = data("t1");
     const c = (p?.routing?.candidates || []).find((x) => String(x.deployment).toLowerCase() === deployment.toLowerCase());
@@ -253,10 +271,11 @@
         [t("호출 횟수", "Calls"), used.length ? t(`${num(calls)}회`, num(calls)) : "", t("이 모델을 호출한 기록이 없음", "no call to this model was recorded")],
       ],
       next: state.tone === "live" ? null : {
-        steps: c.status === "unhealthy" ? [t("Azure에서 이 배포가 남아 있는지 확인하세요.", "Check in Azure that this deployment still exists."), t("'지금 속도 재기'로 다시 확인하세요.", "Check it again with 'Measure speed now'.")]
-          : [t("'지금 속도 재기'를 누르면 현재 속도를 알 수 있습니다.", "Press 'Measure speed now' to see its current speed.")],
-        links: [speed(), usageLink(c.deployment)],
+        steps: c.status === "unhealthy" ? [t("Azure에서 이 배포가 남아 있는지 확인하세요.", "Check in Azure that this deployment still exists."), t("속도를 다시 재서 확인하세요.", "Measure the speed again.")]
+          : [t("속도를 재면 지금 얼마나 빨리 답하는지 알 수 있습니다.", "Measure the speed to see how fast it answers now.")],
+        links: [measure(), usageLink(c.deployment)],
       },
+      sections: [fastControls(c)].filter(Boolean).map((node) => ({ title: t("바꾸기", "Change"), text: t("바꾸면 바로 저장합니다.", "A change is saved at once."), node })),
       refs: [[t("모델", "Model"), c.family], [t("연결 주소", "Endpoint"), c.endpoint], [t("마지막 오류", "Last error"), c.last_error]],
     };
   }

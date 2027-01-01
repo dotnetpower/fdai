@@ -1315,7 +1315,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
                     {
                         "ico": "/azure-icons/resource-graph.svg",
                         "name": format!("{repo_slug} · 커밋 {short_sha}"),
-                        "sub": format!("실측 보안 이슈 {issue_cnt}건 · 기록 시각: {updated}"),
+                        "sub": format!("보안 이슈 {issue_cnt}건 · 기록 시각: {updated}"),
                         "sev": if issue_cnt > 0 { "높음" } else { "정상" },
                         "cls": if issue_cnt > 0 { "tone-sec" } else { "tone-live" }
                     }

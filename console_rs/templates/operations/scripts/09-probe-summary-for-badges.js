@@ -482,7 +482,7 @@
           break;
         }
         case "hil-queue": {
-          const hitIdx = HIL_ITEMS.findIndex((it) => matchesDeepLinkToken(targetId, [it.id, it.rawKey, it.linkedInc, it.auditSeq, it.rawTarget, it.targetHuman, it.rawRuleId, it.title]));
+          const hitIdx = HIL_ITEMS.findIndex((it) => matchesDeepLinkToken(targetId, [it.id, it.rawKey, it.linkedInc, it.corr, it.auditSeq, it.rawTarget, it.targetHuman, it.rawRuleId, it.title]));
           if (hitIdx >= 0) {
             const hit = HIL_ITEMS[hitIdx];
             matched = true;

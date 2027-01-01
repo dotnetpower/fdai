@@ -74,6 +74,13 @@
       const hit = REPORTED.find(([pattern]) => pattern.test(String(name || "")));
       return (hit && (hit.length > 2 ? hit[4] : PROBLEM[hit[1]]?.[2])) || null;
     };
+    /** Where the rules screen shows how to fix one rule. A rule without such a guide opens its own page. */
+    const ruleFixHref = (ref) => {
+      const id = String(ref || "").replace(/^rule:/i, "");
+      return `/governance/rules?tab=${PROBLEM[id] ? "todo" : "rules"}&item=${encodeURIComponent(id)}`;
+    };
+    // Screens whose scripts live in another scope of the page, such as the ontology, take it from the window.
+    if (typeof window !== "undefined") window.fdaiRuleFixHref = ruleFixHref;
     if (typeof window !== "undefined") (window.__FDAI_I18N_DOMAIN_CATALOGS__ ||= []).push(Object.fromEntries(REPORTED.filter((entry) => entry.length > 2).map((entry) => entry[4])));
 
     // Mandatory monitoring: the states of a check, the most urgent first, and what each one means.

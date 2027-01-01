@@ -323,7 +323,25 @@
     "보고서 라이브러리 패널 펼치기": "Show the report library panel",
     "운영 보고서 프리뷰 및 내보내기 도구": "Report preview and export tools",
     "보안 · Entra 로그인·감사 로그 종합 분석 보고서": "Security · Entra Sign-in and Audit Log Report",
-    "보안 · Entra 포렌식": "Security · Entra log analysis",
+    "보안 · Entra 기록": "Security · Entra log analysis",
+    "승인할 사람을 정하지 않음": "No approver is set", "담당자를 정하지 않음": "No owner is set", "보안 · 개발 담당자를 정하지 않음": "No security or development owner is set",
+    "기한 기록 없음": "No due date recorded", "정해진 기한 없음": "No due date", "바로 확인": "Check now",
+    "프로그램 보안과 안전한 배포": "Application security and safe releases",
+    "급하지 않음": "Not urgent", "먼저 하세요": "Do this first", "급하지 않음 · 웹 수집을 쓸 때": "Not urgent · when web collection is used",
+    "Azure 청구서 데이터를 연결하지 않아 비용을 대조하지 못했습니다.": "The Azure billing data is not connected, so the costs could not be compared.",
+    "구독마다 비용 내보내기를 만들고 그 저장소를 연결하세요.": "Create a cost export in every subscription and connect its storage.",
+    "구독별 실제 지출과 줄일 수 있는 비용": "The real spending of every subscription and what can be saved",
+    "지켜보는 대상 가운데 상태 변화까지 확인한 것만 완료로 셉니다.": "Only targets whose state changes were confirmed count as complete.",
+    "중요한 리소스 그룹부터 상태 변화가 빠짐없이 들어오는지 확인하세요.": "Start with the important resource groups and check that every state change arrives.",
+    "중요한 서비스의 상태 변화": "State changes of important services",
+    "웹 수집 자료": "Collected web pages",
+    "FDAI가 웹에서 모아 저장한 자료입니다. 웹 수집을 켜야 쌓입니다.": "Pages that FDAI collected from the web. They appear once web collection is on.",
+    "웹 자료를 근거로 쓰려면 웹 수집을 켜세요.": "Turn on web collection to use web pages as evidence.",
+    "근거로 쓴 웹 자료의 원본": "The originals of web pages used as evidence",
+    "승인해야 실행": "Runs only after an approval",
+    "보안 관제": "Security monitoring",
+    "Entra 로그인 기록을 읽을 권한이 아직 없어 이 부분은 비어 있습니다. AuditLog.Read.All과 Directory.Read.All 권한이나 Log Analytics 읽기 권한을 주면 채워집니다.": "This part is empty because FDAI may not read the Entra sign-in records yet. Give it AuditLog.Read.All and Directory.Read.All, or read access to Log Analytics.",
+    "권한 획득 뒤 로그 삭제와 키 조회": "Permissions gained, then logs deleted and keys read",
     "Entra 실측 연동": "Entra data connected",
     "클라우드 보안 실측 연동": "Cloud security data connected",
     "Entra 권한 연결 대기": "Waiting for Entra permissions",
@@ -445,6 +463,24 @@
     [/^실제 보안 · Entra 로그 데이터 \(읽기 전용 · Zero-PII · (.+)\)$/, function (_m, sc) {
       return "Live security and Entra log data (read-only · Zero-PII · " + subTr(sc).replace(/\.$/, "") + ")";
     }],
+    [/^실제 보안 · Entra 로그 데이터 \(읽기 전용 · 개인 정보 가림 · (.+)\)$/, function (_m, sc) { return "Live security and Entra log data (read-only · personal data masked · " + subTr(sc).replace(/\.$/, "") + ")"; }],
+    [/^(최근|전체) (\d[\d,]*)건 검사 · 빠진 기록 (\d[\d,]*)건$/, function (_m, part, a, b) { return (part === "최근" ? "Checked last " : "Checked all ") + a + " · " + b + " missing"; }],
+    [/^심각도 (\S+) · 승인을 기다리는 요청 (\d[\d,]*)건(?: · 대상 리소스 (\d[\d,]*)개)?$/, function (_m, sev, n, res) {
+      return "Severity " + subTr(sev) + " · " + n + " waiting for approval" + (res ? " · " + res + (res === "1" ? " target resource" : " target resources") : "");
+    }],
+    [/^대상 리소스 (\d[\d,]*)개$/, function (_m, n) { return n + (n === "1" ? " target resource" : " target resources"); }],
+    [/^심각도 (\S+) · 아직 해결되지 않았습니다(?: · (.+))?$/, function (_m, sev, more) { return "Severity " + subTr(sev) + " · not solved yet" + (more ? " · " + subTr(more) : ""); }],
+    [/^장애 (\S+): 원인을 찾고 대응하기$/, function (_m, id) { return "Incident " + id + ": find the cause and respond"; }],
+    [/^장애 (\S+): (.+)$/, function (_m, id, title) { return "Incident " + id + ": " + subTr(title); }],
+    [/^코드 보안 긴급·높음 항목 (\d[\d,]*)건: 고칠 순서 정하기$/, function (_m, n) { return n + " critical or high code security findings: decide what to fix first"; }],
+    [/^찾은 항목 (\d[\d,]*)건 가운데 긴급·높음이 (\d[\d,]*)건입니다(?: · (.+))?$/, function (_m, all, n, more) { return n + " of " + all + " findings are critical or high" + (more ? " · " + subTr(more) : ""); }],
+    [/^(.+) 동안 Entra 로그인과 변경 기록 (\d[\d,]*)건을 확인해 위험한 신호 (\d[\d,]*)건을 찾았습니다\. 관리자 역할, 앱 비밀 값, 조건부 액세스 정책은 (\d[\d,]*)번 바뀌었습니다\.$/, function (_m, win, n, bad, c) {
+      return subTr(win) + ": " + n + " Entra sign-in and change records were checked, with " + bad + " risky signals. Administrator roles, app secrets and Conditional Access policies changed " + c + " times.";
+    }],
+    [/^확인된 취약점은 (\d[\d,]*)건\(코드 보안 긴급·높음 (\d[\d,]*)건 · Defender CVE (.+?)\)입니다\. 외부 노출과 설정 점검에서는 (\d[\d,]*)건\(긴급·높음 (\d[\d,]*)건\)을 찾았습니다\.$/, function (_m, all, code, cve, found, high) {
+      return all + " confirmed vulnerabilities (" + code + " critical or high in code · Defender CVE " + subTr(cve) + "). The checks of exposure and settings found " + found + " (" + high + " critical or high).";
+    }],
+    [/^확인 (\d[\d,]*)건 · 위험한 신호 (\d[\d,]*)건 · 권한과 정책 변경 (\d[\d,]*)건$/, function (_m, a, b, c) { return a + " checked · " + b + " risky signals · " + c + " changes of rights and policies"; }],
     [/^"(실제 .+)"$/, function (_m, t) { return "\"" + subTr(t) + "\""; }],
     [/^심각도 (\S+) · 담당자 승인 대기열에 (\d[\d,]*)건 대기 중(?: · 대상 리소스 (\d[\d,]*)개 \(전체 범위 기준\))?$/, function (_m, sev, n, res) {
       return "Severity " + subTr(sev) + " · " + n + " waiting for approval" + (res ? " · " + res + (res === "1" ? " target resource" : " target resources") + " (All scopes)" : "");

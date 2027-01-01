@@ -1276,6 +1276,7 @@
         targets: item.targets,
         facts,
         sections: item.sections,
+        again: () => window.fdaiPeoplePanels.describe(panelId, itemId, el),
         flow: item.flow,
         next: item.next !== undefined ? item.next : step || links.length ? { text: step || tx("할 일은 없습니다.", "Nothing needs to be done."), links } : null,
         refs: item.refs || (item.techFacts || []).filter((r) => r[1] != null && String(r[1]).trim() !== ""),
@@ -1578,6 +1579,9 @@
         btn.classList.toggle("is-active", on);
         btn.setAttribute("aria-selected", String(on));
         btn.tabIndex = on ? 0 : -1;
+        // On a phone the tabs scroll, so the chosen one comes into sight.
+        const bar = on && btn.parentElement;
+        if (bar && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = btn.offsetLeft - bar.offsetLeft - 16;
       });
       document.querySelectorAll("[data-iam-subpanel]").forEach((panel) => {
         panel.hidden = panel.getAttribute("data-iam-subpanel") !== key;

@@ -33,7 +33,7 @@ function load(lang) {
   };
   const screens = vm.runInNewContext(`(() => {${SCRIPT}\nreturn { TASK_SCREENS, openTaskLink };})()`, sandbox);
   let opened = null;
-  sandbox.window.FdaiParts = { drawer: { open: (d) => { opened = d; return d; } } };
+  sandbox.window.FdaiParts = { region: (code) => code, button: (b) => b, drawer: { open: (d) => { opened = d; return d; } } };
   const rows = (panel, d) => screens.TASK_SCREENS[panel].read(d);
   const drawer = (row) => { opened = null; row.open(null); return opened; };
   const figures = (panel, d) => screens.TASK_SCREENS[panel].figures(d, rows(panel, d));

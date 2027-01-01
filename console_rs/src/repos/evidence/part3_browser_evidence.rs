@@ -1186,9 +1186,9 @@ pub async fn fetch_reports(
             let verified = gaps == 0;
             let st = if verified { "verified" } else { "tampered" };
             let scope_txt = if (cw as i64) < audit_total {
-                format!("최근 {cw}건 부분 검사 · 결손 {gaps}건")
+                format!("최근 {cw}건 검사 · 빠진 기록 {gaps}건")
             } else {
-                format!("전체 {cw}건 검사 · 결손 {gaps}건")
+                format!("전체 {cw}건 검사 · 빠진 기록 {gaps}건")
             };
             (st, verified, json!(gaps), cw, lseq, scope_txt)
         }
@@ -1292,13 +1292,13 @@ pub async fn fetch_reports(
                 "tone": if prio <= 2 { "sec" } else { "human" },
                 "title": format!("{rule_ko}: {act_ko} ({}건)", fmt_ko_num(cnt_i64)),
                 "reason": format!(
-                    "심각도 {sev_disp} · 담당자 승인 대기열에 {}건 대기 중",
+                    "심각도 {sev_disp} · 승인을 기다리는 요청 {}건",
                     fmt_ko_num(cnt_i64)
                 ),
-                "impact": format!("대상 리소스 {}개 (전체 범위 기준)", fmt_ko_num(cnt_i64)),
-                "owner": "담당 승인자 미배정",
+                "impact": format!("대상 리소스 {}개", fmt_ko_num(cnt_i64)),
+                "owner": "승인할 사람을 정하지 않음",
                 "time_kind": "due",
-                "due_at": if exp.is_empty() { String::from("만료 시각 미기록") } else { exp }
+                "due_at": if exp.is_empty() { String::from("기한 기록 없음") } else { exp }
             }),
         ));
     }
@@ -1321,15 +1321,12 @@ pub async fn fetch_reports(
                         "kind": "검토 권장 사항",
                         "severity": sev_disp,
                         "tone": "sec",
-                        "title": format!("진행 중 장애 {num} 원인 확정 및 대응 점검"),
-                        "reason": format!(
-                            "심각도 {sev_disp} · {}",
-                            if title_ko.is_empty() { "운영 이상 대응 진행 중" } else { &title_ko }
-                        ),
-                        "impact": "서비스 회복탄력성 (전체 범위 기준)",
-                        "owner": "장애 대응 책임자 (미지정)",
+                        "title": if title_ko.is_empty() { format!("장애 {num}: 원인을 찾고 대응하기") } else { format!("장애 {num}: {title_ko}") },
+                        "reason": format!("심각도 {sev_disp} · 아직 해결되지 않았습니다"),
+                        "impact": "서비스 안정성",
+                        "owner": "담당자를 정하지 않음",
                         "time_kind": "opened",
-                        "due_at": if opened.is_empty() { String::from("즉시 검토") } else { opened }
+                        "due_at": if opened.is_empty() { String::from("바로 확인") } else { opened }
                     }),
                 ));
             }
@@ -1344,16 +1341,16 @@ pub async fn fetch_reports(
                 "kind": "검토 권장 사항",
                 "severity": "높음",
                 "tone": "sec",
-                "title": format!("코드 보안 중요·높음 사전 점검 항목 {}건 우선 개선 계획 승인", fmt_ko_num(cs_crit_high)),
+                "title": format!("코드 보안 긴급·높음 항목 {}건: 고칠 순서 정하기", fmt_ko_num(cs_crit_high)),
                 "reason": format!(
-                    "최근 스캔 총 {}건 중 중요·높음 {}건 식별 (전체 저장소 기준)",
+                    "찾은 항목 {}건 가운데 긴급·높음이 {}건입니다",
                     fmt_ko_num(cs_total),
                     fmt_ko_num(cs_crit_high)
                 ),
-                "impact": "애플리케이션 보안 및 배포 안전성",
-                "owner": "보안·개발 리드 (미지정)",
+                "impact": "프로그램 보안과 안전한 배포",
+                "owner": "보안 · 개발 담당자를 정하지 않음",
                 "time_kind": "plan",
-                "due_at": "차기 스프린트 전 검토"
+                "due_at": "정해진 기한 없음"
             }),
         ));
     }
@@ -1478,7 +1475,7 @@ pub async fn fetch_reports(
 
     let risk_bars = vec![
         json!({ "label": "코드 보안 중요·높음", "value": if cs_measured { json!(cs_crit_high) } else { Value::Null }, "tone": "sec", "unit": "건", "note": if cs_measured { format!("전체 {cs_total}건 중") } else { String::from("미측정") } }),
-        json!({ "label": "담당자 승인 대기", "value": hil_pending_total, "tone": "human", "unit": "건", "note": "명시적 승인 필요" }),
+        json!({ "label": "담당자 승인 대기", "value": hil_pending_total, "tone": "human", "unit": "건", "note": "승인해야 실행" }),
         json!({ "label": "진행 중 장애", "value": inc_open, "tone": "sec", "unit": "건", "note": format!("전체 {inc_total}건 중") }),
         json!({ "label": "감지된 주의 항목", "value": active_findings, "tone": "sre", "unit": "건", "note": "자동 점검 감지" }),
     ];
@@ -1486,30 +1483,30 @@ pub async fn fetch_reports(
     let blind_spots = vec![
         json!({
             "area": "클라우드 비용 · 청구서 대조",
-            "priority": "중기 · 비용 관리 연동",
+            "priority": "급하지 않음",
             "status": "미수집",
             "reason": "External cloud cost export source is not connected; never substituted with zero.",
-                "reason_ko": "외부 클라우드 비용 내보내기 데이터가 연결되지 않아 0원으로 표시하지 않았습니다.",
-            "recommendation": "구독별 비용 내보내기 저장소를 연결해 비용 관리 지표를 활성화하세요.",
-            "expected_outcome": "구독별 실지출·유휴 절감 가시성 확보"
+                "reason_ko": "Azure 청구서 데이터를 연결하지 않아 비용을 대조하지 못했습니다.",
+            "recommendation": "구독마다 비용 내보내기를 만들고 그 저장소를 연결하세요.",
+            "expected_outcome": "구독별 실제 지출과 줄일 수 있는 비용"
         }),
         json!({
             "area": "모니터링 점검 완료율",
-            "priority": "단기 · 즉시 보완",
+            "priority": "먼저 하세요",
             "status": format!("완료 {} / 전체 {}건", fmt_ko_num(cov_complete), fmt_ko_num(cov_total)),
             "reason": "Tracked monitoring targets and verified state-transition counts are reported separately.",
-                "reason_ko": "등록된 모니터링 대상 수와 실제 상태 변경 이력 검증 완료 수를 구분해 집계합니다.",
-            "recommendation": "핵심 운영 리소스 그룹부터 상태 변경 수집 파이프라인의 완전성 검증을 우선 완료하세요.",
-            "expected_outcome": "핵심 워크로드 상태 변경 탐지 완결성 확보"
+                "reason_ko": "지켜보는 대상 가운데 상태 변화까지 확인한 것만 완료로 셉니다.",
+            "recommendation": "중요한 리소스 그룹부터 상태 변화가 빠짐없이 들어오는지 확인하세요.",
+            "expected_outcome": "중요한 서비스의 상태 변화"
         }),
         json!({
-            "area": "격리 브라우저 웹 수집 자료",
-            "priority": "중기 · 정책 활성화",
-            "status": format!("보관 {}건 · 보류 미수집", fmt_ko_num(browser_total)),
+            "area": "웹 수집 자료",
+            "priority": "급하지 않음 · 웹 수집을 쓸 때",
+            "status": format!("보관 {}건", fmt_ko_num(browser_total)),
             "reason": "No browser evidence items are stored and pending archive aggregation is not connected.",
-                "reason_ko": "현재 저장된 웹 수집 자료가 없으며 보류 기록 집계 데이터가 연결되지 않았습니다.",
-            "recommendation": "외부 웹 자료 수집 정책 활성화 시 3종 확인 지문(화면 구조·텍스트·스크린샷)을 함께 기록하세요.",
-            "expected_outcome": "외부 웹 자료 위변조 검증 및 악성 입력 차단"
+                "reason_ko": "FDAI가 웹에서 모아 저장한 자료입니다. 웹 수집을 켜야 쌓입니다.",
+            "recommendation": "웹 자료를 근거로 쓰려면 웹 수집을 켜세요.",
+            "expected_outcome": "근거로 쓴 웹 자료의 원본"
         }),
     ];
 
@@ -1643,21 +1640,21 @@ pub async fn fetch_reports(
             "id": "security-posture-live",
             "title": "보안 · Entra 로그인·감사 로그 종합 분석 보고서",
             "version": "v1-live",
-            "category": "보안 · Entra 포렌식",
+            "category": "보안 · Entra 기록",
             "status": if entra_high_risk > 0 || vuln_crit_high > 0 || open_ont_crit_high > 0 { "검토 필요" } else if entra_measured || vuln_measured || effective_exposure_findings > 0 { "수집 완료" } else { "부분 수집" },
             "tone": if entra_high_risk > 0 || vuln_crit_high > 0 || open_ont_crit_high > 0 { "sec" } else if entra_measured || vuln_measured { "live" } else { "human" },
             "avail_label": format!("{} · {} · Excel(8시트+차트) · 벡터 PDF 지원", if entra_measured { "Entra 실측 연동" } else if vuln_measured || effective_exposure_findings > 0 { "클라우드 보안 실측 연동" } else { "Entra 권한 연결 대기" }, win_ko),
-            "prov_kind": format!("실제 보안 · Entra 로그 데이터 (읽기 전용 · Zero-PII · {scope_qualifier})"),
+            "prov_kind": format!("실제 보안 · Entra 로그 데이터 (읽기 전용 · 개인 정보 가림 · {scope_qualifier})"),
             "generated_at": generated_at,
             "scope_qualifier": scope_qualifier,
             "integrity_summary": integrity_summary_ko,
             "executive_highlights": [
                 if entra_measured {
-                    format!("{win_ko} 동안 Entra 로그인·디렉터리 감사 총 {}건을 평가해 고위험 이상 신호 {}건과 특권 역할·앱 시크릿·CA 정책 변경 {}건을 탐지했습니다.", fmt_ko_num(entra_eval_total), fmt_ko_num(entra_high_risk), fmt_ko_num(entra_priv_chg))
+                    format!("{win_ko} 동안 Entra 로그인과 변경 기록 {}건을 확인해 위험한 신호 {}건을 찾았습니다. 관리자 역할, 앱 비밀 값, 조건부 액세스 정책은 {}번 바뀌었습니다.", fmt_ko_num(entra_eval_total), fmt_ko_num(entra_high_risk), fmt_ko_num(entra_priv_chg))
                 } else {
-                    String::from("Entra Graph(AuditLog.Read.All · Directory.Read.All) 또는 Log Analytics 읽기 권한 연결 대기 중이며, 미수집 수치는 0으로 대체하지 않고 정직하게 표시합니다.")
+                    String::from("Entra 로그인 기록을 읽을 권한이 아직 없어 이 부분은 비어 있습니다. AuditLog.Read.All과 Directory.Read.All 권한이나 Log Analytics 읽기 권한을 주면 채워집니다.")
                 },
-                format!("확인된 취약점 {}건(코드 보안 중요·높음 {}건 · Defender CVE {defender_cve_text})과 노출·사전 점검 신호 {}건(중요·높음 {}건)을 3계층 보안 기준으로 분리해 Excel(Summary 대시보드·차트·8개 상세 시트) 및 WEF 벡터 PDF로 즉시 추출하거나 정기 이메일 발송할 수 있습니다.", fmt_ko_num(vuln_crit_high), fmt_ko_num(cs_crit_high), fmt_ko_num(effective_exposure_findings), fmt_ko_num(open_ont_crit_high))
+                format!("확인된 취약점은 {}건(코드 보안 긴급·높음 {}건 · Defender CVE {defender_cve_text})입니다. 외부 노출과 설정 점검에서는 {}건(긴급·높음 {}건)을 찾았습니다.", fmt_ko_num(vuln_crit_high), fmt_ko_num(cs_crit_high), fmt_ko_num(effective_exposure_findings), fmt_ko_num(open_ont_crit_high))
             ],
             "scorecards": exec_scorecards,
             "decisions": decisions,
@@ -1675,10 +1672,9 @@ pub async fn fetch_reports(
                 { "k": "노출 위험 · 사전 점검", "v": format!("{}건", fmt_ko_num(effective_exposure_findings)), "note": if open_ont_crit_high > 0 { format!("중요·높음 {}건 · 공식 CVE·KEV와 분리", fmt_ko_num(open_ont_crit_high)) } else { String::from("공식 CVE·KEV와 분리 집계") }, "unavail": false }
             ],
             "rows": [
-                { "item": "Entra 로그인 · 디렉터리 감사 자동 분석", "owner": "보안 관측 · Zero-PII", "result": if entra_measured { format!("평가 {}건 · 고위험 {}건 · 특권/앱/CA 변경 {}건", fmt_ko_num(entra_eval_total), fmt_ko_num(entra_high_risk), fmt_ko_num(entra_priv_chg)) } else { String::from("미수집 (AuditLog.Read.All · Directory.Read.All 권한 연결 대기)") }, "as_of": generated_at },
+                { "item": "Entra 로그인 · 디렉터리 감사 자동 분석", "owner": "보안 관제", "result": if entra_measured { format!("확인 {}건 · 위험한 신호 {}건 · 권한과 정책 변경 {}건", fmt_ko_num(entra_eval_total), fmt_ko_num(entra_high_risk), fmt_ko_num(entra_priv_chg)) } else { String::from("미수집 (AuditLog.Read.All · Directory.Read.All 권한 연결 대기)") }, "as_of": generated_at },
                 { "item": "코드 보안 · Defender 확인된 취약점 (CVE·KEV)", "owner": "보안 점검", "result": if vuln_measured { format!("{}건 (코드 중요·높음 {} · Defender CVE {defender_cve_text} / 전체 {}건)", fmt_ko_num(vuln_crit_high), fmt_ko_num(cs_crit_high), fmt_ko_num(vuln_total)) } else { String::from("스캔 미수집") }, "as_of": generated_at },
-                { "item": "노출 · 연계 위험 및 사전 점검 신호", "owner": "구성 · 노출 분석", "result": format!("주의 항목 {}건 (중요·높음 {}건) · 진행 중 장애 {}건", fmt_ko_num(effective_exposure_findings), fmt_ko_num(open_ont_crit_high), fmt_ko_num(inc_open)), "as_of": generated_at },
-                { "item": "Excel · 벡터 PDF · 정기 이메일 첨부", "owner": "보고서 내보내기", "result": "Excel 8개 상세 시트+차트 · WEF 벡터 PDF(요약/상세) · 정기 메일 발송 지원", "as_of": generated_at }
+                { "item": "노출 · 연계 위험 및 사전 점검 신호", "owner": "구성 · 노출 분석", "result": format!("주의 항목 {}건 (중요·높음 {}건) · 진행 중 장애 {}건", fmt_ko_num(effective_exposure_findings), fmt_ko_num(open_ont_crit_high), fmt_ko_num(inc_open)), "as_of": generated_at }
             ],
             "sources": [
                 { "name": "Entra Sign-in · Directory Audit 자동 수집", "state": if entra_measured { format!("수집 완료 · {}건", fmt_ko_num(entra_eval_total)) } else { String::from("미수집 (읽기 권한 연결 대기)") }, "tone": if entra_measured { "live" } else { "human" }, "as_of": generated_at },

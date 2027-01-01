@@ -266,6 +266,7 @@ void main(){
       }
       function shared(k) { gl.useProgram(k.p); gl.uniform3f(k.u("u_cam"), at.x, at.y, at.z); gl.uniform2f(k.u("u_view"), W, H); gl.uniform1f(k.u("u_dpr"), dpr); gl.uniform1i(k.u("u_focus"), focus); gl.uniform1f(k.u("u_dim"), dimNow); }
       function draw() {
+        if (hover >= 0 && tip.at !== JSON.stringify(at)) hint(-1); // the map moved on: another resource may be under the pointer
         gl.viewport(0, 0, base.width, base.height); gl.clearColor(...hex(look.back), 1); gl.clear(gl.COLOR_BUFFER_BIT);
         const { cell, glow, box } = parts, far = look.far.flatMap(hex);
         shared(box); for (const [u, c] of [["u_sub", look.sub], ["u_group", look.group], ["u_line", look.line], ["u_hot", look.hot]]) gl.uniform3fv(box.u(u), hex(c));
@@ -396,8 +397,9 @@ void main(){
       const inside = (e) => { const r = host.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
       host.addEventListener("wheel", (e) => {
         if (e.target.closest(".rmap-float")) return;
-        const u = e.deltaMode ? 33 : 1, d = e.deltaY * u; if (d > 0 && aim.z <= 1.001 && !e.ctrlKey) return; // at the far end the page scrolls on
-        e.preventDefault(); const [x, y] = inside(e), touchpad = Math.abs(d) < 40; let by = Math.exp(-d * (e.ctrlKey ? 0.006 : 0.0024)); if (aim.z * by < 1) by = 1 / aim.z;
+        if (!e.ctrlKey && !e.metaKey) { window.FdaiParts?.zoomFlash(host); return; } // without the key the page scrolls, as on every diagram
+        e.preventDefault(); window.FdaiParts?.zoomKnown();
+        const d = e.deltaY * (e.deltaMode ? 33 : 1), [x, y] = inside(e), touchpad = Math.abs(d) < 40; let by = Math.exp(-d * (touchpad ? 0.006 : 0.0024)); if (aim.z * by < 1) by = 1 / aim.z;
         if (by * aim.z <= 1.0001) return glide(home(), 70);
         zoom(by, x, y, touchpad ? 18 : 70);
       }, { passive: false });
@@ -415,7 +417,7 @@ void main(){
       function hint(n, x, y) {
         if (n < 0) { tip.hidden = true; hover = -1; host.classList.remove("is-over"); return; }
         if (n !== hover) { hover = n; const b = cellBox(n).g; tip.replaceChildren(node("b", "", { textContent: D.name(n) }), node("span", "", { textContent: `${D.kind(n)} · ${D.note(n)}` }), node("small", "", { textContent: `${b.sub.name} / ${b.name}` })); tip.hidden = false; host.classList.add("is-over"); tip.size = [tip.offsetWidth, tip.offsetHeight]; }
-        const [w, h] = tip.size; tip.style.transform = `translate(${x + 18 + w > W ? x - w - 12 : x + 18}px,${y + 18 + h > H ? y - h - 12 : y + 18}px)`;
+        tip.at = JSON.stringify(at); const [w, h] = tip.size; tip.style.transform = `translate(${x + 18 + w > W ? x - w - 12 : x + 18}px,${y + 18 + h > H ? y - h - 12 : y + 18}px)`;
       }
       host.addEventListener("pointermove", (e) => { if (e.pointerType === "touch" || fingers.size || !D) return; if (e.target.closest(".rmap-float, .rmap-mini, button")) return hint(-1); const [x, y] = inside(e), f = under(x, y); hint(f.g && f.g.q * at.z >= 9 && f.g.q * at.z < 104 ? f.n : -1, x, y); });
       host.addEventListener("pointerleave", () => hint(-1));

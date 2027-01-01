@@ -111,6 +111,8 @@
     }
     /** Questions and answers stay in their own words; the page translator would change single words in them. */
     function cvAnswer(text) {
+      // A stored answer can hold the heading of its sources at the end of the last sentence.
+      text = text.replace(/\s*#{1,4}\s*Sources:?[ \t]*/g, `\n\n### ${gcTx("참고한 화면", "Sources")}\n\n`);
       const box = gcEl("div", { className: "rc-answer", "data-i18n-skip": "" });
       box.append(window.FdaiCodeBlock?.renderMarkdown?.(text, { compact: true }) || text);
       return box;
@@ -166,7 +168,7 @@
           [gcTx("시작한 화면", "Started on"), row.start, gcTx("기록이 없습니다", "Not recorded")],
           [gcTx("마지막 대화", "Last message"), gcWhen(row.at)],
         ] : [],
-        next: { links: gcLinks({ panel: "chat", label: gcTx("원래 대화를 열어 이어서 묻기", "Open the conversation and go on"), href: `/chat/sessions/${encodeURIComponent(row.id)}` }) },
+        next: { text: gcTx("더 궁금한 것이 있으면 이 대화에 이어서 물어보세요.", "Ask more in the same conversation."), links: gcLinks({ panel: "chat", label: gcTx("이어서 묻기", "Go on with it"), href: `/chat/sessions/${encodeURIComponent(row.id)}` }) },
         refs: [[gcTx("대화 ID", "Conversation ID"), row.id]],
         context: cvContext,
         pending: [gcTx("대화 내용", "Conversation")],

@@ -127,19 +127,24 @@
         if (id.indexOf("signal.detection-not-ready") === 0) return evTx("탐지 준비 부족", "Detection is not ready");
         return evTx("평소와 다른 신호", "Unusual signal");
       }
+      // The same short words as the operating rules screen and the dashboard.
+      if (typeof PROBLEM !== "undefined" && PROBLEM[id]) return evTx(PROBLEM[id][2][0], PROBLEM[id][2][1]);
+      if (opsRuleNameKo(id)) return evTx(opsUnmetPolicyKo(opsRuleNameKo(id)), opsRuleNameEn(id).replace(/ (baseline|standard|policy)$/i, "") + (opsCveOfRule(id) ? "" : ": not met"));
       var said = reportedWords(ruleTitle);
       if (said) return evTx(said[0], said[1]);
       if (evFindingText(ruleTitle)) return evFindingText(ruleTitle);
       var policy = id.match(/^azure-policy\.([0-9a-f-]{36})$/);
       if (policy) return AZURE_POLICY_DEF_KO[policy[1]] ? evTr(opsUnmetPolicyKo(AZURE_POLICY_DEF_KO[policy[1]])) : evTx("Azure Policy 기준 미충족", "Azure Policy is not met");
-      return opsRuleNameKo(id) ? evTr(opsUnmetPolicyKo(opsRuleNameKo(id))) : "";
+      return "";
     }
 
     /** Name of the applied rule. An Azure policy that has no name here is not named by its id. */
     function evRuleText(ruleId, label) {
       var policy = String(ruleId || "").toLowerCase().match(/^azure-policy\.([0-9a-f-]{36})$/);
       if (policy) return AZURE_POLICY_DEF_KO[policy[1]] ? evNameOf(AZURE_POLICY_DEF_KO[policy[1]], "Azure Policy") : evTx("Azure Policy 기준", "Azure Policy");
-      return ruleId ? evNameOf(opsRuleNameKo(ruleId) || label || "", ruleId) : "";
+      // A signal is what was seen, not a rule.
+      if (!ruleId || /^signal\./i.test(ruleId)) return "";
+      return opsRuleNameKo(ruleId) ? evTx(opsRuleNameKo(ruleId), opsRuleNameEn(ruleId)) : evNameOf(label || "", ruleId);
     }
 
     /** What each agent does, in words a reader knows. */
@@ -232,6 +237,7 @@
       if (/^(?:scope-[0-9a-f]{8,}|(?:\/?subscriptions\/)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(s)) return window.fdaiSubscriptionName?.(s) || evTx("연결된 Azure 구독", "Connected Azure subscription");
       var known = EV_METRIC_NAMES[s.toLowerCase()];
       if (known) return evTx(known[0], known[1]);
+      if (/(?:^|\/)\*\.rego$/.test(s)) return evTx("전체 정책", "All policies");
       if (s.indexOf("/") !== -1) return s.replace(/\/+$/, "").split("/").pop();
       var l = String(label || "").trim();
       return l && l !== "대상 미지정" && l !== "플랫폼 시스템" ? evNameOf(l, s) : (s && s !== "system" ? evNameOf(hzResourceType(s), s) : "");
@@ -249,7 +255,8 @@
       var why = evRecordReason(e.reason);
       var problem = evRecordProblem(e.rule_title, rec.ruleId) || why;
       var found = why || problem;
-      var action = rec.actionLabel || evTx("조치", "a change");
+      // Without the name of the action the title ends after its first word, not with "조치 계획: 조치".
+      var named = function (ko, en) { return evTx(ko, en) + (rec.actionLabel ? ": " + rec.actionLabel : ""); };
       var words = function (title, summary, status, tone, more) {
         return Object.assign({ title: title, summary: summary, status: status, tone: tone || "neutral", next: "", facts: [] }, more || {});
       };
@@ -302,19 +309,19 @@
         });
       }
       case "agent.action_run.planned":
-        return words(evTx("조치 계획: ", "Change planned: ") + action, (found ? evTx("찾은 문제: " + found + ". 고칠 방법을 정했습니다.", "Problem: " + found + ". A way to fix it was chosen.") : evTx("고칠 방법을 정했습니다.", "A way to fix it was chosen.")) + unchanged, evTx("계획만 함", "Planned only"), "neutral");
+        return words(named("조치 계획", "Change planned"), (found ? evTx("찾은 문제: " + found + ". 고칠 방법을 정했습니다.", "Problem: " + found + ". A way to fix it was chosen.") : evTx("고칠 방법을 정했습니다.", "A way to fix it was chosen.")) + unchanged, evTx("계획만 함", "Planned only"), "neutral");
       case "agent.action_run.awaiting_approval":
-        return words(evTx("승인 요청: ", "Approval needed: ") + action, (found ? evTx("찾은 문제: " + found + ". 고치려면 담당자의 승인이 필요합니다.", "Problem: " + found + ". A person has to approve the fix.") : evTx("고치려면 담당자의 승인이 필요합니다.", "A person has to approve the fix.")) + unchanged, evTx("승인 대기로 넘김", "Sent for approval"), "human", {
+        return words(named("승인이 필요하다고 판단", "Approval needed"), (found ? evTx("찾은 문제: " + found + ". 고치려면 담당자의 승인이 필요합니다.", "Problem: " + found + ". A person has to approve the fix.") : evTx("고치려면 담당자의 승인이 필요합니다.", "A person has to approve the fix.")) + unchanged, evTx("승인 대기로 넘김", "Sent for approval"), "human", {
           next: evTx("승인 대기 화면에서 아직 결정할 것이 남았는지 확인하세요.", "Check on the approvals screen whether a decision is still open."), panel: "hil-queue"
         });
       case "agent.action_run.recommended":
-        return words(evTx("권장 조치: ", "Recommended action: ") + action, (found ? evTx("찾은 문제: " + found + ". 고칠 방법을 권장 조치로 남겼습니다.", "Problem: " + found + ". The way to fix it was left as a recommended action.") : evTx("고칠 방법을 권장 조치로 남겼습니다.", "The way to fix it was left as a recommended action.")) + unchanged, evTx("권장", "Recommended"), "human", {
+        return words(named("권장 조치", "Recommended action"), (found ? evTx("찾은 문제: " + found + ". 고칠 방법을 권장 조치로 남겼습니다.", "Problem: " + found + ". The way to fix it was left as a recommended action.") : evTx("고칠 방법을 권장 조치로 남겼습니다.", "The way to fix it was left as a recommended action.")) + unchanged, evTx("권장", "Recommended"), "human", {
           next: evTx("운영 규칙 화면에서 고치는 방법을 확인하세요.", "See how to fix it on the operating rules screen."), panel: "rules"
         });
       case "agent.action_run.recorded":
-        return words(evTx("조치 결과 기록: ", "Result recorded: ") + action, (found ? evTx("문제: " + found + ". 결정된 결과를 남겼습니다.", "Problem: " + found + ". The result was recorded.") : evTx("결정된 결과를 남겼습니다.", "The result was recorded.")) + unchanged, noted, "neutral");
+        return words(named("조치 결과 기록", "Result recorded"), (found ? evTx("문제: " + found + ". 결정된 결과를 남겼습니다.", "Problem: " + found + ". The result was recorded.") : evTx("결정된 결과를 남겼습니다.", "The result was recorded.")) + unchanged, noted, "neutral");
       case "agent.action_run.superseded":
-        return words(evTx("앞선 조치 요청 종료: ", "Earlier request closed: ") + action, evTx("같은 문제의 새 요청이 생겼거나 문제가 사라져 앞선 요청을 끝냈습니다.", "A newer request replaced this one, or the problem is gone.") + unchanged, evTx("종료", "Closed"), "neutral");
+        return words(named("앞선 조치 요청 종료", "Earlier request closed"), evTx("같은 문제의 새 요청이 생겼거나 문제가 사라져 앞선 요청을 끝냈습니다.", "A newer request replaced this one, or the problem is gone.") + unchanged, evTx("종료", "Closed"), "neutral");
       case "agent.rollback":
         if (e.state === "unavailable") return words(evTx("되돌릴 방법 없음", "No way to undo"), (on ? evTx(on + "의 조치를 되돌릴 방법을 찾지 못했습니다.", "No way to undo the change on " + on + " was found.") : evTx("조치를 되돌릴 방법을 찾지 못했습니다.", "No way to undo the change was found.")) + unchanged, evTx("방법 없음", "Not available"), "sre", { facts: [[evTx("되돌리는 방법", "Way to undo"), EV_ROLLBACK_WAYS[e.contract] ? evTx(EV_ROLLBACK_WAYS[e.contract][0], EV_ROLLBACK_WAYS[e.contract][1]) : ""]] });
         return words(e.state === "prepared" || !e.state ? evTx("되돌릴 방법 준비", "Way to undo prepared") : evTx("되돌리기 기록", "Rollback recorded"), evTx("조치가 잘못될 때 되돌릴 방법을 미리 정해 두었습니다.", "A way to undo the change was prepared in case it goes wrong.") + unchanged, e.state === "prepared" ? evTx("준비만 함", "Prepared only") : noted, "neutral", { facts: [[evTx("되돌리는 방법", "Way to undo"), EV_ROLLBACK_WAYS[e.contract] ? evTx(EV_ROLLBACK_WAYS[e.contract][0], EV_ROLLBACK_WAYS[e.contract][1]) : ""]] });
@@ -355,11 +362,12 @@
         if (e.kind === "finding_resolved") return words(evTx("문제 해결 확인", "Problem is gone"), (on ? evTx(on + "의 문제가 사라진 것을 확인했습니다.", "The problem on " + on + " is gone.") : evTx("문제가 사라진 것을 확인했습니다.", "The problem is gone.")) + (why ? " " + why + "." : ""), evTx("해결됨", "Resolved"), "live");
         return words(evTx("규칙 점검 통과", "Rule check passed"), on ? evTx(on + "에서 어긋난 규칙을 찾지 못했습니다.", "No broken rule was found on " + on + ".") : evTx("어긋난 규칙을 찾지 못했습니다.", "No broken rule was found."), evTx("문제 없음", "No problem"), "live");
       case "measurement.control_loop.v1":
-        return words(evTx("점검 한 차례 완료", "One round of checks finished"), (on ? evTx(on + " 점검을 마치고 결과를 남겼습니다.", "The checks of " + on + " finished and the result was stored.") : evTx("점검을 마치고 결과를 남겼습니다.", "The checks finished and the result was stored.")), route === "hil" ? evTx("승인 필요", "Needs approval") : route === "compliant" ? evTx("문제 없음", "No problem") : route === "abstain" ? evTx("판단 보류", "No decision") : noted, route === "hil" ? "human" : route === "compliant" ? "live" : "neutral");
+        // A summary of the round. What needs an approval gets a request of its own, so this record never asks for one.
+        return words(evTx("점검 한 차례 완료", "One round of checks finished"), (on ? evTx(on + " 점검을 마치고 결과를 남겼습니다.", "The checks of " + on + " finished and the result was stored.") : evTx("점검을 마치고 결과를 남겼습니다.", "The checks finished and the result was stored.")) + (route === "hil" ? evTx(" 승인이 필요한 조치가 있으면 승인 요청으로 따로 기록됩니다.", " A change that needs an approval is recorded as its own request.") : ""), route === "compliant" ? evTx("문제 없음", "No problem") : route === "abstain" ? evTx("판단 보류", "No decision") : evTx("점검함", "Checked"), route === "compliant" ? "live" : "neutral");
       case "risk_gate.unified":
         return words(evTx("위험도 판정", "Risk judged"), route === "hil" ? evTx("바로 고치기에는 위험이 있어 담당자의 승인을 받도록 정했습니다.", "The fix is too risky to run alone, so a person has to approve it.") : route === "deny" ? evTx("위험이 커서 조치를 막았습니다.", "The change was blocked, because it is too risky.") : evTx("조치의 위험도를 판정했습니다.", "The risk of the change was judged."), route === "hil" ? evTx("승인 필요", "Needs approval") : route === "deny" ? evTx("막음", "Blocked") : noted, route === "deny" ? "sec" : "human");
       case "hil.requested":
-        return words(evTx("승인 요청: ", "Approval requested: ") + action, (problem ? evTx("문제: " + problem + ". ", "Problem: " + problem + ". ") : "") + (on ? evTx(on + "의 조치를 담당자에게 승인 요청했습니다.", "A person was asked to approve the change on " + on + ".") : evTx("담당자에게 승인을 요청했습니다.", "A person was asked to approve the change.")), evTx("승인 요청함", "Requested"), "human", { next: evTx("승인 대기 화면에서 아직 결정할 것이 남았는지 확인하세요.", "Check on the approvals screen whether a decision is still open."), panel: "hil-queue" });
+        return words(named("승인 요청", "Approval requested"), (problem ? evTx("문제: " + problem + ". ", "Problem: " + problem + ". ") : "") + (on ? evTx(on + "의 조치를 담당자에게 승인 요청했습니다.", "A person was asked to approve the change on " + on + ".") : evTx("담당자에게 승인을 요청했습니다.", "A person was asked to approve the change.")), evTx("승인 요청함", "Requested"), "human", { next: evTx("승인 대기 화면에서 아직 결정할 것이 남았는지 확인하세요.", "Check on the approvals screen whether a decision is still open."), panel: "hil-queue" });
       case "hil.request.dispatch_unavailable":
         return words(evTx("승인 알림을 보내지 못함", "Approval notice not sent"), evTx("담당자에게 승인 요청을 알릴 연락 수단이 연결되어 있지 않았습니다.", "No channel was connected to tell a person about the approval."), evTx("보내지 못함", "Not sent"), "sre", { next: evTx("알림 연결이 설정되어 있는지 확인하세요.", "Check that a notification channel is set up.") });
       case "hil.own_restart_on":

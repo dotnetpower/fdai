@@ -430,6 +430,9 @@
   };
   const q = (v) => String(v).replace(/["\\]/g, "\\$&");
 
+  // A change that is possible although nothing has to be done. "지금 할 일" has no button then.
+  const change = (...links) => (links.length ? [{ title: t("바꾸기", "Change"), node: el("div", "toolbar-inline sl-wrap", ...links.map((l) => P.parts().button(l))) }] : []);
+
   function describeAccount(id) {
     const a = accounts().find((x) => [low(x.id), low(x.session?.username)].includes(id));
     if (!a) return null;
@@ -453,7 +456,8 @@
         [t("준 이유", "Reason"), text(u?.justification), u ? t("적지 않음", "none given") : notHere],
         ...(a.session ? [[t("사람의 콘솔 사용", "Console use by people"), access == null ? "" : access ? t("켜짐", "On") : t("꺼짐", "Off"), t("설정을 읽지 못함", "the setting was not read")]] : []),
       ],
-      next: { text: a.self ? t("할 일은 없습니다. 내 역할은 다른 소유자만 바꿀 수 있습니다.", "Nothing needs to be done. Only another Owner can change your role.") : t("할 일은 없습니다. 역할을 낮추거나 회수하면 바로 적용됩니다.", "Nothing needs to be done. A lower or removed role applies at once."), links: [...(a.self ? [] : [{ label: u ? t("역할 변경", "Change role") : t("역할 등록", "Register role"), onClick: press(`#slIamUserTbody [data-sl-item-id="${q(accountItem(a))}"] [data-iam-quick-assign-user]`) }]), audit(text(a.session?.username) || a.id)] },
+      next: { text: a.self ? t("할 일은 없습니다. 내 역할은 다른 소유자만 바꿀 수 있습니다.", "Nothing needs to be done. Only another Owner can change your role.") : t("할 일은 없습니다. 역할을 낮추거나 회수하면 바로 적용됩니다.", "Nothing needs to be done. A lower or removed role applies at once."), links: [audit(text(a.session?.username) || a.id)] },
+      sections: a.self ? [] : change({ label: u ? t("역할 변경", "Change role") : t("역할 등록", "Register role"), onClick: press(`#slIamUserTbody [data-sl-item-id="${q(accountItem(a))}"] [data-iam-quick-assign-user]`) }, ...(u ? [{ label: t("역할 회수", "Remove the role"), onClick: press(`#slIamUserTbody [data-sl-item-id="${q(accountItem(a))}"] [data-iam-revoke-user]`) }] : [])),
       refs: [[t("계정 ID", "Account ID"), a.id], [t("테넌트 ID", "Tenant ID"), a.session?.tenant_id]],
       context: { entity_kind: "setting", actor: a.name },
     };
@@ -464,6 +468,8 @@
     if (!a) return null;
     const s = a.agent ? list(facts()?.pantheon_stewards).find((x) => text(x.agent) === a.key) : null;
     const nobody = t("배정하지 않음", "nobody is assigned");
+    const open = a.agent && !person(s?.primary) && !s?.no_owner_needed;
+    const offer = a.agent ? [{ label: t("담당자 배정", "Assign an owner"), onClick: press(`#slIamActorTbody [data-iam-quick-assign-steward="${q(a.key)}"]`) }] : isId(a.key) || a.key.includes("@") ? [{ label: t("역할 부여", "Give a role"), onClick: press(`#slIamActorTbody [data-iam-quick-assign-user="${q(a.raws[0])}"]`) }] : [];
     return {
       title: actorName(a),
       badge: { text: a.agent ? t("에이전트", "Agent") : actorJob(a), tone: "neutral" },
@@ -474,7 +480,8 @@
         [t("마지막 활동", "Last activity"), when(a.last), t("시각이 기록되지 않음", "no time was recorded")],
         ...(a.agent ? [[t("주 담당", "Main owner"), person(s?.primary), nobody], [t("예비 담당", "Backup owner"), person(s?.backup), nobody]] : []),
       ],
-      next: { text: t("할 일은 없습니다.", "Nothing needs to be done."), links: [audit(a.raws[0]), ...(a.agent ? [{ label: t("에이전트 상태", "Agent status"), href: "/agents" }] : [])] },
+      next: { text: open ? t("책임지는 사람을 적어 두세요. 알림이 가거나 권한이 생기지는 않습니다.", "Record who is responsible. This sends no alerts and gives no permission.") : t("할 일은 없습니다.", "Nothing needs to be done."), links: [...(open ? offer : []), audit(a.raws[0]), ...(a.agent ? [{ label: t("에이전트 상태", "Agent status"), href: "/agents" }] : [])] },
+      sections: open ? [] : change(...offer),
       refs: [[t("이력에 적힌 이름", "Name in the history"), a.raws.join(", ")]],
       context: { entity_kind: a.agent ? "agent" : "setting", actor: a.raws[0] },
     };
@@ -487,6 +494,8 @@
     const state = ownerState(s);
     const nobody = t("배정하지 않음", "nobody is assigned");
     const missing = [!person(s.primary) && t("주 담당", "main owner"), !person(s.backup) && t("예비 담당", "backup owner")].filter(Boolean);
+    const open = missing.length > 0 && !s.no_owner_needed;
+    const assign = { label: t("담당자 배정", "Assign an owner"), onClick: press(`#slIamStewardTbody [data-iam-quick-assign-steward="${q(agent)}"]`) };
     return {
       title: agent,
       badge: state,
@@ -497,7 +506,8 @@
         [t("예비 담당", "Backup owner"), person(s.backup), nobody],
         [t("상위 보고 대상", "Next contact"), person(s.escalation), nobody],
       ],
-      next: { text: missing.length && !s.no_owner_needed ? t("책임지는 사람을 적어 두세요. 알림이 가거나 권한이 생기지는 않습니다.", "Record who is responsible. This sends no alerts and gives no permission.") : t("할 일은 없습니다.", "Nothing needs to be done."), links: [{ label: t("담당자 배정", "Assign an owner"), onClick: press(`#slIamStewardTbody [data-iam-quick-assign-steward="${q(agent)}"]`) }, audit(agent)] },
+      next: { text: open ? t("책임지는 사람을 적어 두세요. 알림이 가거나 권한이 생기지는 않습니다.", "Record who is responsible. This sends no alerts and gives no permission.") : t("할 일은 없습니다.", "Nothing needs to be done."), links: [...(open ? [assign] : []), audit(agent)] },
+      sections: open ? [] : change(assign),
       refs: ["primary", "backup", "escalation"].filter((k) => s[k]?.assignee_id && s[k].assignee_name).map((k) => [t({ primary: "주 담당 ID", backup: "예비 담당 ID", escalation: "상위 보고 대상 ID" }[k], { primary: "Main owner ID", backup: "Backup owner ID", escalation: "Next contact ID" }[k]), s[k].assignee_id]),
       context: { entity_kind: "agent", actor: agent },
     };

@@ -1152,6 +1152,7 @@
     "observability.data-collection-rule": "데이터 수집 규칙",
     "observability.action-group": "알림 작업 그룹",
     "microsoft.app/containerapps": "컨테이너 앱",
+    "microsoft.web/sites": "App Service 앱",
     "microsoft.app/jobs": "컨테이너 앱 작업",
     "microsoft.app/managedenvironments": "컨테이너 앱 환경",
     "microsoft.cognitiveservices/accounts": "AI 서비스",

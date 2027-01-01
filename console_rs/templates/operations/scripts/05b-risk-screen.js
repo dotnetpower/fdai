@@ -375,10 +375,11 @@
     function openVulnRiskGroup(group, trigger) {
       const first = group.items[0];
       if (group.items.length === 1) return openVulnRiskItem(first, trigger);
-      const reading = first.finding ? opsReadCodeFinding(first.finding) : null;
+      // One upgrade has to solve every finding of the package, so the newest fixed version counts.
+      const fixed = Array.from(new Set(group.items.map((x) => x.finding?.fixed).filter(Boolean))).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      const reading = first.finding ? opsReadCodeFinding({ ...first.finding, fixed: fixed[0] || "" }) : null;
       const open = group.items.filter((x) => x.exposure === "exposed").length;
       const n = group.items.length;
-      const fixed = Array.from(new Set(group.items.map((x) => x.finding?.fixed).filter(Boolean)));
       const link = first.nextAction && !window.fdaiIsPanelDisabled?.(first.nextAction)
         ? { label: String(first.nextLabel || opsTx("관련 화면 열기", "Open the related screen")).replace(/\s*→\s*$/, ""), href: buildPanelItemUrl(first.nextAction, "") }
         : null;
@@ -393,7 +394,7 @@
         facts: [
           [opsTx("외부 노출", "Exposed"), open ? opsTx(`${open.toLocaleString()}곳`, open.toLocaleString()) : group.items.every((x) => x.exposure === "unknown") ? opsTx("확인하지 않음", "Not checked") : opsTx("확인된 곳 없음", "None found")],
           first.finding?.repo ? [opsTx("찾은 곳", "Found in"), vrSource(first.finding.repo)] : null,
-          fixed.length ? [opsTx("고친 버전", "Fixed version"), fixed.slice(0, 3).join(", ")] : null,
+          fixed.length ? [opsTx("고친 버전", "Fixed version"), fixed[0]] : null,
           [opsTx("확인 수준", "Confidence"), first.confLabel],
           [opsTx("최근 확인", "Last checked"), vrWhen(group.items.reduce((a, b) => ((b.timeMs || 0) > (a.timeMs || 0) ? b : a)))],
         ].filter(Boolean),

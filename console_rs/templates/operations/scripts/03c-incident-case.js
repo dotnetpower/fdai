@@ -101,8 +101,10 @@
         : null;
 
       /* Steps so far. A step counts only when a record says so. */
+      const STEP_WORDS = { "조사": "Investigate", "승인": "Approve", "대응": "Fix", "검증": "Check", "조치·승인": "Fix and approval", "탐지·관측": "Find", "조치 가이드": "How to fix", "해소 재검증": "Check again" };
+      const stepName = (text) => opsTx(text, STEP_WORDS[text] || opsEnOf(text));
       const steps = domEl("ol", { className: "inc-steps", attrs: { "aria-label": opsTx("처리 단계", "Steps") } }, ...(guide.phases || []).map((p) => {
-        const li = domEl("li", { className: `is-${p.st}` }, domEl("strong", { text: String(p.n).replace(/^\d+\.\s*/, "") }), domEl("span", { text: p.badge }), domEl("small", { text: String(p.who || "").replace(/\s*\([A-Z][a-z]+\)/g, "").trim() || p.who || "" }));
+        const li = domEl("li", { className: `is-${p.st}` }, domEl("strong", { text: stepName(String(p.n).replace(/^\d+\.\s*/, "")) }), domEl("span", { text: p.badge }), p.st === "done" && p.who === "Azure" ? domEl("small", { text: p.who }) : null);
         if (p.st === "current") li.setAttribute("aria-current", "step");
         return li;
       }));
@@ -125,44 +127,47 @@
       const actSection = acts ? sec(opsTx(`${acts.actor} 계정이 한 일`, `What the account ${acts.actor} did`), parts.list(acts.list.map((act) => ({ badge: parts.badge(act.stage, "sec"), title: act.name, sub: [act.place, act.group].filter(Boolean).join(" · "), onOpen: () => openIncidentAct(cur, act, acts.actor) })))) : null;
 
       /* How to fix it */
-      const code = incActionTab === "terraform" ? plan.terraformHcl : plan.cliCmd;
+      // A plan that only reads has nothing to compare, so it opens with its commands.
+      const planTab = (plan.inspectOnly && incActionTab === "dryrun") || (incActionTab === "terraform" && !plan.terraformHcl) ? "cli" : incActionTab;
+      const code = planTab === "terraform" ? plan.terraformHcl : plan.cliCmd;
       const copyCode = async (ev) => {
         const node = ev.currentTarget || copyBtn;
         const ok = await copyTextWithFallback(code);
         if (ok) flashBtnFeedback(node, opsTx("복사됨", "Copied"), 1600);
         showToast(ok ? opsTx("명령을 복사했습니다.", "The commands are copied.") : opsTx("복사하지 못했습니다. 내용을 직접 선택해 복사하세요.", "Could not copy. Select the text and copy it yourself."));
       };
-      const copyBtn = btn("incCopyPlanCodeBtn", incActionTab === "terraform" ? opsTx("Terraform 복사", "Copy the Terraform") : opsTx("명령 복사", "Copy the commands"), { onClick: () => copyCode({ currentTarget: copyBtn }) });
+      const copyBtn = btn("incCopyPlanCodeBtn", planTab === "terraform" ? opsTx("Terraform 복사", "Copy the Terraform") : opsTx("명령 복사", "Copy the commands"), { onClick: () => copyCode({ currentTarget: copyBtn }) });
       const bare = (line) => String(line).replace(/^[-+]\s*/, "");
       const lines = (rows) => rows.map((line) => domEl("p", { text: opsTx(bare(line), bare(opsEnOf(line))) }));
       const tabs = parts.chips({
         label: opsTx("조치 방법 형식", "Form of the instructions"),
         items: [
-          { key: "dryrun", label: plan.inspectOnly ? opsTx("확인할 일", "What to check") : opsTx("바뀌는 내용", "What changes") },
-          { key: "cli", label: "Azure CLI" }, { key: "terraform", label: "Terraform" },
+          ...(plan.inspectOnly ? [] : [{ key: "dryrun", label: opsTx("바뀌는 내용", "What changes") }]),
+          { key: "cli", label: "Azure CLI" }, ...(plan.terraformHcl ? [{ key: "terraform", label: "Terraform" }] : []),
         ],
-        active: incActionTab,
+        active: planTab,
         onChange: (key) => { incActionTab = key; renderIncidents(); document.querySelector("#incActionCard .fp-chip[aria-pressed='true']")?.focus({ preventScroll: true }); },
       });
       const planFold = fold("plan", plan.inspectOnly ? opsTx("확인 방법", "How to check") : opsTx("조치 방법", "How to fix it"), !done,
         domEl("div", { className: "inc-plan", id: "incActionCard" },
-          domEl("p", { className: "inc-plan-title", text: plan.title }),
-          tabs,
-          incActionTab === "dryrun"
+          domEl("p", { className: "inc-plan-title", text: plan.inspectOnly ? opsTx("지금 설정을 읽는 명령입니다. 아무것도 바꾸지 않습니다.", "These commands read the present settings. They change nothing.") : plan.title }),
+          plan.inspectOnly && !plan.terraformHcl ? null : tabs,
+          planTab === "dryrun"
             ? domEl("div", { className: "inc-change" },
                 domEl("div", null, domEl("span", { text: opsTx("지금", "Now") }), ...lines(plan.before)),
-                domEl("div", null, domEl("span", { text: plan.inspectOnly ? opsTx("확인한 뒤", "After the check") : opsTx("적용하면", "After the change") }), ...lines(plan.after)))
-            : domEl("pre", { className: "inc-code", attrs: { tabindex: "0", "aria-label": incActionTab === "cli" ? "Azure CLI" : "Terraform" }, text: code }),
-          dl([
+                domEl("div", null, domEl("span", { text: opsTx("적용하면", "After the change") }), ...lines(plan.after)))
+            : domEl("pre", { className: "inc-code", attrs: { tabindex: "0", "aria-label": planTab === "cli" ? "Azure CLI" : "Terraform" }, text: code }),
+          plan.inspectOnly ? null : dl([
             [opsTx("종류", "Kind"), plan.riskClass],
-            plan.inspectOnly ? null : [opsTx("바뀌는 범위", "Reach"), plan.blastRadius],
-            plan.inspectOnly ? null : [opsTx("되돌리는 방법", "How to undo it"), plan.rollback],
-            plan.inspectOnly ? null : [opsTx("멈춰야 할 때", "When to stop"), plan.stopCondition],
+            [opsTx("바뀌는 범위", "Reach"), plan.blastRadius],
+            [opsTx("되돌리는 방법", "How to undo it"), plan.rollback],
+            [opsTx("멈춰야 할 때", "When to stop"), plan.stopCondition],
           ]),
-          domEl("div", { className: "inc-actions" }, incActionTab === "dryrun" ? null : copyBtn,
+          domEl("div", { className: "inc-actions" }, planTab === "dryrun" ? null : copyBtn,
             btn("incCardEscalateBtn", opsTx("알림 채널로 보내기", "Send to the alert channels"), { risk: "write", hint: opsTx("설정된 Teams, Slack, Telegram, 메일로 이 장애를 보냅니다.", "Sends this incident to the Teams, Slack, Telegram and mail that are set up."), onClick: (ev) => runEscalate("ops-channel", ev?.currentTarget) })),
           domEl("p", { className: "inc-note", text: done || linkedApproval || askable.length
             ? opsTx("이 화면은 명령을 보여 줄 뿐 Azure를 바꾸지 않습니다.", "This screen only shows the commands. It does not change Azure.")
+            : plan.inspectOnly ? opsTx("명령을 복사해 Azure CLI에서 실행하세요. 문제를 고치면 다음 자동 수집에서 반영됩니다.", "Copy the commands and run them in the Azure CLI. Once the problem is fixed, the next automatic collection picks it up.")
             : opsTx("FDAI가 대신 실행하지 않습니다. 내용을 확인하고 직접 적용하세요. 다음 자동 수집에서 결과가 반영됩니다.", "FDAI does not run this for you. Review it and apply it yourself. The next automatic collection picks up the result.") })));
       const ask = askable.length && !done
         ? domEl("section", { id: "incAskCard" },

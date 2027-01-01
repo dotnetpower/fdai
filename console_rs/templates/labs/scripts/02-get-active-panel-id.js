@@ -792,7 +792,7 @@
         itemId: nodeKey,
         skipUrl: !!(opts && opts.skipUrl),
         href: Sel.buildUrl("architecture", nodeKey),
-        hrefLabel: "아키텍처 맵에서 보기 →",
+        hrefLabel: "시스템 구성도에서 보기",
         triggerEl: triggerEl || document.querySelector(`[data-topo-node="${nodeKey}"]`)
       });
     }
@@ -844,7 +844,7 @@
         itemId,
         skipUrl: !!(opts && opts.skipUrl),
         href: Sel.buildUrl("live", ""),
-        hrefLabel: "실시간 모니터링에서 보기 →",
+        hrefLabel: "실시간 모니터링에서 보기",
         triggerEl
       });
     }
@@ -893,7 +893,7 @@
         itemId: `tr:${tid}`,
         skipUrl: !!(opts && opts.skipUrl),
         href: Sel.buildUrl("audit", ""),
-        hrefLabel: "운영 이력에서 보기 →",
+        hrefLabel: "감사 로그에서 보기",
         triggerEl
       });
     }

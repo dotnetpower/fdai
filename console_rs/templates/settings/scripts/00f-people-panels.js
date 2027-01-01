@@ -64,6 +64,7 @@
   function set(name, answer) {
     src[name] = { status: "ready", data: answer };
     drawFor(name);
+    if (started) parts()?.drawer.freshen(); // an open drawer shows what was just saved
   }
   function fail(name, error, retry) {
     if (src[name] && src[name].status === "ready") return; // the last good answer stays on the screen

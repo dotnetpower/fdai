@@ -644,9 +644,9 @@ pub async fn fetch_reports_detailed(
         Some((gaps, cw, _latest)) => {
             let is_partial = (cw as i64) < audit_total;
             let summary_ko = if is_partial {
-                format!("최근 {cw}건 부분 검사 · 결손 {gaps}건")
+                format!("최근 {cw}건 검사 · 빠진 기록 {gaps}건")
             } else {
-                format!("전체 {cw}건 검사 · 결손 {gaps}건")
+                format!("전체 {cw}건 검사 · 빠진 기록 {gaps}건")
             };
             if gaps == 0 {
                 (

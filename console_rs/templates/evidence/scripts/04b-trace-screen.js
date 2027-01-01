@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: BUSL-1.1
 
     /* ---------------- EXECUTION TRACE (shared parts and shared drawer) ----------------
-       A list of cases on the left, the recorded steps of the chosen case on the right. A step opens the
-       shared detail drawer. Only the step gaps are known: a record keeps when it was written, and only a
-       few keep how long the work took. */
+       A list of cases with their result on the left. On the right the result of the chosen case in words, what is
+       left to do, and the recorded steps in the order of time. A step opens the shared detail drawer. Only the
+       step gaps are known: a record keeps when it was written, and only a few keep how long the work took. */
     var TRACE_ROWS = 40;
     var traceAnswer = null;
     var traceCases = [];
-    var traceView = { chip: "all", q: "", shown: TRACE_ROWS };
+    var traceView = { chip: "all", q: "", shown: TRACE_ROWS, open: {} };
+    /* Records that say how far the work has come. The server reads the same ones (`TRACE_STATE_SQL`). */
+    var TRACE_STATE_KINDS = /^(?:hil\.|agent\.action_run\.(?:planned|awaiting_approval|recommended|superseded)$|agent\.context-index$|control_loop\.(?:t0_evaluate|abstain|compliant)$|risk_gate\.unified$|incident\.(?:open|transition)$)/;
 
     function evDuration(ms) {
       var n = Math.max(0, Math.round(Number(ms || 0)));
@@ -35,18 +37,70 @@
       return { title: evNameOf(kindKo || hzAction(kind || "event"), kind), summary: "", status: "", tone: "neutral", next: "", facts: [] };
     }
 
+    /**
+     * How a piece of work ended, or what it waits for, out of its newest telling record.
+     * `group` is "wait" when a person has to decide and "fail" when it went wrong. `panel` is where to go next.
+     */
+    function traceResultOf(kind, entry) {
+      var k = String(kind || "").toLowerCase(), e = entry || {};
+      var route = String(e.gate_route || e.route || e.decision || "").toLowerCase();
+      var is = function (status, tone, text, more) { return Object.assign({ status: status, tone: tone, text: text, next: "", panel: "", group: "" }, more || {}); };
+      var fixIt = { next: evTx("문제가 남아 있으면 직접 고쳐야 합니다. 먼저 고치는 방법을 확인하세요.", "If the problem is still there, it has to be fixed by hand. Read how to fix it first."), panel: "rules" };
+      var wait = is(evTx("승인 기다림", "Waiting"), "human", evTx("담당자의 승인을 기다리고 있습니다. 승인하기 전에는 리소스를 바꾸지 않습니다.", "A person has to approve it. Nothing is changed before that."), { group: "wait", next: evTx("바뀌는 내용을 확인하고 승인하거나 거절하세요.", "Read what changes, then approve or reject it."), panel: "hil-queue" });
+      var late = is(evTx("승인 기한 지남", "Expired"), "sre", evTx("정해진 시간 안에 결정이 없어 조치하지 않고 끝났습니다.", "Nobody decided in time, so it ended without a change."), fixIt);
+      var refused = is(evTx("거절됨", "Rejected"), "neutral", evTx("담당자가 거절해 리소스를 바꾸지 않았습니다.", "A person rejected it, so nothing was changed."));
+      var blocked = is(evTx("막음", "Blocked"), "sec", evTx("위험이 커서 조치를 막았습니다.", "The change was blocked, because it is too risky."), Object.assign({ group: "fail" }, fixIt));
+      if (/^hil\.(?:timeout|expired)/.test(k)) return late;
+      if (/^hil\.(?:rejected|denied)/.test(k)) return refused;
+      if (k === "hil.approved") return is(evTx("승인됨", "Approved"), "live", evTx("담당자가 승인했습니다. 그 뒤의 기록은 아직 없습니다.", "A person approved it. Nothing was recorded after that yet."));
+      if (k === "hil.requested" || k === "hil.request.dispatch_unavailable" || k === "agent.action_run.awaiting_approval") return wait;
+      if (k === "agent.context-index") return {
+        agreed_in_shadow: is(evTx("승인됨, 실행 안 함", "Approved, not run"), "live", evTx("담당자가 제안에 동의했습니다. 지금은 관찰만 하는 설정이라 FDAI가 리소스를 바꾸지 않았습니다.", "A person agreed with the proposal. FDAI only watches now, so it did not change the resource."), fixIt),
+        succeeded: is(evTx("조치 성공", "Change worked"), "live", evTx("조치를 실행했고 결과까지 확인했습니다.", "The change ran and its effect was confirmed.")),
+        failed: is(evTx("조치 실패", "Change failed"), "sec", evTx("조치를 실행했지만 실패했습니다.", "The change ran and failed."), { group: "fail", next: evTx("마지막 단계를 열어 실패한 이유를 확인하세요.", "Open the last step to see why it failed."), panel: "last" }),
+        unverified: is(evTx("효과 확인 못 함", "Effect unknown"), "sre", evTx("조치를 실행했지만 문제가 사라졌는지 확인하지 못했습니다.", "The change ran, but FDAI could not confirm that the problem is gone."), { group: "fail", next: evTx("리소스의 상태를 직접 확인하세요.", "Check the state of the resource yourself."), panel: "resources" }),
+        rolled_back: is(evTx("되돌림", "Undone"), "neutral", evTx("조치를 실행한 뒤 원래 상태로 되돌렸습니다.", "The change ran and was undone.")),
+        resolved_without_action: is(evTx("해결됨", "Resolved"), "live", evTx("FDAI가 조치하지 않았고 문제는 사라졌습니다.", "The problem went away without a change by FDAI.")),
+        rejected: refused,
+        expired: late
+      }[e.outcome] || null;
+      if (k === "control_loop.compliant") return e.kind === "finding_resolved" ? is(evTx("해결됨", "Resolved"), "live", evTx("문제가 사라진 것을 확인했습니다.", "The problem is gone.")) : is(evTx("문제 없음", "No problem"), "live", evTx("어긋난 규칙을 찾지 못했습니다.", "No broken rule was found."));
+      if (k === "control_loop.t0_evaluate" || k === "risk_gate.unified") return {
+        hil: wait, deny: blocked,
+        compliant: is(evTx("문제 없음", "No problem"), "live", evTx("지금은 기준을 지키고 있습니다.", "The resource meets the rule now.")),
+        abstain: is(evTx("조치 안 함", "No change"), "neutral", evTx("문제를 기록했고, FDAI가 스스로 고치지는 않기로 했습니다.", "The problem was recorded, and FDAI decided not to fix it on its own."), fixIt)
+      }[route] || null;
+      if (k === "control_loop.abstain") return is(evTx("판단 보류", "No decision"), "neutral", evTx("근거가 부족해 판단하지 않았습니다.", "There was not enough evidence to decide."));
+      if (k === "agent.action_run.recommended") return is(evTx("권장 조치 있음", "Recommended"), "human", evTx("고칠 방법을 권장 조치로 남겼습니다. FDAI가 바꾼 것은 없습니다.", "A way to fix it was recommended. FDAI changed nothing."), fixIt);
+      if (k === "agent.action_run.superseded") return is(evTx("요청 종료", "Closed"), "neutral", evTx("같은 문제의 새 요청이 생겼거나 문제가 사라져 이 요청을 끝냈습니다.", "A newer request replaced this one, or the problem is gone."));
+      if (k === "agent.action_run.planned") return is(evTx("계획만 함", "Planned only"), "neutral", evTx("고칠 방법까지 정했습니다. 그 뒤의 기록은 없습니다.", "A way to fix it was chosen. Nothing was recorded after that."));
+      if (k === "incident.open") return is(evTx("장애로 등록", "Incident"), "sre", evTx("장애로 등록했고 아직 닫지 않았습니다.", "It was opened as an incident and is not closed."), { next: evTx("장애 화면에서 진행 상태를 확인하세요.", "Follow it on the incidents screen."), panel: "incidents" });
+      if (k === "incident.transition" && e.state === "resolved") return is(evTx("장애 해결", "Resolved"), "live", evTx("장애를 닫았습니다.", "The incident was closed."));
+      return null;
+    }
+
+    /** What the work is about: the problem when a rule found one, otherwise its first record. */
+    function traceTitleOf(problemEntry, problemRule, opened) {
+      var rule = String(problemRule || "");
+      var problem = rule.indexOf("signal.") === 0 ? "" : evRecordProblem((problemEntry || {}).rule_title, rule);
+      return problem || opened;
+    }
+
     function traceCaseOf(item) {
       var ref = item.target_resource_ref || "";
       var target = ref ? evRecordTarget(ref, item.target_label_ko) : "";
       var w = evWordsOrKind(item.opened_kind, "", item.opened_entry, target, "");
       var steps = Number(item.span_count) || 0;
+      var fromRule = item.opened_kind === "control_loop.t0_evaluate" ? item.opened_entry : null;
+      var at = item.ended_at || item.started_at || "";
       return {
         id: String(item.correlation_id || ""),
-        title: w.title,
+        title: traceTitleOf(item.problem_entry || fromRule, item.problem_rule, w.title),
         target: target,
         steps: steps,
-        at: item.ended_at || item.started_at || "",
-        sub: [target, evTx(fmtNum(steps) + "단계", fmtNum(steps) + (steps === 1 ? " step" : " steps"))].filter(Boolean).join(" · ")
+        result: traceResultOf(item.state_kind || item.opened_kind, item.state_kind ? item.state_entry : item.opened_entry),
+        at: at,
+        sub: [target, evShortTime(at), evTx(fmtNum(steps) + "단계", fmtNum(steps) + (steps === 1 ? " step" : " steps"))].filter(Boolean).join(" · ")
       };
     }
 
@@ -113,15 +167,18 @@
       return Object.keys(names).map(function (key) {
         var count = key === "audit" ? steps.length : steps.filter(function (s) { return s.lineageKey === key; }).length;
         var state = String((server[key] || {}).state || "");
-        var waiting = !!(server[key] || {}).current || /대기/.test(state);
-        var stopped = /차단|거부/.test(state);
+        var waiting = key === "approval" && /대기/.test(state);
+        var stopped = /차단|거부|거절/.test(state);
         var text = waiting ? evTx("승인 기다리는 중", "Waiting for approval")
-          : stopped ? evTx("막음", "Blocked")
+          : stopped ? (/거절/.test(state) ? evTx("거절됨", "Rejected") : evTx("막음", "Blocked"))
+          : /기한/.test(state) ? evTx("기한 지남", "Expired")
+          : /요청 종료/.test(state) ? evTx("요청 종료", "Closed")
+          : key === "approval" && /완료/.test(state) ? evTx("승인됨", "Approved")
           : /준비만/.test(state) ? evTx("준비만 함", "Prepared only")
           : count ? evTx(fmtNum(count) + "건", fmtNum(count))
           : key === "approval" ? evTx("필요 없음", "Not needed")
           : key === "execute" ? evTx("실행 안 함", "Not run") : evTx("기록 없음", "No record");
-        return { key: key, title: names[key], text: text, count: count, tone: stopped ? "sec" : waiting ? "human" : count ? "live" : "neutral" };
+        return { key: key, title: names[key], text: text, count: count, tone: stopped && !/거절/.test(state) ? "sec" : waiting ? "human" : count ? "live" : "neutral" };
       });
     }
 
@@ -149,8 +206,11 @@
         var listed = traceCases.find(function (c) { return c.id === cid; });
         var ref = data.target_resource_ref || (steps.find(function (s) { return s.ref; }) || {}).ref || "";
         var integrity = (d.audit_integrity && d.audit_integrity.status) || "not-measured";
+        var judged = spans.filter(function (s) { return s.kind === "control_loop.t0_evaluate" && ((s.entry || {}).rule_title || s.step_id); }).pop();
+        var told = spans.filter(function (s) { return TRACE_STATE_KINDS.test(String(s.kind || "").toLowerCase()); }).pop();
         TRACES[cid] = {
-          title: listed ? listed.title : steps[0].name,
+          title: judged ? traceTitleOf(judged.entry, judged.step_id, listed ? listed.title : steps[0].name) : listed ? listed.title : steps[0].name,
+          result: (told && traceResultOf(told.kind, told.entry)) || (listed && listed.result) || null,
           target: ref ? evRecordTarget(ref, data.target_label_ko) : "",
           targetRef: ref,
           spans: steps,
@@ -162,7 +222,7 @@
         };
       }
       traceState.spanIdx = fromPulse && traceState.id === cid ? Math.min(traceState.spanIdx, Math.max(0, spans.length - 1)) : 0;
-      if (traceState.id !== cid) traceView.shown = TRACE_ROWS;
+      if (traceState.id !== cid) { traceView.shown = TRACE_ROWS; traceView.open = {}; traceView.picked = false; }
       traceState.id = cid;
       renderTrace();
       if (!spans.length) return;
@@ -175,6 +235,7 @@
       evShowCase("evTraceState");
       traceState.id = id;
       traceState.spanIdx = 0;
+      Object.assign(traceView, { shown: TRACE_ROWS, open: {}, picked: false });
       setPanelDeepLinkNotice("trace", null);
       setUrlSelectedItem("trace:" + id);
       syncEvidenceUrlParams({ span: null, corr: id });
@@ -196,18 +257,36 @@
       var status = livePanelStatus.trace;
       var total = traceAnswer && (traceAnswer.data || {}).correlation_total;
       document.getElementById("evTraceCaseCount").textContent = status === "measured" ? (typeof total === "number" && total > traceCases.length ? evTx(fmtNum(total) + "건 중 최신 " + fmtNum(traceCases.length) + "건", "Newest " + fmtNum(traceCases.length) + " of " + fmtNum(total)) : evTx(fmtNum(traceCases.length) + "건", fmtNum(traceCases.length))) : "";
-      var many = traceCases.filter(function (c) { return c.steps > 1; });
+      var inGroup = function (key) { return function (c) { return key === "many" ? c.steps > 1 : !!c.result && c.result.group === key; }; };
+      var q = traceView.q.trim().toLowerCase();
+      var found = traceCases.filter(function (c) { return !q || [c.title, c.target, c.id, c.result && c.result.status].join(" ").toLowerCase().indexOf(q) !== -1; });
+      var chip = function (key, label) {
+        return { key: key, label: label, count: status === "measured" ? (key === "all" ? found : found.filter(inGroup(key))).length : null };
+      };
       document.getElementById("evTraceCaseChips").replaceChildren(parts.chips({
         label: evTx("작업 거르기", "Filter work"),
-        items: [{ key: "all", label: evTx("전체", "All"), count: status === "measured" ? traceCases.length : null }, { key: "many", label: evTx("여러 단계", "Several steps"), count: status === "measured" ? many.length : null }],
+        items: [chip("all", evTx("전체", "All")), chip("wait", evTx("승인 기다림", "Waiting")), chip("fail", evTx("실패, 막힘", "Failed or blocked")), chip("many", evTx("여러 단계", "Several steps"))],
         active: traceView.chip,
-        onChange: function (id) { traceView.chip = id; host.replaceChildren(); renderTraceCases(); }
+        onChange: showTraceGroup
       }));
       if (status === "loading" || !status) { host.replaceChildren(parts.loading(6)); return; }
       if (status === "not-measured") { host.replaceChildren(parts.state("unavailable", { title: evTx("목록을 불러오지 못했습니다", "The list could not be loaded") })); return; }
-      evCaseList(host, (traceView.chip === "many" ? many : traceCases).map(function (c) {
-        return { id: c.id, title: c.title, sub: c.sub, end: evShortTime(c.at), onOpen: function () { selectTraceCase(c.id); } };
-      }), traceState.id, evTx("기록된 작업이 없습니다", "No work was recorded"));
+      evCaseList(host, (traceView.chip === "all" ? found : found.filter(inGroup(traceView.chip))).map(function (c) {
+        return { id: c.id, title: c.title, sub: c.sub, end: c.result ? parts.badge(c.result.status, c.result.tone) : "", onOpen: function () { selectTraceCase(c.id); } };
+      }), traceState.id, q ? evTx("최근 작업 가운데 맞는 것이 없습니다. 추적 번호 전체를 넣고 '찾기'를 누르면 더 오래된 작업도 찾습니다.", "No recent work matches. Enter a whole tracking ID and press Find to look further back.")
+        : traceView.chip === "wait" ? evTx("승인을 기다리는 작업이 없습니다", "No work waits for an approval") : traceView.chip === "fail" ? evTx("실패하거나 막힌 작업이 없습니다", "No work failed or was blocked") : evTx("기록된 작업이 없습니다", "No work was recorded"));
+    }
+
+    function showTraceGroup(key) {
+      traceView.chip = key;
+      document.getElementById("evTraceCases").replaceChildren();
+      renderTraceCases();
+    }
+
+    /** The first listed work that fits what was typed, or null. */
+    function traceFirstFound() {
+      var row = document.querySelector("#evTraceCases .fp-row");
+      return traceView.q.trim() && row && row.tagName === "BUTTON" ? row : null;
     }
 
     /** List of cases with the chosen one marked. A redraw keeps the rows that were already opened. */
@@ -223,18 +302,30 @@
     }
 
     function renderTraceEmpty(kind, title, text, onRetry) {
-      var status = livePanelStatus.trace;
-      var total = Number(traceAnswer && (traceAnswer.data || {}).correlation_total) || traceCases.length;
-      ["evTraceStatCount", "evTraceStatDuration", "evTraceStatComplete"].forEach(function (id, i) {
-        if (status === "not-measured") setTraceFigure(id, evTx("미측정", "Not measured"), "");
-        else if (status === "measured") setTraceFigure(id, i ? "-" : evTx(fmtNum(total) + "건", fmtNum(total)), i ? evTx("고른 작업이 없음", "No work is chosen") : "");
-        else setTraceFigure(id, "-", evTx("불러오는 중", "Loading"));
-      });
+      renderTraceFigures();
       document.getElementById("evTraceCaseBody").hidden = true;
       var host = document.getElementById("evTraceState");
       host.hidden = false;
       var parts = window.FdaiParts;
       host.replaceChildren(!parts ? mk("p", { text: title }) : kind === "loading" ? parts.loading(6) : parts.state(kind, { title: title, text: text, onRetry: onRetry }));
+    }
+
+    /** What needs a look among the newest work. Each number opens the same group in the list. */
+    function renderTraceFigures() {
+      var status = livePanelStatus.trace;
+      var tr = TRACES[traceState.id];
+      var total = Number(traceAnswer && (traceAnswer.data || {}).correlation_total) || traceCases.length;
+      var among = total > traceCases.length ? evTx("최근 작업 " + fmtNum(traceCases.length) + "건 가운데", "Among the newest " + fmtNum(traceCases.length)) : evTx("작업 " + fmtNum(traceCases.length) + "건 가운데", "Of " + fmtNum(traceCases.length));
+      [["evTraceStatWait", "wait"], ["evTraceStatFail", "fail"]].forEach(function (f) {
+        var n = traceCases.filter(function (c) { return c.result && c.result.group === f[1]; }).length;
+        if (status === "not-measured") setTraceFigure(f[0], evTx("미측정", "Not measured"), "");
+        else if (status !== "measured") setTraceFigure(f[0], "-", evTx("불러오는 중", "Loading"));
+        else setTraceFigure(f[0], evTx(fmtNum(n) + "건", fmtNum(n)), among);
+        document.getElementById(f[0]).closest(".fp-figure").classList.toggle("is-alert", status === "measured" && f[1] === "fail" && n > 0);
+      });
+      var integrity = tr ? tr.integrity : (traceAnswer && traceAnswer.audit_integrity && traceAnswer.audit_integrity.status) || "not-measured";
+      if (status !== "measured") setTraceFigure("evTraceStatComplete", status === "not-measured" ? evTx("미측정", "Not measured") : "-", status === "not-measured" ? "" : evTx("불러오는 중", "Loading"));
+      else setTraceFigure("evTraceStatComplete", integrity === "verified" ? evTx("이상 없음", "No problem") : integrity === "not-measured" || integrity === "unavailable" ? evTx("확인 안 됨", "Unknown") : evTx("이상 있음", "Problem found"), evTx("최신 감사 기록이 바뀌지 않았는지 점검", "Whether the newest audit records were changed"));
     }
 
     /** The skeleton stands in the place of the value; its note stays empty. */
@@ -281,22 +372,19 @@
         return;
       }
       if (traceState.spanIdx >= tr.spans.length) traceState.spanIdx = 0;
-      var sig = [traceState.id, traceState.spanIdx, tr.spans.length, tr.totalMs, traceState.slowOnly, traceState.q, traceView.shown].join("|");
+      var sig = [traceState.id, traceState.spanIdx, tr.spans.length, tr.totalMs, traceState.slowOnly, traceState.q, traceView.shown, Object.keys(traceView.open).join()].join("|");
       if (sig === lastTraceRenderSig) return;
       lastTraceRenderSig = sig;
       document.getElementById("evTraceState").hidden = true;
       document.getElementById("evTraceCaseBody").hidden = false;
 
-      var total = (traceAnswer.data || {}).correlation_total;
-      setTraceFigure("evTraceStatCount", typeof total === "number" ? evTx(fmtNum(total) + "건", fmtNum(total)) : evTx(fmtNum(traceCases.length) + "건", fmtNum(traceCases.length)), evTx("기록이 남은 작업", "Work with records"));
-      setTraceFigure("evTraceStatDuration", tr.duration || evTx("단일 기록", "One record"), tr.duration ? evTx("첫 기록부터 마지막 기록까지", "First to last record") : evTx("이어진 단계 없음", "No further step"));
-      setTraceFigure("evTraceStatComplete", tr.integrity === "verified" ? evTx("이상 없음", "No problem") : tr.integrity === "not-measured" || tr.integrity === "unavailable" ? evTx("확인 안 됨", "Unknown") : evTx("이상 있음", "Problem found"), evTx("최신 감사 기록 점검", "Newest audit records"));
-
+      renderTraceFigures();
       document.getElementById("evTraceTitle").textContent = tr.title;
-      document.getElementById("evTraceSub").textContent = [evTx(fmtNum(tr.spans.length) + "단계", fmtNum(tr.spans.length) + (tr.spans.length === 1 ? " step" : " steps")) + (tr.spanTotal > tr.spans.length ? evTx(" (전체 " + fmtNum(tr.spanTotal) + "단계 중 앞부분)", " (first part of " + fmtNum(tr.spanTotal) + ")") : ""), tr.duration, evShortTime(tr.spans[tr.spans.length - 1].recordedAt)].filter(Boolean).join(" · ");
+      document.getElementById("evTraceSub").textContent = evTx(fmtNum(tr.spanTotal) + "단계", fmtNum(tr.spanTotal) + (tr.spanTotal === 1 ? " step" : " steps")) + (tr.spanTotal > tr.spans.length ? evTx(" 가운데 최근 " + fmtNum(tr.spans.length) + "단계", ", newest " + fmtNum(tr.spans.length)) : "");
       var targetHost = document.getElementById("evTraceTarget");
       targetHost.replaceChildren.apply(targetHost, tr.target ? [window.FdaiParts.resource({ name: tr.target, ref: tr.targetRef, type: (tr.targetRef.match(/\/providers\/([^/]+\/[^/]+)\//i) || [])[1] || "" })] : []);
       document.getElementById("evTraceCorrChipHost").replaceChildren(makeCopyChip(evTx("추적 번호", "Tracking ID"), traceState.id, evTx("추적 번호를 복사했습니다.", "The tracking ID was copied.")));
+      renderTraceResult(tr);
 
       var stageHost = document.getElementById("evTraceLifecycle");
       stageHost.replaceChildren.apply(stageHost, tr.stages.map(function (st) {
@@ -332,7 +420,7 @@
           renderTrace();
         } }));
       } else {
-        rowsHost.replaceChildren.apply(rowsHost, hits.slice(0, traceView.shown).map(function (x) { return traceStepRow(tr, x.s, x.i, x.i === longest); }));
+        rowsHost.replaceChildren.apply(rowsHost, traceStepRows(tr, hits.slice(0, traceView.shown), longest, !q && !traceState.slowOnly));
         if (hits.length > traceView.shown) rowsHost.appendChild(mk("button", { type: "button", className: "fp-more", text: evTx("나머지 " + fmtNum(hits.length - traceView.shown) + "단계 더 보기", "Show " + fmtNum(hits.length - traceView.shown) + " more steps"), onClick: function () { traceView.shown += TRACE_ROWS; renderTrace(); } }));
       }
 
@@ -353,33 +441,101 @@
       if (picker && typeof picker.apply === "function") picker.apply();
     }
 
+    /** The result of the chosen work in words, what is left to do, and how long it took. */
+    function renderTraceResult(tr) {
+      var host = document.getElementById("evTraceResult");
+      var last = tr.spans[tr.spans.length - 1];
+      var r = tr.result || { status: evTx("기록만 남김", "Recorded only"), tone: "neutral", text: last.body || evTx("확인한 내용을 기록했습니다. 조치한 기록은 없습니다.", "What was checked was recorded. No change was recorded."), next: "" };
+      var link = traceNextLink(r.panel, tr);
+      var tone = { human: "human", sec: "sec", sre: "sre", live: "live" }[r.tone] || "neutral";
+      host.className = "trc-result tone-" + tone;
+      host.replaceChildren.apply(host, [
+        mk("div", { className: "trc-result-head" }, [mk("h4", { text: evTx("결과", "Result") }), window.FdaiParts.badge(r.status, r.tone)]),
+        mk("p", { text: r.text }),
+        mk("p", { className: "trc-result-next" }, [mk("strong", { text: evTx("지금 할 일", "What to do") }), mk("span", { text: r.next || evTx("할 일은 없습니다.", "Nothing needs to be done.") })]),
+        link ? mk(link.href ? "a" : "button", Object.assign({ className: "cs-btn is-primary", text: link.label }, link.href ? { href: link.href, "data-action-surface": "navigate" } : { type: "button", "data-action-surface": "sidebar", onClick: link.onClick })) : null
+      ].filter(Boolean));
+      var time = document.getElementById("evTraceFigureTime");
+      time.replaceChildren(mk("span", { text: evTx("걸린 시간", "Time taken") }), mk("strong", { text: tr.duration || evTx("단일 기록", "One record") }));
+      time.disabled = !tr.duration;
+    }
+
+    function traceNextLink(panel, tr) {
+      var off = !panel || (panel !== "last" && !!window.fdaiIsPanelDisabled?.(panel));
+      if (off) return null;
+      if (panel === "last") return { label: evTx("마지막 단계 열기", "Open the last step"), onClick: function () { openTraceStep(tr.spans.length - 1, this); } };
+      // The rule that found the problem, when it belongs to the catalog of the operating rules screen.
+      var rule = (tr.spans.find(function (s) { return s.ruleId && opsRuleNameKo(s.ruleId); }) || {}).ruleId;
+      return {
+        "hil-queue": { label: evTx("승인 요청 열기", "Open the approval request"), href: buildPanelItemUrl("hil-queue", traceState.id) },
+        rules: rule ? { label: evTx("고치는 방법 보기", "See how to fix it"), href: "/governance/rules?tab=" + (typeof PROBLEM !== "undefined" && PROBLEM[rule] ? "todo" : "rules") + "&item=" + encodeURIComponent(rule) }
+          : { label: evTx("운영 규칙 열기", "Open operating rules"), href: "/governance/rules" },
+        resources: { label: evTx("리소스 현황 열기", "Open resources"), href: "/overview/resources" },
+        incidents: { label: evTx("장애 열기", "Open incidents"), href: "/operations/incidents" }
+      }[panel] || null;
+    }
+
+    function traceDay(iso) { return evShortTime(iso).replace(/,?\s*\d{1,2}:\d{2}.*$/, ""); }
+
+    /** The steps, with the day where it changes, long waits, and repeated records put together. */
+    function traceStepRows(tr, hits, longest, together) {
+      var rows = [], day = "", i = 0;
+      var same = function (a, b) { return a.s.name === b.s.name && a.s.status === b.s.status && a.s.actor === b.s.actor && a.s.target === b.s.target; };
+      var add = function (x) {
+        var now = traceDay(x.s.recordedAt), notes = [];
+        if (now !== day) { notes.push(now); day = now; }
+        if (together && x.i > 0 && x.s.durationMs >= 60000 && !x.s.durationMeasured) notes.push(evTx(x.s.latencyLabel + " 뒤", x.s.latencyLabel + " later") + (x.i === longest && tr.spans.length > 2 ? evTx(" · 가장 긴 간격", " · longest gap") : ""));
+        if (notes.length) rows.push(mk("p", { className: "trc-mark", text: notes.join(" · ") }));
+        rows.push(traceStepRow(tr, x.s, x.i, x.i === longest));
+      };
+      while (i < hits.length) {
+        var end = i;
+        while (together && end + 1 < hits.length && same(hits[i], hits[end + 1])) end += 1;
+        var hidden = end - i - 1, from = hits[i].i, chosen = traceState.spanIdx;
+        if (hidden >= 3 && !traceView.open[from] && !(chosen > from && chosen < hits[end].i)) {
+          add(hits[i]);
+          rows.push(traceMoreSame(from, hidden));
+          day = traceDay(hits[end - 1].s.recordedAt);
+          rows.push(traceStepRow(tr, hits[end].s, hits[end].i, false));
+        } else for (var n = i; n <= end; n += 1) add(hits[n]);
+        i = end + 1;
+      }
+      return rows;
+    }
+
+    function traceMoreSame(from, count) {
+      return mk("button", { type: "button", className: "trc-same", "data-action-surface": "none", text: evTx("같은 기록 " + fmtNum(count) + "건 펼치기", "Show " + fmtNum(count) + " more records like this"), onClick: function () { traceView.open[from] = true; renderTrace(); } });
+    }
+
     function traceStepRow(tr, s, i, isLongest) {
-      var left = tr.totalMs > 0 ? Math.min(94, (s.relMs / tr.totalMs) * 94) : 0;
+      // The result above says once that nothing was changed. The drawer of a step keeps its whole sentence.
+      var quiet = evTx(" 관찰 전용이라 리소스는 바꾸지 않았습니다.", " The resource was not changed, because FDAI only watches.");
+      var picked = i === traceState.spanIdx && traceView.picked;
       return mk("button", {
         type: "button",
-        className: "trc-step ev-wf-row" + (i === traceState.spanIdx ? " is-selected" : ""),
+        className: "trc-step ev-wf-row tone-" + s.tone + (picked ? " is-selected" : ""),
         "data-trace-span": i,
         "data-item-id": "trace:" + traceState.id + ":" + i,
-        "aria-current": i === traceState.spanIdx ? "true" : null,
+        "aria-current": picked ? "true" : null,
         onClick: function () { openTraceStep(i, this); },
         onKeydown: function (e) {
           var step = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: tr.spans.length - 1 }[e.key];
           if (step === undefined) return;
           e.preventDefault();
-          var next = document.querySelector('#evTraceRows [data-trace-span="' + step + '"]')
-            || (e.key === "ArrowDown" ? this.nextElementSibling : e.key === "ArrowUp" ? this.previousElementSibling : null);
+          var next = document.querySelector('#evTraceRows [data-trace-span="' + step + '"]');
+          for (var n = this; !next && n; ) { n = e.key === "ArrowUp" ? n.previousElementSibling : n.nextElementSibling; if (n && n.matches("[data-trace-span]")) next = n; }
           if (next) next.focus();
         }
       }, [
+        mk("span", { className: "trc-step-time" }, [
+          mk("span", { text: evClock(s.recordedAt) }),
+          isLongest && s.durationMeasured ? mk("small", { text: evTx("가장 오래 걸림 ", "Longest ") + s.latencyLabel }) : null
+        ].filter(Boolean)),
         mk("img", { className: "ev-icon-sm", src: s.icon, alt: "" }),
         mk("span", { className: "trc-step-copy" }, [
           mk("strong", { text: s.name }),
-          mk("small", { text: [s.actor, s.target].filter(Boolean).join(" · ") })
-        ]),
-        mk("span", { className: "trc-track", "aria-hidden": "true" }, [mk("i", { className: "tone-" + s.tone, style: { left: left.toFixed(1) + "%" } })]),
-        mk("span", { className: "trc-step-time" }, [
-          mk("span", { text: s.offset }),
-          isLongest ? mk("small", { text: (s.durationMeasured ? evTx("가장 오래 걸림 ", "Longest ") : evTx("가장 긴 간격 ", "Longest gap ")) + s.latencyLabel }) : null
+          s.body ? mk("span", { text: s.body.split(quiet).join("") }) : null,
+          mk("small", { text: [s.actor, s.target !== tr.target ? s.target : ""].filter(Boolean).join(" · ") })
         ].filter(Boolean)),
         mk("span", { className: "fp-badge tone-" + s.tone, text: s.status })
       ]);
@@ -395,6 +551,8 @@
       if (!tr || !tr.spans[idx]) return;
       var id = traceState.id;
       traceState.spanIdx = idx;
+      traceView.picked = true;
+      lastTraceRenderSig = "";
       renderTrace();
       evOpenDrawer("trace", traceStepView(tr, idx), document.querySelector('#evTraceRows [data-trace-span="' + idx + '"]') || trigger || true);
       setUrlSelectedItem("trace:" + id, { extraParams: { span: idx } });
@@ -404,8 +562,16 @@
       var s = tr.spans[idx];
       var off = function (id) { return !!window.fdaiIsPanelDisabled?.(id); };
       var links = [];
-      if (s.auditSeq && !off("audit")) links.push({ label: evTx("감사 기록 보기", "Open the audit record"), onClick: function () { jumpFromRcaToAudit(traceState.id, s.auditSeq); } });
-      if (s.words.panel === "hil-queue" && !off("hil-queue")) links.push({ label: evTx("승인 대기 보기", "Open approvals"), href: buildPanelItemUrl("hil-queue", "") });
+      var audit = s.auditSeq && !off("audit") ? [{ side: true, label: evTx("감사 기록 보기", "Open the audit record"), onClick: function () { jumpFromRcaToAudit(traceState.id, s.auditSeq); } }] : [];
+      // A request that was decided later needs nothing any more, whatever its own record says.
+      var asks = s.words.panel === "hil-queue", open = !asks || (!!tr.result && tr.result.group === "wait");
+      var decided = asks && !open ? tr.spans.slice(idx + 1).filter(function (x) { return /^hil\.(?:approved|rejected|timeout|expired)/.test(x.kind); })[0] : null;
+      var after = asks && !open && tr.result && tr.result.next ? tr.result : null;
+      var closed = [after ? "" : evTx("할 일은 없습니다.", "Nothing needs to be done."),
+        decided ? evTx("이 요청은 " + evShortTime(decided.recordedAt) + "에 끝났습니다.", "This request ended on " + evShortTime(decided.recordedAt) + ".") : evTx("이 요청은 끝났습니다.", "This request has ended."),
+        after ? after.next : ""].filter(Boolean).join(" ");
+      if (after && traceNextLink(after.panel, tr)) links.unshift(traceNextLink(after.panel, tr));
+      if (asks && open && !off("hil-queue")) links.push({ label: evTx("승인 요청 보기", "Open the approval request"), href: buildPanelItemUrl("hil-queue", traceState.id) });
       if (s.words.panel === "agents" && !off("agents")) links.push({ label: evTx("에이전트 현황 보기", "Open agents"), href: "/agents" });
       if (!off("rca") && (findRcaCaseForCorr(traceState.id) || /^inc|rca|incident/i.test(traceState.id + " " + s.kind))) links.push({ label: evTx("원인 분석 보기", "Open root cause"), onClick: function () { evCloseDrawer(); openRcaForCorr(traceState.id); } });
       var from = Math.max(0, Math.min(idx - 2, tr.spans.length - 5));
@@ -420,13 +586,18 @@
         targets: s.target ? [{ name: s.target, ref: s.ref, type: (s.ref.match(/\/providers\/([^/]+\/[^/]+)\//i) || [])[1] || "", sub: auditTargetGroup(s.ref) }] : [],
         facts: [
           [evTx("담당", "Handled by"), s.actor],
-          [evTx("시작 뒤 지난 시간", "Time since the start"), s.offset],
-          [s.durationMeasured ? evTx("걸린 시간", "Time taken") : evTx("앞 단계와의 간격", "Gap to the step before"), idx === 0 && !s.durationMeasured ? evTx("첫 단계", "First step") : s.latencyLabel],
           [evTx("적용한 규칙", "Rule"), s.ruleName],
-          [evTx("조치 방식", "How FDAI may act"), s.tier]
+          [evTx("이 작업의 결과", "Result of this work"), tr.result ? tr.result.status : ""],
+          [s.durationMeasured ? evTx("걸린 시간", "Time taken") : evTx("앞 단계가 끝난 뒤", "After the step before"), s.latencyLabel],
+          [evTx("시작 뒤 지난 시간", "Time since the start"), idx ? s.offset.replace(/^\+/, "") : ""],
+          [evTx("조치 방식", "How FDAI may act"), s.tier === evTr("관찰 전용") ? evTx("관찰만 하고 리소스는 바꾸지 않음", "Watches only, changes nothing") : s.tier]
         ].concat(s.words.facts || []),
         flow: near.length > 1 ? near.map(function (n) { return { title: n.order + ". " + n.name, text: n.status, time: evClock(n.recordedAt), current: n === s }; }) : [],
-        next: { text: s.words.next || evTx("할 일은 없습니다.", "Nothing needs to be done."), links: links },
+        next: {
+          text: asks ? (open ? tr.result && tr.result.next || s.words.next : closed)
+            : s.words.next || evTx("할 일은 없습니다.", "Nothing needs to be done."),
+          links: links.concat(audit)
+        },
         sections: [{
           title: evTx("이동과 저장", "Move and save"),
           node: evToolRow([
@@ -490,4 +661,6 @@
     window.addEventListener("fdai:locale-change", rewriteTraceWords);
     evWhenWordsReady(rewriteTraceWords);
     document.getElementById("evTraceFigureTime").addEventListener("click", function () { openTraceTimeDrawer(this); });
+    document.getElementById("evTraceFigureWait").addEventListener("click", function () { showTraceGroup("wait"); });
+    document.getElementById("evTraceFigureFail").addEventListener("click", function () { showTraceGroup("fail"); });
     document.getElementById("evTraceFigureCheck").addEventListener("click", function () { openAuditIntegrityDrawer(this); });

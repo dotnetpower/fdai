@@ -145,8 +145,9 @@ test("an Azure policy without a known name is not shown by its id", () => {
   const block = source("01b-record-words.js").match(/    function evRuleText[\s\S]*?\n    }\n/)[0];
   const evRuleText = vm.runInNewContext(`(() => { ${block}; return evRuleText; })()`, {
     AZURE_POLICY_DEF_KO: { "11111111-1111-1111-1111-111111111111": "저장소 암호화" },
-    evNameOf: (ko, raw) => ko || raw, evTx: (ko) => ko, opsRuleNameKo: (id) => (id === "storage.public" ? "공개 접근 금지" : ""),
+    evNameOf: (ko, raw) => ko || raw, evTx: (ko) => ko, opsRuleNameKo: (id) => (id === "storage.public" ? "공개 접근 금지" : ""), opsRuleNameEn: () => "No public access",
   });
+  assert.equal(evRuleText("signal.judgment-changed"), "", "a signal is no rule");
   assert.equal(evRuleText("azure-policy.22222222-2222-2222-2222-222222222222"), "Azure Policy 기준");
   assert.equal(evRuleText("azure-policy.11111111-1111-1111-1111-111111111111"), "저장소 암호화");
   assert.equal(evRuleText("storage.public"), "공개 접근 금지");

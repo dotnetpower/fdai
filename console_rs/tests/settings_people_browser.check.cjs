@@ -757,6 +757,81 @@ const SCENARIOS = {
     }));
   },
 
+  async "each Azure account stands under its real name with a link to the Azure portal"(browser, origin) {
+    const SUB = guid(71), ARM = `/subscriptions/${SUB}/resourceGroups/rg-app/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-sample-core`;
+    const answers = { [`${IAM}/identities`]: (b) => {
+      const seen = b.deployment_identities.identities.find((i) => i.observed_instances.length);
+      Object.assign(seen.observed_instances[0], { name: "id-sample-core", resource_group: "rg-app", resource_id: ARM });
+      seen.observed_instances.length = 1;
+      return b;
+    } };
+    for (const width of [1440, 390]) {
+      const page = await open(browser, origin, "/settings/iam?tab=iam-identities", answers, { viewport: { width, height: 900 } });
+      const row = page.locator("#slIamIdentitiesTbody tr", { hasText: "id-sample-core" });
+      await row.waitFor();
+      const link = row.locator("a", { hasText: "Azure Portal" });
+      assert.match(await link.getAttribute("href"), new RegExp(`^https://portal\\.azure\\.com/#@[^/]*/resource${ARM}/overview$`));
+      assert.deepEqual([await link.getAttribute("target"), await link.getAttribute("rel")], ["_blank", "noopener noreferrer"]);
+      // Nothing above the tabs, the chosen tab in sight, and no scrollbar beside the tabs.
+      const bar = await page.evaluate(() => {
+        const tabs = document.getElementById("slIamSubtabs"), box = tabs.getBoundingClientRect(), on = tabs.querySelector(".is-active").getBoundingClientRect();
+        const above = [...document.querySelectorAll('[data-panel-id="settings-iam"] .fp-figures')].filter((e) => e.checkVisibility() && e.getBoundingClientRect().top < box.top).length;
+        return { above, inSight: on.left >= box.left - 1 && on.right <= box.right + 1, scrolls: /auto|scroll/.test(getComputedStyle(tabs).overflowY) && tabs.scrollHeight > tabs.clientHeight };
+      });
+      assert.deepEqual(bar, { above: 0, inSight: true, scrolls: false });
+      assert.ok(await noOverflow(page));
+      await row.locator("td").first().click();
+      assert.match(await drawerText(page), /^id-sample-core\n[^]*Azure Portal에서 권한 확인[^]*권한/);
+      assert.deepEqual([page.errors, page.changes], [[], []]);
+    }
+    const page = await open(browser, origin, "/settings/iam");
+    await page.waitForFunction(() => window.FdaiParts?.portal);
+    const made = await page.evaluate((id) => [`${id}/federatedIdentityCredentials/x`, "", "sample"].map((ref) => window.FdaiParts.portal(ref)), ARM);
+    assert.match(made[0], /id-sample-core\/overview$/);
+    assert.deepEqual(made.slice(1), ["", ""]);
+  },
+
+  async "a role is changed from the detail panel although nothing has to be done"(browser, origin) {
+    const managed_users = [{ subject_id: guid(2), display_name: "박운영", role: "Reader", scope: "subscription", principal_kind: "user" }];
+    const page = await open(browser, origin, "/settings/iam", { [IAM]: asOwner({ managed_users }) });
+    const show = async () => { await page.locator("#slIamUserTbody tr", { hasText: "박운영" }).locator("td").first().click(); return drawerText(page); };
+    assert.match(await show(), /할 일은 없습니다[^]*바꾸기[^]*역할 변경[^]*역할 회수/);
+    await page.locator(DRAWER).getByRole("button", { name: "역할 회수" }).click();
+    assert.equal(await page.inputValue("#slIamRevokeUserSubject"), "박운영");
+    await show();
+    await page.locator(DRAWER).getByRole("button", { name: "역할 변경" }).click();
+    await page.locator("#slIamAssignUserCard").waitFor();
+    assert.deepEqual([page.errors, page.changes], [[], []]);
+  },
+
+  async "a policy is changed in its row and opens no detail panel"(browser, origin) {
+    const page = await open(browser, origin, "/settings/runtime?item=policy:turn-budget");
+    const row = page.locator(".settings-row", { has: page.locator("#slCostAlertMin") });
+    await row.locator(".wb-item-title, .settings-row-title, .wb-item-sub").first().click();
+    assert.ok(!(await page.locator(DRAWER).isVisible()));
+    assert.deepEqual([page.errors, page.changes], [[], []]);
+  },
+
+  async "the fast model for chat is chosen from its detail panel"(browser, origin) {
+    const page = await open(browser, origin, "/settings/models");
+    await page.locator("#slT1LatencyTbody [data-t1-deployment]").first().waitFor();
+    // The invented answers hide the names, so one fast model gets the name of a model that the chat offers.
+    const model = await page.evaluate(() => {
+      const row = document.querySelectorAll("#slT1LatencyTbody [data-t1-deployment]")[1], name = row.dataset.t1Deployment, chat = document.getElementById("slNarratorSelect");
+      if (![...chat.options].some((o) => o.value === name)) chat.add(new Option(name, name));
+      return name;
+    });
+    await page.locator("#slT1LatencyTbody [data-t1-deployment]").nth(1).locator("td").nth(1).click();
+    assert.match(await drawerText(page), /바꾸기/);
+    assert.equal(await page.locator(`${DRAWER} button:disabled`).count(), 0);
+    const use = page.locator(DRAWER).getByRole("button", { name: "채팅 답변에 사용" });
+    await use.click();
+    for (let i = 0; i < 40 && !page.changes.length; i += 1) await page.waitForTimeout(100);
+    assert.equal(page.changes.length, 1);
+    assert.ok(JSON.stringify(page.changes[0].sent).includes(model), JSON.stringify(page.changes[0]));
+    assert.deepEqual(page.errors, []);
+  },
+
   async "an approver sees the operating policy but cannot change it, and an owner can"(browser, origin) {
     const POLICY = "/api/v1/settings/runtime";
     const SAVE = `PATCH ${POLICY}`;
