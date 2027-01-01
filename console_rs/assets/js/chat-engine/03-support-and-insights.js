@@ -17,6 +17,7 @@
             facts.map(([k, v]) => el("div", { className: "ed-kv-row" }, [el("dt", null, k), el("dd", null, v)]))
           ),
           buildQueryDisclosure(q, it.phase, formatCount(q.row_count), tx("refQuery")),
+          buildLogQuery(q),
         ].filter(Boolean)
       );
       void drawerEl.offsetHeight;
@@ -177,6 +178,20 @@
     };
   }
 
+
+  /* The log query behind a part of an answer. Saving hands it to the page, which keeps the saved ones. */
+  function buildLogQuery(q) {
+    const asked = q && q.log_query;
+    if (!asked || !asked.query) return null;
+    const save = el("button", { type: "button", className: "ed-btn ed-btn-sm" }, tUi("쿼리 저장", "Save query"));
+    save.addEventListener("click", () => {
+      window.dispatchEvent(new CustomEvent("fdai:save-query", { detail: asked }));
+    });
+    return el("div", null, [
+      buildCodeDisclosure(tUi("로그 쿼리", "Log query"), String(asked.query), "", { lang: "kql" }),
+      document.getElementById("cdQueries") ? el("div", { className: "ed-const-actions" }, [save]) : null,
+    ]);
+  }
 
   /* An order from the operator: chat prepared the request, and only this form sends it. */
   const ORDER_ENDPOINTS = {

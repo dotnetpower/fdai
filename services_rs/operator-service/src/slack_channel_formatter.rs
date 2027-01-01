@@ -129,6 +129,39 @@ fn escape_slack_label(raw: &str) -> String {
         .replace('|', "/")
 }
 
+/// The answer of the Console for a messenger, cut to `most` characters. The Console shows a card for a right that was
+/// missing. Here one sentence with a link to that right stands at its place, and the cut never takes it away.
+pub(crate) fn answer_with_rights(answer: &str, reply: &Value, korean: bool, most: usize) -> String {
+    let needs = reply["session_insight"]["access_needs"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let say = |ko: &str, en: &str| String::from(if korean { ko } else { en });
+    let is_key = |need: &&Value| need["key"].as_str().is_some_and(|key| !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+    let role = |need: &Value| {
+        let place = need["place"][if korean { "ko" } else { "en" }].as_str().unwrap_or_default();
+        format!("**{}** ({place})", need["role"].as_str().unwrap_or_default())
+    };
+    let note = if let Some(need) = needs.iter().find(is_key) {
+        let more = needs.iter().filter(is_key).count() - 1;
+        let more = if more == 0 { String::new() } else if korean { format!(" 외 {more}개") } else { format!(" and {more} more") };
+        let link = format!("/settings/iam?tab=identities&right={}", need["key"].as_str().unwrap_or_default());
+        say("FDAI에 권한이 없어 읽지 못한 부분이 있습니다. 필요한 역할: ", "FDAI could not read a part, because a role is missing: ") + &role(need) + &more
+            + &say(&format!(". [권한 주기]({link})"), &format!(". [Give the role]({link})"))
+    } else if let Some(need) = needs.iter().find(|need| need["settling"] == true) {
+        say("방금 준 역할을 Azure가 적용하는 중입니다. 몇 분 뒤에 다시 물어보세요: ", "Azure still applies a role that was just given. Ask again in some minutes: ") + &role(need)
+    } else if let Some(need) = needs.iter().find(|need| need["entra"] == true) {
+        say("Entra 읽기 권한이 없어 일부를 읽지 못했습니다: ", "FDAI could not read a part, because a read permission in Entra is missing: ") + &role(need)
+            + &say(". 콘솔 채팅에서 같은 질문을 하면 Entra 관리자에게 보낼 명령이 나옵니다.", ". Ask the same in the chat of the Console to get the command for an Entra administrator.")
+    } else if needs.iter().any(|need| need["lendable"] == true) {
+        say("콘솔 채팅에서 같은 질문을 하면 본인의 Azure 권한으로 한 번 더 읽을 수 있습니다.", "Ask the same in the chat of the Console to read more once with your own Azure rights.")
+    } else {
+        String::new()
+    };
+    if note.is_empty() {
+        return answer.chars().take(most).collect();
+    }
+    let kept: String = answer.chars().take(most.saturating_sub(note.chars().count() + 2)).collect();
+    format!("{}\n\n{note}", kept.trim_end())
+}
+
 fn default_label_for_route(route: &str) -> &'static str {
     let base = route.split(['?', '#']).next().unwrap_or(route);
     match base {
@@ -144,6 +177,7 @@ fn default_label_for_route(route: &str) -> &'static str {
         "/security" | "/security/posture" => "보안 현황",
         "/evidence" | "/evidence/reports" => "증적 · 보고서",
         "/settings/integrations" => "외부 연동 설정",
+        "/settings/iam" => "접근 권한",
         _ if base.starts_with("/governance") => "거버넌스",
         _ if base.starts_with("/operations") => "운영",
         _ if base.starts_with("/overview") => "전체 현황",
@@ -612,6 +646,23 @@ pub fn build_slack_route_action_blocks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_right_ends_the_answer_with_a_link_that_survives_the_cut() {
+        let reply = |need: Value| json!({ "session_insight": { "access_needs": [need] } });
+        let place = json!({ "ko": "구독 운영", "en": "subscription ops" });
+        let given = reply(json!({ "key": "0123abcdef012345", "role": "Monitoring Reader", "place": place }));
+        let long = "가".repeat(500);
+        let text = answer_with_rights(&long, &given, true, 300);
+        assert!(text.chars().count() <= 300 && text.ends_with("[권한 주기](/settings/iam?tab=identities&right=0123abcdef012345)"), "{text}");
+        assert!(text.contains("**Monitoring Reader** (구독 운영)"));
+        assert_eq!(extract_console_route_links(&text, "https://console.example.com")[0].1, "https://console.example.com/settings/iam?tab=identities&right=0123abcdef012345");
+        // A key is part of an address, so anything else gets no link.
+        assert!(!answer_with_rights("x", &reply(json!({ "key": "a b)(", "role": "r", "place": place })), false, 300).contains("right="));
+        assert!(answer_with_rights("x", &reply(json!({ "key": null, "only_lent": true, "lendable": true, "role": "r", "place": place })), false, 300).contains("your own Azure rights"));
+        assert!(answer_with_rights("x", &reply(json!({ "key": null, "entra": true, "role": "User.ReadBasic.All", "place": place })), true, 300).contains("Entra 관리자"));
+        assert_eq!(answer_with_rights("끝", &json!({}), true, 300), "끝");
+    }
 
     #[test]
     fn local_lookalike_console_host_is_not_treated_as_local() {

@@ -61,6 +61,8 @@ e40ec5ca-96e0-45a2-b4ff-59039f2c2b59 Managed Identity Contributor
 f1a07417-d97a-45cb-824c-7a7467783830 Managed Identity Operator
 749f88d5-cbae-40b8-bcfc-e573ddc772fa Monitoring Contributor
 43d0d8ad-25c7-4714-9337-8ba259a9fe05 Monitoring Reader
+7efff54f-a5b4-42b5-a1c5-5411624893ce Disk Snapshot Contributor
+9b7fa17d-e63e-47b0-bb0a-15c516ac86ec SQL DB Contributor
 4d97b98b-1d4f-4787-a291-c67834d212e7 Network Contributor
 44f0a1a8-6fea-4b35-980a-8ff50c487c97 Operator Nexus Key Vault Writer Service Role (Preview)
 8e3af657-a8ff-443c-a75c-2fe8c4bcb635 Owner

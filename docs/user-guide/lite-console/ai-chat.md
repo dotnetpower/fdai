@@ -72,15 +72,35 @@ the answer shows each step, with the blocked one in red.
 | Whether errors began after a release | Did the errors of app-orders begin after a release? |
 | Why a VM does not start | vm-batch does not start. What does its last boot record say? |
 | What a change did | Compare the errors, response time and cost of app-orders before and after 14:00 yesterday. |
+| Why messages pile up in Service Bus or Event Hubs | Why do messages pile up in sb-orders? |
+| On which side an API Management call fails | Do the errors of apim-shop come from the gateway or from the backend? |
+| Which function fails, since when and with what message | Which functions of func-batch fail? |
+| How two slots of an App Service differ | How do the settings of the staging slot of web-shop differ? |
+| Why Cosmos DB slows requests down | Why does cosmos-orders answer with 429? |
+| Why a storage account or a key vault refuses access | Why does stshop answer with 403? |
 
 The boot record needs boot diagnostics on the VM. An answer that puts a release next to the start of errors shows the
-order of events, and that alone does not prove the cause.
+order of events, and that alone does not prove the cause. When you ask why something happened, a table below the
+answer lists each possible cause as confirmed, ruled out, or not known, with the reason. A comparison of slots names the settings that differ and never
+shows their values. For refused access, FDAI names the refused account and its address only when the resource sends its logs
+to Log Analytics. Without them, it lists the reasons that the settings leave possible.
+
+## See what a change did
+
+After a change that you asked for in the chat and that was approved and made, FDAI compares the minutes before and after
+it by itself. About 13 minutes after the change, the same conversation gets a table of errors, response time and usage
+with charts, and a line in the inbox behind the bell links to it. Fixed limits decide between better, worse and no clear
+difference, and FDAI says so when no request came in after the change. The comparison shows what was measured and does
+not prove that the change was the cause.
 
 ## Ask again and save
 
 - **Edit and ask again**: changes your question and sends it again.
 - **Copy and save**: copies the chat or saves it as a file.
 - Search the chat list to find an earlier chat and continue it.
+- **Leave while an answer is written**: FDAI writes it to the end. The chat list shows **Writing** and then
+  **New answer**, and another screen tells you when it is ready. Select **Notify me when it is ready** to get
+  a notification of the browser as well.
 
 The chat is **Read-only**. It does not change a resource, even if you ask for it.
 
@@ -101,6 +121,27 @@ A check can end on a day or after a number of runs. It only reads, with the leas
 it when the person who made it may no longer use FDAI or has not opened it for 60 days. One person can
 have up to 10 checks.
 
+## Save a log query that worked
+
+When an answer read logs, FDAI shows the query it used. Save a good one, and the chat takes it again for similar
+questions instead of writing a new one.
+
+1. Under the answer, open **Records read** and select the entry that read the logs.
+2. Select **Save query**, give it a name, and describe what it answers.
+3. Write a value that changes with each question in braces, such as `{app}`. The chat fills it in from the question.
+
+**Saved queries**, above the list of conversations, shows them all. You can change one there, delete it, or select
+**Run in the chat**. Everyone who uses this Console shares up to 30 queries. A saved query only reads, and every change
+of it is recorded. FDAI refuses a query that leaves its resource or reads sign-in records of people.
+
+## Usage and scores
+
+**Usage and scores**, above the list of conversations, lists your conversations of the last 30 days with their AI tokens,
+estimated cost and a score from 1 to 5. Your own questions, regular checks and investigations in the background are
+counted apart. The score follows from what was recorded, such as a vote, a missing answer or the same question asked
+again, and each score names its reason. Select the low scores to find answers that need a second look. **Export** makes
+a CSV file of the list. A model without a known price has an unknown cost, and FDAI does not show it as zero.
+
 ## When a role is missing
 
 When Azure refuses a read, a card below the answer names the account, the role and the place. Choose one:
@@ -110,12 +151,24 @@ When Azure refuses a read, a card below the answer names the account, the role a
 - **Give the role:** FDAI can read it from then on. You need the right to assign roles there, for example as Owner.
 - **Copy the command:** Send it to the person who may assign roles there.
 
+The same card appears when you ask for a change and the account that carries out changes lacks a role. The role is
+given for that one target, and the change still needs its approval.
+
+The window for giving a role shows your own Azure role for each place. What you cannot give cannot be picked, and its
+command is shown instead. If you can switch on a suitable role with Privileged Identity Management, the window links
+to it.
+
+An answer in Telegram or Slack names the missing role and links to it. When FDAI lacks a read permission in Microsoft
+Entra ID, for example for the names of people, the card holds a command for a Global Administrator or Privileged Role
+Administrator.
+
 Some reads need a role that could also change things, so FDAI does not get it. You can only read them once with your own
 rights:
 
 - **Network Contributor:** the verdict of Azure Network Watcher on a connection, and why a server behind an
   Application Gateway is unhealthy.
 - **Virtual Machine Contributor:** the boot record of a VM.
+- **Website Contributor:** how the settings of two App Service slots differ.
 
 Azure usually needs some minutes to apply a new role. Then select **Ask again**.
 

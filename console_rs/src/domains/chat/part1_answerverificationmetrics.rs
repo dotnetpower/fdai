@@ -1345,6 +1345,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/chat/health", get(api_chat_health))
         .route("/api/v1/chat/feedback", post(super::turn_record::api_chat_feedback))
         .route("/api/v1/chat/ratings", get(super::ratings::api_chat_ratings))
+        .route("/api/v1/chat/usage", get(super::usage::api_usage))
+        .route("/api/v1/incidents/studies", get(super::incident_studies::api_studies).post(super::incident_studies::api_study_start))
+        .route("/api/v1/incidents/studies/settings", post(super::incident_studies::api_study_settings))
         .route("/api/v1/chat/sessions", get(api_chat_sessions))
         .route(
             "/api/v1/chat/sessions/{id}/turns",
@@ -1428,6 +1431,11 @@ pub fn router() -> Router<AppState> {
             axum::routing::patch(super::regular_checks::api_check_change).delete(super::regular_checks::api_check_delete),
         )
         .route("/api/v1/chat/checks/{id}/run", post(super::regular_checks::api_check_run))
+        .route("/api/v1/chat/queries", get(super::saved_queries::api_queries).post(super::saved_queries::api_query_create))
+        .route(
+            "/api/v1/chat/queries/{id}",
+            axum::routing::patch(super::saved_queries::api_query_change).delete(super::saved_queries::api_query_delete),
+        )
         .route(
             "/api/v1/operations/background-tasks",
             post(super::investigations::api_investigation_start),

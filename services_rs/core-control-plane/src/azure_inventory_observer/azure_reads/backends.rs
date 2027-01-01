@@ -118,9 +118,9 @@ impl Reader<'_> {
         }
     }
 
-    /// A metric split by its dimensions, which `filter` names.
+    /// A metric split by its dimensions, which `filter` names. Without a number Azure gives only ten of them.
     pub(super) async fn split(&self, id: &str, metric: &str, kind: &str, step: &str, (from, to): (&str, &str), filter: &str) -> Result<Vec<Part>, String> {
-        let filter = if filter.is_empty() { String::new() } else { format!("&$filter={}", in_url(filter)) };
+        let filter = if filter.is_empty() { String::new() } else { format!("&$filter={}&top=200", in_url(filter)) };
         let path = format!("{id}/providers/Microsoft.Insights/metrics?api-version=2023-10-01&metricnames={}&aggregation={kind}&interval={step}&timespan={}/{}{filter}", in_url(metric), in_url(from), in_url(to));
         Ok(parts_of(&self.get(&path).await?, kind))
     }

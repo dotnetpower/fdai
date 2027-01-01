@@ -44,6 +44,19 @@ FDAI names a cause only when records confirm it. It checks the order in time, th
 resources, the evidence, and whether unrelated signals were left out. If something is missing, the case stays
 under **Cause open**. A person then continues from the clues on the screen.
 
+When a new critical or high incident opens, the AI looks for the cause at once. It reads the state, the metrics,
+the logs, and the changes. The result is under **Cause found by the AI**: each possible cause with **Confirmed**,
+**Ruled out**, or **Not known**, and the value that decided it. With a confirmed cause the case shows **Likely
+cause**. This is not the same as a cause that the records prove, so check it before you act.
+
+- A study only reads. It changes no resource.
+- Up to 10 studies a day begin by themselves, and one in 6 hours for the same resource, because each one uses an
+  AI model. The switch below the result turns them off.
+- For an older incident, or one above the limit, select **Look for the cause**.
+
+**Average recovery time** at the top compares the incidents of the last 30 days that FDAI helped with and the
+others. **Most frequent cause** counts the causes that the AI found, by kind.
+
 ## Follow the steps
 
 **Evidence & Audit > Execution Trace** shows how one piece of work went through detection, judgment,
@@ -59,7 +72,7 @@ The Lite edition does not fix problems by itself, so the execution step contains
 | Situation | What to check |
 |-----------|---------------|
 | You fixed it, but the incident is still open | Select **Check the state again**. You have to close security incidents yourself. |
-| Most causes are open | This is normal. FDAI does not write down a guess without evidence. |
+| Most causes are open | This is normal. FDAI does not write down a guess without evidence. Select **Look for the cause** and the AI looks further. |
 | You cannot add a note or change the state | A Reader can only look. Ask an administrator for the Contributor role. |
 
 ## Next steps

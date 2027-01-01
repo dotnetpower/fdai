@@ -24,9 +24,18 @@
 .rc-starter:hover:not(:disabled) { border-color: var(--cs-accent); }
 .rc-starter:disabled { opacity: .55; cursor: default; }
 .rc-starter span { color: var(--cs-text-muted); font-size: var(--fp-text-meta); }
+.rc-open + .rc-open { margin-top: -4px; }
+.sq-text { font-family: var(--cs-font-mono); white-space: pre-wrap; }
+.sq-fields > .rc-field:first-child { flex: 1 1 320px; }
+.sq-fields > .rc-field:nth-child(2) { flex: 1 1 220px; }
+.sq-fields .cs-input { width: 100%; }
+.sq-hint { margin: 0; color: var(--cs-text-muted); font-size: var(--fp-text-meta); }
+.us-content { display: grid; gap: 16px; }
 .rc-list { display: grid; gap: 16px; }
 .rc-card { display: grid; gap: 12px; padding: 16px; }
 .rc-card.is-draft { border-color: var(--cs-accent); }
+/* The title takes the focus when the page opens, so that a screen reader names the page. It is no control. */
+:is(#cdChecksTitle, #cdQueriesTitle, #cdUsageTitle):focus { outline: none; }
 .rc-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .rc-name { flex: 1 1 200px; min-width: 0; font-weight: 600; }
 .rc-actions { display: flex; align-items: center; gap: 6px; }

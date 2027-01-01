@@ -94,6 +94,14 @@ test("a regular job is late only after several missed runs", () => {
   assert.equal(job(60 * 24 * 30, { interval_seconds: 0 }), "ok", "a job of the server start has no interval");
 });
 
+test("the success rate of a job never rounds a failure away, and without a record there is none", () => {
+  const facts = (screens, record) => JSON.stringify(screens.drawer(screens.rows("scheduler-runs", { regular_jobs: [{ id: "logs", interval_seconds: 60, status: "healthy", last_run: ago(1), record }] })[0]).facts);
+  const seen = { ok: 9999, partial: 0, failed: 1, since: "2026-10-05", last_failure: "2026-11-01T00:00:00Z" };
+  assert.match(facts(KO, seen), /성공률","99\.9% \(최근 30일 .*실패 1회/);
+  assert.match(facts(EN, { ...seen, since: "2026-11-02", failed: 0, last_failure: null }), /Success rate","100% \(Last 3 d: .*Last failure","None"/);
+  assert.doesNotMatch(facts(KO, undefined), /성공률/);
+});
+
 test("the state of a job keeps its meaning, and an unknown state is never called done", () => {
   const result = (over) => KO.rows("scheduler-runs", { regular_jobs: [{ id: "logs", interval_seconds: 60, last_run: ago(1), ...over }] })[0].result;
   assert.equal(result({ status: "failed" }), "failed");

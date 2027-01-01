@@ -264,14 +264,13 @@ impl TelegramGateway {
         let url = std::env::var("FDAI_CONSOLE_CHAT_URL").ok().map(|u| u.trim().to_string()).filter(|u| !u.is_empty())
             .unwrap_or_else(|| String::from("http://127.0.0.1:5290/api/v1/chat/messages"));
         let session = format!("telegram-{chat}-{}", now() / 86_400);
-        let ask = ask_console_chat(&url, question, chat, &session, "telegram_chat", if korean { "ko" } else { "en" });
+        let ask = ask_console_chat(&url, question, chat, &session, "telegram_chat", if korean { "ko" } else { "en" }, MAX_ANSWER_CHARS);
         let answer = tokio::select! { answer = ask => answer, () = typing => None };
         let sent = match &answer {
             Some(text) => {
                 let (base, is_local) = resolve_console_public_base_url(setting("FDAI_CONSOLE_PUBLIC_URL").as_deref(), &url);
-                let text: String = text.chars().take(MAX_ANSWER_CHARS).collect();
                 let style = TelegramStyle::of(&setting(TELEGRAM_STYLE_SETTING).unwrap_or_default(), chat);
-                send_answer(token, chat, &text, (!is_local).then_some(base.as_str()), style, korean).await
+                send_answer(token, chat, text, (!is_local).then_some(base.as_str()), style, korean).await
             }
             None => call(token, "sendMessage", &telegram::message(chat, pick(NO_ANSWER, korean))).await,
         };

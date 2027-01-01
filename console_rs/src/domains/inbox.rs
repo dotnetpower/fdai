@@ -9,8 +9,8 @@
 use crate::{
     access_gate::{is_console_access_gate_enforced, private_data_viewer, signed_in_person},
     directory_search::names_of,
-    repos::chat::regular_checks,
-    repos::operations::{check_rows, inbox_of, mark_read, read_inbox, read_reading, Inbox, Mark},
+    repos::chat::{after_changes, regular_checks},
+    repos::operations::{after_change_rows, check_rows, inbox_of, mark_read, read_inbox, read_reading, Inbox, Mark},
     AppState,
 };
 use axum::{
@@ -77,12 +77,14 @@ async fn inbox(State(state): State<AppState>, headers: HeaderMap) -> Response {
         return answer(StatusCode::UNAUTHORIZED, json!({ "error": "sign_in_required" }));
     };
     let viewer = private_data_viewer(&state, &headers).await;
-    let (inbox, reading, checks) = tokio::join!(shared_inbox(&state), read_reading(&state.db, &person), regular_checks::listed(&state.db, &viewer));
+    let (inbox, reading, checks, compared) =
+        tokio::join!(shared_inbox(&state), read_reading(&state.db, &person), regular_checks::listed(&state.db, &viewer), after_changes::told_to(&state.db, &viewer));
     // An unreadable list of checks must not hide the alerts. The screen of the checks reports the failure.
     let checks = checks.unwrap_or_default();
     regular_checks::note_seen(&state.db, &checks, i64::try_from(fdai_contracts::digest::now_unix_secs()).unwrap_or(0)).await;
+    let own = [check_rows(&checks), after_change_rows(&compared.unwrap_or_default())].concat();
     match (inbox, reading) {
-        (Ok(inbox), Ok(reading)) => answer(StatusCode::OK, inbox_of(&inbox, &check_rows(&checks), &reading)),
+        (Ok(inbox), Ok(reading)) => answer(StatusCode::OK, inbox_of(&inbox, &own, &reading)),
         (Err(reason), _) | (_, Err(reason)) => not_measured(reason),
     }
 }

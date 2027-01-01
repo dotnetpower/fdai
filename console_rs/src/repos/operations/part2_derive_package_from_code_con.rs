@@ -1578,7 +1578,7 @@ pub async fn fetch_scheduler_runs_with_root(
                     to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                     COALESCE(to_char(finished_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
                     FROM cost_governance_analytics_run_receipt ORDER BY started_at DESC LIMIT 20";
-    let (tasks_res, runs_res, snaps_res, costs_res, cve_runs, (regular_jobs, inventory_cycles)) = tokio::join!(
+    let (tasks_res, runs_res, snaps_res, costs_res, cve_runs, (mut regular_jobs, inventory_cycles)) = tokio::join!(
         db.query_single_readonly(task_sql),
         db.query_single_readonly(run_sql),
         db.query_single_readonly(snap_sql),
@@ -1586,6 +1586,7 @@ pub async fn fetch_scheduler_runs_with_root(
         crate::repos::governance::load_live_cve_sync_history(db, workspace_root),
         super::regular_jobs::fetch_regular_jobs(db),
     );
+    super::job_record::add_record(db, &mut regular_jobs).await;
     let (Ok(tasks), Ok(runs), Ok(snaps), Ok(costs)) = (tasks_res, runs_res, snaps_res, costs_res)
     else {
         if !cve_runs.is_empty() {

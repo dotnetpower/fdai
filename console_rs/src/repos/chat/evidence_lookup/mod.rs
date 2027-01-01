@@ -95,6 +95,8 @@ pub struct LookupResult {
     pub series: Vec<LookupSeries>,
     /// The steps of one connection, as Core found them, for the drawing under the answer.
     pub way: serde_json::Value,
+    /// The log query that gave these lines, so that a person can save it for the next time.
+    pub log_query: serde_json::Value,
     /// The records exist, but none of them holds the settings, or the split of a cost, that was asked for.
     pub settings_unheld: bool,
     /// The records themselves name a confirmed cause.

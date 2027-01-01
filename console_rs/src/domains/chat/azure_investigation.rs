@@ -23,7 +23,7 @@ const RESULT_CHARS: usize = 7_000;
 const OLD_RESULT_CHARS: usize = 600;
 const PROPOSAL_DEADLINE: Duration = Duration::from_secs(40);
 /// The comparison of the rights of FDAI reads the database only.
-const RIGHTS_DEADLINE: Duration = Duration::from_secs(8);
+pub(super) const RIGHTS_DEADLINE: Duration = Duration::from_secs(8);
 /// The verdict over all results takes longer than the choice of a read.
 const JUDGE_DEADLINE: Duration = Duration::from_secs(60);
 /// Points that are shown while the answer is written.
@@ -208,7 +208,7 @@ fn record_of(found: &Value, read_at: &str) -> LookupResult {
 }
 
 /// The values of one line of the chart under the answer.
-fn series_of(one: &Value) -> crate::repos::chat::LookupSeries {
+pub(super) fn series_of(one: &Value) -> crate::repos::chat::LookupSeries {
     crate::repos::chat::LookupSeries {
         resource: text(one, "resource").to_string(),
         metric: text(one, "metric").to_string(),
@@ -296,7 +296,8 @@ async fn investigate(
         return false;
     };
     // What the database already said saves reads.
-    let records = std::iter::once(clean_line(&planned.scope.rules)).chain(planned.results.iter().map(|r| r.evidence(RECORD_CHARS))).collect::<Vec<_>>().join("\n");
+    let (saved, _) = saved_queries::of_question(state, question).await;
+    let records = [saved, clean_line(&planned.scope.rules)].into_iter().chain(planned.results.iter().map(|r| r.evidence(RECORD_CHARS))).collect::<Vec<_>>().join("\n");
     let mut results: Vec<String> = Vec::new();
     let mut refusals: Vec<String> = Vec::new();
     let mut never_corrected = false;
@@ -376,7 +377,11 @@ async fn investigate(
             failed.retain(|(before, _)| *before != plain);
             if found["ok"] == true {
                 read_at = text(&answer, "read_at").to_string();
-                planned.results.push(record_of(found, &read_at));
+                let mut record = record_of(found, &read_at);
+                if text(read, "kind") == "query" && !text(read, "query").is_empty() {
+                    record.log_query = json!({"name": text(found, "title"), "target": read["target"], "query": redact_sensitive_text(text(read, "query")), "hours": read["hours"]});
+                }
+                planned.results.push(record);
             } else {
                 let why = text(found, "error");
                 log_failed_read(text(read, "kind"), why);
@@ -418,15 +423,17 @@ async fn investigate(
                     show_words(&planned.sound_points[..planned.sound_points.len().min(POINTS_SHOWN)], true, tx).await;
                 }
                 planned.points = points;
+                planned.causes = sound_causes(req, planned, &last["causes"]);
             }
         }
     }
     if !refused_rights.is_empty() {
         let needs = crate::domains::settings::access_needs_for_chat(state, refused_rights);
-        planned.access.missing = tokio::time::timeout(RIGHTS_DEADLINE, needs).await.unwrap_or_default();
-        planned.gaps.extend(planned.access.missing.iter().map(|need| {
+        let missing = tokio::time::timeout(RIGHTS_DEADLINE, needs).await.unwrap_or_default();
+        planned.gaps.extend(missing.iter().map(|need| {
             format!("the role {} is missing for a part of {}. A card under the answer lets the person read it once with their own rights or give the role, so say in one line what was not read and do not explain how to give a role", text(need, "role"), text(&need["place"], if english { "en" } else { "ko" }))
         }));
+        planned.access.missing.extend(missing);
     }
     planned.failed_reads.extend(failed.into_iter().map(|(_, why)| why));
     if !read_at.is_empty() {
@@ -446,6 +453,14 @@ fn sound_words(req: &ParsedStreamRequest, planned: &PlannedEvidence, lines: &[St
     }
     let facts = planned_payload(req, planned, &PriorTurns { identifiers: &[], history: &[] }, "").2;
     sound_lines(&facts, &lines)
+}
+
+/// The weighed causes as a person may read them. One with a name or a value that no result holds is left out.
+fn sound_causes(req: &ParsedStreamRequest, planned: &PlannedEvidence, causes: &Value) -> Vec<Value> {
+    causes.as_array().into_iter().flatten().filter_map(|one| {
+        let words = [text(one, "cause"), text(one, "because")].map(|line| sound_words(req, planned, &[line.to_string()]).concat());
+        words.iter().all(|line| !line.is_empty()).then(|| json!({"cause": words[0], "verdict": one["verdict"], "because": words[1]}))
+    }).collect()
 }
 
 fn points_of(next: &Value, planned: &PlannedEvidence) -> Vec<String> {
@@ -499,6 +514,9 @@ pub(super) fn gaps_text(planned: &PlannedEvidence) -> String {
             "[POINTS THAT THE ANSWER HAS TO MAKE]\nWorked out from the results when the look ended. Compare each with the records: the records are right when they differ. Make every one of them, in this order, and add the details, tables and complete commands that belong to it.\n- {}\n",
             planned.points.join("\n- ")
         ));
+    }
+    if !planned.causes.is_empty() {
+        out.push_str("[BELOW THE ANSWER] The person sees a table of the causes that were weighed, each with its verdict and reason. Name the most likely one and what follows from it. Do not repeat the table or list again what is ruled out.\n");
     }
     if !planned.gaps.is_empty() {
         out.push_str(&format!("[NOT CHECKED OR ONLY IN PART]\n- {}\n", planned.gaps.join("\n- ")));

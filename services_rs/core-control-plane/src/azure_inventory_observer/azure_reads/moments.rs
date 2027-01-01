@@ -19,6 +19,8 @@ const USEFUL: [&str; 34] = [
     "connection_failed", "storage_percent", "Transactions", "Availability", "SuccessE2ELatency", "VM Uncached IOPS Consumed Percentage", "usedmemorypercentage",
 ];
 const COMPARED: usize = 9;
+/// How long the values of a minute take to arrive, in seconds.
+const LATE: u64 = 180;
 
 fn epoch(at: &str) -> Option<u64> {
     parse_rfc3339_epoch_secs(at).and_then(|secs| u64::try_from(secs).ok())
@@ -153,23 +155,41 @@ fn deployment(row: &Value) -> Option<Release> {
 
 /// The same span on both sides of a moment.
 fn sides(at: u64, now: u64, hours: u64) -> Result<(u64, u64), String> {
-    let after = now.saturating_sub(at).min(hours * 3_600);
+    let passed = now.saturating_sub(at);
+    // Azure shows the values of the last minutes late, and a quiet minute would look like an improvement.
+    let complete = if passed < 3_600 { passed.saturating_sub(LATE).max(passed.min(600)) } else { passed };
+    let after = complete.min(hours * 3_600);
     if after < 600 {
         return Err(String::from("less than ten minutes have passed since this time, so there is nothing to compare yet"));
     }
     Ok((at - after, at + after))
 }
 
-/// One metric before and after. An interval that holds the moment itself belongs to neither side.
-fn compared(name: &str, unit: &str, kind: &str, points: &[(u64, f64)], at: u64, step: u64) -> String {
-    let is_sum = matches!(kind, "Total" | "Count");
-    let side = |some: Vec<f64>| -> Option<(f64, f64, usize)> {
-        let sum: f64 = some.iter().sum();
-        (!some.is_empty()).then(|| (if is_sum { sum } else if kind == "Maximum" { some.iter().copied().fold(f64::MIN, f64::max) } else { sum / some.len() as f64 }, some.iter().copied().fold(f64::MIN, f64::max), some.len()))
+/// What one metric was on one side: its sum, mean or highest value, the highest interval, and how many intervals hold a value.
+fn side_of(kind: &str, some: &[f64]) -> Option<(f64, f64, usize)> {
+    let (sum, highest) = (some.iter().sum::<f64>(), some.iter().copied().fold(f64::MIN, f64::max));
+    let value = match kind {
+        "Total" | "Count" => sum,
+        "Maximum" => highest,
+        _ => sum / some.len() as f64,
     };
-    let before = side(points.iter().filter(|(start, _)| start + step <= at).map(|p| p.1).collect());
-    let after = side(points.iter().filter(|(start, _)| *start >= at).map(|p| p.1).collect());
-    let what = if is_sum { "sum" } else if kind == "Maximum" { "highest" } else { "mean" };
+    (!some.is_empty()).then_some((value, highest, some.len()))
+}
+
+/// An interval that holds the moment itself belongs to neither side.
+fn both_sides(kind: &str, points: &[(u64, f64)], at: u64, step: u64) -> [Option<(f64, f64, usize)>; 2] {
+    let values = |is_in: &dyn Fn(u64) -> bool| points.iter().filter(|(start, _)| is_in(*start)).map(|p| p.1).collect::<Vec<_>>();
+    [side_of(kind, &values(&|start| start + step <= at)), side_of(kind, &values(&|start| start >= at))]
+}
+
+/// One metric before and after.
+fn compared(name: &str, unit: &str, kind: &str, points: &[(u64, f64)], at: u64, step: u64) -> String {
+    let [before, after] = both_sides(kind, points, at, step);
+    let what = match kind {
+        "Total" | "Count" => "sum",
+        "Maximum" => "highest",
+        _ => "mean",
+    };
     let head = format!("{name} ({unit}, {what})");
     match (before, after) {
         (Some(b), Some(a)) => {
@@ -244,7 +264,6 @@ impl Reader<'_> {
         let at = epoch(read["at"].as_str().unwrap_or("")).ok_or("at must be a time with its zone")?;
         let now = fdai_contracts::digest::now_unix_secs_i64().max(0).unsigned_abs();
         let (from, to) = sides(at, now, read["hours"].as_u64().unwrap_or(6))?;
-        let (step, secs) = if to - from <= 48 * 3_600 { ("PT5M", 300) } else { ("PT1H", 3_600) };
         let known = self.pages(&format!("{id}/providers/Microsoft.Insights/metricDefinitions?api-version=2018-01-01")).await?;
         let name = |one: &Value| one["name"]["value"].as_str().unwrap_or("").to_string();
         let wanted = strings(read, "metrics");
@@ -257,6 +276,12 @@ impl Reader<'_> {
             return Err(format!("this resource has no such metric. It has: {}", known.iter().map(name).take(40).collect::<Vec<_>>().join(", ")));
         }
         picked.truncate(COMPARED);
+        let has_minutes = picked.iter().all(|one| one["metricAvailabilities"].as_array().is_some_and(|all| all.iter().any(|a| a["timeGrain"] == "PT1M")));
+        let (step, secs) = match to - from {
+            short if short <= 7_200 && has_minutes => ("PT1M", 60),
+            some if some <= 48 * 3_600 => ("PT5M", 300),
+            _ => ("PT1H", 3_600),
+        };
         // The requests that failed are a part of the requests in a container app.
         let has_codes = picked.iter().any(|one| name(one) == "Requests" && one["dimensions"].as_array().is_some_and(|all| all.iter().any(|d| d["value"] == "statusCodeCategory")));
         let mut asked: Vec<(String, String, &str)> = picked.iter().map(|one| {
@@ -289,6 +314,8 @@ impl Reader<'_> {
             let points: Vec<(u64, f64)> = one.points.iter().map(|(at, value)| (start_of(at), *value)).collect();
             let sum = |is_after: bool| points.iter().filter(|(start, _)| if is_after { *start >= at } else { start + secs <= at }).map(|p| p.1).sum::<f64>();
             sums.insert(shown.clone(), [sum(false), sum(true)]);
+            let [before, after] = both_sides(kind, &points, at, secs).map(|side| side.map(|side| side.0));
+            found.values.push(json!({"metric": shown, "unit": one.unit, "kind": kind, "before": before, "after": after, "minutes": (to - at) / 60}));
             found.lines.push(compared(shown, &one.unit, kind, &points, at, secs));
             found.series.extend(charts(std::slice::from_ref(&one), kind));
         }
@@ -397,6 +424,8 @@ mod tests {
     fn both_sides_are_equally_long() {
         assert_eq!(sides(100_000, 200_000, 6), Ok((78_400, 121_600)));
         assert_eq!(sides(100_000, 103_600, 6), Ok((96_400, 103_600)), "only one hour has passed");
+        assert_eq!(sides(100_000, 100_900, 6), Ok((99_280, 100_720)), "the last minutes are not complete");
+        assert_eq!(sides(100_000, 100_650, 6), Ok((99_400, 100_600)));
         assert!(sides(100_000, 100_100, 6).is_err() && sides(100_000, 90_000, 6).is_err());
     }
 

@@ -220,6 +220,7 @@
       cases.forEach(function (c) { RCA_CASES[c.id] = c; });
       if (!RCA_CASES[rcaState.caseId]) rcaState.caseId = (cases[0] || {}).id || "";
       renderRca();
+      if (!fromPulse || rcaStudies === false) loadRcaStudies();
       if (fromPulse) shimmerPulse(document.getElementById("evRcaFigureCases"), 1200);
       else applyDeepLinkForPanel("rca");
     }
@@ -339,6 +340,7 @@
           setTraceFigure(id, status === "not-measured" ? evTx("미측정", "Not measured") : "-", status === "not-measured" ? "" : evTx("불러오는 중", "Loading"));
         });
       }
+      renderRcaMeasures();
       if (!c) {
         stateBox.replaceChildren(status === "not-measured"
           ? parts.state("error", { title: evTx("원인 분석을 불러오지 못했습니다", "The analysis could not be loaded"), text: evTx("FDAI 서버에 연결할 수 없습니다. 기록이 사라진 것은 아닙니다. 잠시 후 다시 시도해 주세요.", "FDAI cannot be reached. The records are not lost. Please try again in a moment."), onRetry: function () { hydrateEvidencePanel("rca"); } })
@@ -353,11 +355,13 @@
       var fill = function (id, nodes) { var h = el(id); h.replaceChildren.apply(h, nodes.filter(Boolean)); };
       el("evRcaTitle").textContent = c.name;
       el("evRcaSub").textContent = [c.incidentNumber, evShortTime(c.openedAt)].filter(Boolean).join(" · ");
-      fill("evRcaBadges", [parts.badge(c.badge.text, c.badge.tone), c.byRule ? null : parts.badge(c.state.text, c.state.tone), c.severityRaw ? parts.severity(c.severityRaw) : null]);
+      fill("evRcaBadges", [rcaStudyCause(c) ? parts.badge(evTx("원인 유력", "Likely cause"), "human") : parts.badge(c.badge.text, c.badge.tone), c.byRule ? null : parts.badge(c.state.text, c.state.tone), c.severityRaw ? parts.severity(c.severityRaw) : null]);
       fill("evRcaTarget", [c.target ? parts.resource({ name: c.target, ref: c.ref, type: rcaType(c.ref) }) : null]);
       fill("evRcaCorrChipHost", [c.corr ? makeCopyChip(evTx("추적 번호", "Tracking ID"), c.corr, evTx("추적 번호를 복사했습니다.", "The tracking ID was copied.")) : null]);
-      el("evRcaSummary").textContent = [c.what, c.why].filter(Boolean).join(" ");
+      var likely = rcaStudyCause(c);
+      el("evRcaSummary").textContent = [c.what, likely ? evTx("기록만으로는 원인이 정해지지 않았고, AI 조사에서 유력한 원인을 찾았습니다.", "The records alone do not prove the cause, and the AI found a likely one.") : c.why].filter(Boolean).join(" ");
 
+      renderRcaStudy(c, parts);
       fill("evRcaFlow", rcaNodes(c).map(function (n) {
         return mk("li", { className: "rca-node tone-" + n.tone }, [mk("button", { type: "button", "data-rca-node": n.id, onClick: function () { openRcaItem(n.id, this); } }, [
           mk("small", { text: n.role }), mk("strong", { text: n.title }), mk("span", { text: n.text })
@@ -405,8 +409,9 @@
 
     /** Cause, spread and result. A part without a record says that it is not known. */
     function rcaNodes(c) {
-      var first = c.changes[0];
+      var first = c.changes[0], likely = rcaStudyCause(c);
       return [
+        likely ? { id: "root", role: evTx("원인", "Cause"), title: likely.cause, text: evTx("AI 조사 결과, 확인 필요", "Found by the AI, to be checked"), tone: "human" } :
         first ? { id: "root", role: evTx("원인", "Cause"), title: first.name, text: first.change, tone: "sre" }
           : c.known ? { id: "root", role: evTx("원인", "Cause"), title: c.candidates[0].title, text: evTx("규칙 점검에서 확인", "Found by a rule check"), tone: "sre" }
           : { id: "root", role: evTx("원인", "Cause"), title: evTx("아직 모름", "Not known yet"), text: c.before.length ? evTx("확인할 변경 " + fmtNum(c.before.length) + "건", evCount(c.before.length, "change") + " to check") : evTx("이어진 변경 기록 없음", "No related change recorded"), tone: "unknown" },
@@ -658,6 +663,8 @@
 
     document.getElementById("evRcaFigureCases").addEventListener("click", function () { openRcaFigure("cases", this); });
     document.getElementById("evRcaFigureRate").addEventListener("click", function () { openRcaFigure("rate", this); });
+    document.getElementById("evRcaFigureTime").addEventListener("click", function () { openRcaMeasure("time", this); });
+    document.getElementById("evRcaFigureKind").addEventListener("click", function () { openRcaMeasure("kind", this); });
     (function () {
       var search = document.getElementById("evRcaCaseSearch");
       var apply = function () { syncEvidenceUrlParams({ q: rcaState.q.trim() || null }); renderRcaCases(); };

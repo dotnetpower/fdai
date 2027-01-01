@@ -127,6 +127,9 @@ body:has([data-page-refresh]) :is([data-panel-refresh], #fs#fs) { display: none;
   overflow-wrap: anywhere;
   box-shadow: var(--cs-shadow-lg);
 }
+.fdai-toast:has(a) { pointer-events: auto; }
+.fdai-toast a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.fdai-answer-offer { margin-top: 10px; }
 body:has(.cs-job-toast:not([hidden])) .fdai-toast { bottom: 140px; }
 @media print { .fdai-toast { display: none; } }
 

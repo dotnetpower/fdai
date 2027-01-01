@@ -42,6 +42,21 @@ pub(super) fn judge_every_order(plan: &mut EvidencePlan) {
     }
 }
 
+/// The role that the identity of changes lacks at each resource of an order, when FDAI could make the change with it.
+/// An action that only records changes nothing, so it needs no right.
+pub(super) fn missing_rights(judged: Option<&Value>) -> Vec<Value> {
+    judged.map(|j| list(&j["targets"])).unwrap_or_default().iter().filter_map(|target| {
+        let executor = &target["executor"];
+        let only_the_role = target["fdai_has_action"] == true && target["action_mode"] == "enforce" && target["stopped"].is_null()
+            && !list(&executor["missing"]).is_empty() && list(&executor["denied_by"]).is_empty();
+        let (principal, role) = (executor["principal_id"].as_str()?, target["usual_role"].as_str()?);
+        only_the_role.then(|| json!({
+            "principal": principal, "role": role, "scope": target["target"], "action": executor["missing"][0],
+            "is_person": false, "lendable": false, "only_lent": false, "for_change": true
+        }))
+    }).take(4).collect()
+}
+
 /// `Microsoft.Network/applicationGateways korea central` names a type and a region.
 fn type_and_region(text: &str) -> (String, String) {
     let (kind, region) = text.trim().split_once(' ').unwrap_or((text.trim(), ""));
@@ -481,6 +496,22 @@ mod tests {
         for part in ["삭제하는 기능이 없습니다", "Virtual Machine Contributor", "`keep`", "이 작업을 막습니다", "never 'delete'", "Azure Policy가 이 작업을 막는지는 확인하지 않았습니다"] {
             assert!(text.contains(part), "{part}: {text}");
         }
+    }
+
+    #[test]
+    fn only_a_right_that_is_the_last_obstacle_is_offered() {
+        let of = |more: Value| {
+            let mut target = json!({"target": "/subscriptions/s/resourceGroups/g/providers/p/t/n", "fdai_has_action": true, "action_mode": "enforce", "stopped": null, "usual_role": "Virtual Machine Contributor",
+                "executor": {"principal_id": "me", "missing": ["microsoft.compute/virtualmachines/start/action"], "denied_by": []}});
+            more.as_object().expect("object").iter().for_each(|(key, value)| target[key] = value.clone());
+            missing_rights(Some(&json!({"targets": [target]})))
+        };
+        let open = of(json!({}));
+        assert_eq!((open.len(), &open[0]["role"], &open[0]["for_change"]), (1, &json!("Virtual Machine Contributor"), &json!(true)));
+        for stopped in [json!({"action_mode": "shadow"}), json!({"fdai_has_action": false}), json!({"stopped": "holiday"}), json!({"executor": {"principal_id": "me", "missing": []}}), json!({"executor": {"principal_id": "me", "missing": ["x"], "denied_by": ["rule"]}})] {
+            assert!(of(stopped.clone()).is_empty(), "{stopped}");
+        }
+        assert!(missing_rights(None).is_empty());
     }
 
     #[test]

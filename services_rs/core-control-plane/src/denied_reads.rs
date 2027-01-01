@@ -14,11 +14,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub(crate) const PERSON_HEADER: &str = "x-fdai-azure-once";
 pub(crate) const INSIDE_A_CLUSTER: &str = "Azure Kubernetes Service RBAC Reader";
 /// The narrowest built-in roles for some answers of Azure: the verdict of Network Watcher, the health of the servers
-/// behind a gateway, and the record of a start. They can change things too, so FDAI never gets them: only a person
+/// behind a gateway, the record of a start, and which settings differ between two slots. They can change things too, so FDAI never gets them: only a person
 /// lends their own right for one question.
 const OF_NETWORKS: &str = "Network Contributor";
 const OF_MACHINES: &str = "Virtual Machine Contributor";
-const ONLY_LENT: [&str; 2] = [OF_NETWORKS, OF_MACHINES];
+const OF_SITES: &str = "Website Contributor";
+const ONLY_LENT: [&str; 3] = [OF_NETWORKS, OF_MACHINES, OF_SITES];
 const MOST: usize = 6;
 /// Before the ID that a workspace has in the log service. The Console knows its place in Azure.
 const WORKSPACE: &str = "workspace:";
@@ -124,6 +125,9 @@ fn role_for(action: &str) -> Option<&'static str> {
     if of("microsoft.compute/virtualmachines/") && action.ends_with("/retrievebootdiagnosticsdata/action") {
         return Some(OF_MACHINES);
     }
+    if of("microsoft.web/sites/") && action.ends_with("/slotsdiffs/action") {
+        return Some(OF_SITES);
+    }
     if !action.ends_with("/read") {
         return None;
     }
@@ -147,7 +151,7 @@ fn place_for(role: &str, scope: &str) -> String {
     let parts: Vec<&str> = scope.trim_matches('/').split('/').collect();
     let keep = match role {
         "Cost Management Reader" | "Security Reader" => 2,
-        "Reader" | "Monitoring Reader" | OF_NETWORKS | OF_MACHINES => 4,
+        "Reader" | "Monitoring Reader" | OF_NETWORKS | OF_MACHINES | OF_SITES => 4,
         // .../providers/<namespace>/<type>/<name>, without what hangs below it.
         _ => 8,
     };
@@ -237,6 +241,8 @@ mod tests {
         assert_eq!((verdict[0].role, verdict[0].scope.as_str(), &verdict[0].to_json()["only_lent"]), (OF_NETWORKS, GROUP, &json!(true)));
         let boot = denied(403, "https://management.azure.com/x", &said("Microsoft.Compute/virtualMachines/retrieveBootDiagnosticsData/action", &vm)).await;
         assert_eq!((boot[0].role, &boot[0].to_json()["only_lent"]), (OF_MACHINES, &json!(true)));
+        let slots = denied(403, "https://management.azure.com/x", &said("Microsoft.Web/sites/slotsdiffs/action", &format!("{GROUP}/providers/Microsoft.Web/sites/shop"))).await;
+        assert_eq!((slots[0].role, slots[0].scope.as_str(), &slots[0].to_json()["only_lent"]), (OF_SITES, GROUP, &json!(true)));
         // No reader role allows a change or the keys of an account.
         assert!(denied(403, "https://management.azure.com/x", &said("Microsoft.Storage/storageAccounts/listKeys/action", &vm)).await.is_empty());
     }

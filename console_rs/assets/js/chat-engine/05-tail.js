@@ -292,6 +292,9 @@
       ...(p.attachmentAnalysisToken ? { attachment_analysis_token: String(p.attachmentAnalysisToken) } : {}),
     };
 
+    // Only an answer that takes its time is worth a notification.
+    let offerNote = null;
+    const offerTimer = window.setTimeout(() => { offerNote = window.fdaiAnswerReady?.offer(proseWrap.parentElement || agentTurn) || null; }, 8000);
     let lastMeta = {};
     let lastMeasurement = "not-measured";
     let lastRequestId = "";
@@ -391,6 +394,8 @@
       });
 
       footEl.replaceChildren(actionUi.bar, actionUi.techPanel);
+      offerNote?.remove();
+      window.fdaiAnswerReady?.finished(resolvedSessionId);
       if (payload.saved) window.fdaiTabSync?.post({ kind: "chat", domain: "chat", change: "turn", sessionId: resolvedSessionId });
       if (payload.saved === false) {
         footEl.prepend(el("p", { className: "ed-turn-note", role: "status" }, tUi(
@@ -421,6 +426,7 @@
         lastRequestId = String(payload.request_id || "");
         lastPolicyGuard = String(payload.policy_guard || "read_only_enforced");
         if (payload.session_id) resolvedSessionId = String(payload.session_id);
+        window.fdaiAnswerReady?.started(resolvedSessionId, lastRequestId, text);
         if (typeof p.onEvent === "function") p.onEvent("meta", payload);
       } else if (evName === "trajectory") {
         trajWidget.upsertStep(payload);
@@ -782,6 +788,9 @@
     } finally {
       if (idleTimer) window.clearTimeout(idleTimer);
       if (hardTimer) window.clearTimeout(hardTimer);
+      window.clearTimeout(offerTimer);
+      offerNote?.remove();
+      window.fdaiAnswerReady?.left(resolvedSessionId);
       if (p.signal) p.signal.removeEventListener("abort", onExternalAbort);
       if (activeReader) {
         try { activeReader.cancel().catch(() => {}); } catch (_e) {}

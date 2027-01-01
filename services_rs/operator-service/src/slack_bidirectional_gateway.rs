@@ -799,6 +799,7 @@ pub(crate) async fn ask_console_chat(
     session_id: &str,
     source: &str,
     locale: &str,
+    most_chars: usize,
 ) -> Option<String> {
     let http = HttpsConnectorBuilder::new()
         .with_webpki_roots()
@@ -830,7 +831,7 @@ pub(crate) async fn ask_console_chat(
                             if let Some(txt) = val.pointer(ptr).and_then(Value::as_str) {
                                 let cleaned = txt.trim();
                                 if !cleaned.is_empty() {
-                                    return Some(cleaned.to_string());
+                                    return Some(crate::slack_channel_formatter::answer_with_rights(cleaned, &val, locale == "ko", most_chars));
                                 }
                             }
                         }
@@ -856,9 +857,9 @@ async fn query_fdai_console_chat(
     }
 
     if let Some(answer) =
-        ask_console_chat(chat_url, trimmed_q, channel_id, session_id, "slack_a3_chat", "ko").await
+        ask_console_chat(chat_url, trimmed_q, channel_id, session_id, "slack_a3_chat", "ko", 2800).await
     {
-        return answer.chars().take(2800).collect();
+        return answer;
     }
 
     format!(

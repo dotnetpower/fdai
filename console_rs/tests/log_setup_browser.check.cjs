@@ -251,6 +251,40 @@ const SCENARIOS = {
     }
     assert.deepEqual(writes, []);
   },
+  async "every missing permission shows the own role, and only what that role allows can be picked"(browser) {
+    const row = (key, scope) => ({ path: key, key, change: "grant", reason: "pending", component: "core", name: "id-core", role: "Reader", role_id: key, scope, place: { ko: `구독 ${key}`, en: `Subscription ${key}` }, effect: { ko: "비용이 보이지 않습니다.", en: "The cost is not shown." },
+      own_rights: `${scope}/own`, own_eligible: `${scope}/later`, own_eligible_query: "q", parts: [{ principal: "p", path: `${scope}/a/${key}`, list_path: `${scope}/a`, list_query: "l", body: {} }], command: `az role grant ${key}` });
+    const given = [];
+    const rights = { "/s1": [{ actions: ["*/read"], notActions: [] }, { actions: ["*"], notActions: [] }], "/s2": [{ actions: ["*"], notActions: ["Microsoft.Authorization/*/Delete", "Microsoft.Authorization/*/Write"] }], "/s3": [{ actions: ["*/read", "Microsoft.Authorization/*"], notActions: [] }] };
+    const run = (method, url) => {
+      const at = url.slice(0, 3);
+      if (method === "PUT") { given.push(url); return { status: 201, body: {} }; }
+      if (url.endsWith("/own")) return rights[at] ? { status: 200, body: { value: rights[at] } } : { status: 500, body: null };
+      if (url.endsWith("/later")) return { status: 200, body: { value: [{ properties: { expandedProperties: { roleDefinition: { displayName: "Owner" } } } }] } };
+      return { status: 200, body: { value: given.filter((one) => one.startsWith(url)).map((one) => ({ properties: { roleDefinitionId: `/x/${one.split("/").pop()}` } })) } };
+    };
+    const setup = plan({ item: "access", workspaces: [], groups: [], targets: [row("one", "/s1"), row("two", "/s2"), row("three", "/s3"), row("four", "/s4")], poll_ms: 1 });
+    for (const [lang, owner, change, access] of [["ko", "내 역할: 소유자", "내 역할: 기여자 · Owner 역할을 켤 수 있음", "내 역할: 사용자 액세스 관리자"], ["en", "My role: Owner", "My role: Contributor · Owner can be switched on", "My role: User Access Administrator"]]) {
+      given.length = 0;
+      const all = await openWindow(browser, { cloud: { run }, setup, query: `?item=access&lang=${lang}` });
+      await all.page.click('[data-act="check"]');
+      await all.page.waitForSelector('[data-act="review"]');
+      const text = await all.text();
+      for (const words of [owner, change, access, "az role grant two"]) assert.ok(text.includes(words), `${words}: ${text}`);
+      assert.ok(!text.includes("az role grant one"), "a command only for what the person cannot give");
+      assert.deepEqual(await Promise.all(["one", "two", "three", "four"].map((key) => all.page.isEnabled(`[data-pick="${key}"]`))), [true, false, true, true], "an unknown role does not block");
+      assert.match(await all.page.getAttribute('a[target="_blank"]', "href"), /^https:\/\/portal\.azure\.com\//);
+      if (process.env.SHOTS) await all.page.screenshot({ path: `${process.env.SHOTS}/own-role-${lang}.png`, fullPage: true });
+      await all.page.click('[data-act="review"]');
+      await all.go();
+      await all.page.waitForFunction(() => document.querySelector(".ls-note.ok"));
+      assert.deepEqual(given.sort(), ["/s1/a/one", "/s3/a/three", "/s4/a/four"]);
+    }
+    const single = await openWindow(browser, { cloud: { run }, setup, query: "?item=access&lang=en&scope=&plan=two" });
+    await single.page.click('[data-act="check"]');
+    await single.page.waitForSelector(".ls-note.bad");
+    assert.match(await single.text(), /Your role \(Contributor\) does not allow[\s\S]*Switch on the role Owner in PIM[\s\S]*az role grant two/);
+  },
   async "turning on keeps every other setting, and undo deletes only the own one"(browser) {
     const cloud = azure({ theirs: setting("/other", "AuditLogs") });
     const on = await openWindow(browser, { cloud });

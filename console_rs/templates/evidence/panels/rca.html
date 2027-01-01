@@ -10,6 +10,16 @@
       <span class="fp-figure-value trc-figure-value" id="evRcaStatRate">-</span>
       <span class="fp-figure-note" id="evRcaStatRateNote"></span>
     </button>
+    <button type="button" class="fp-figure" id="evRcaFigureTime" data-action-surface="sidebar">
+      <span class="fp-figure-label">평균 복구 시간</span>
+      <span class="fp-figure-value trc-figure-value" id="evRcaStatTime">-</span>
+      <span class="fp-figure-note" id="evRcaStatTimeNote"></span>
+    </button>
+    <button type="button" class="fp-figure" id="evRcaFigureKind" data-action-surface="sidebar">
+      <span class="fp-figure-label">가장 많은 원인</span>
+      <span class="fp-figure-value trc-figure-value" id="evRcaStatKind">-</span>
+      <span class="fp-figure-note" id="evRcaStatKindNote"></span>
+    </button>
   </div>
 
   <div class="ev-master" id="evRcaWb">
@@ -32,6 +42,7 @@
         <div class="fp-card-body rca-body">
           <div class="trc-meta"><span class="rca-badges" id="evRcaBadges"></span><span id="evRcaTarget"></span><span id="evRcaCorrChipHost"></span></div>
           <p class="rca-summary" id="evRcaSummary" aria-live="polite"></p>
+          <section class="rca-study" id="evRcaStudy" hidden></section>
           <ol class="rca-flow" id="evRcaFlow" aria-label="원인, 퍼진 경로, 결과"></ol>
           <section class="rca-next">
             <h4>지금 할 일</h4>

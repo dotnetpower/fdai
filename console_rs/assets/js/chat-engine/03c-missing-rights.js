@@ -72,22 +72,24 @@
       else say(tUi("이 역할은 이미 주었거나 목록에서 빠졌습니다. 같은 질문을 다시 해 보세요.", "This role was given already or is no longer on the list. Ask the question again."));
     }
 
-    async function copy(text) {
+    async function copy(text, toEntra) {
       try {
         await navigator.clipboard.writeText(text);
-        say(tUi("명령을 복사했습니다. 이 범위의 소유자나 사용자 액세스 관리자에게 보내세요.", "The command is copied. Send it to an Owner or User Access Administrator of this scope."));
+        say(toEntra
+          ? tUi("명령을 복사했습니다. Entra의 전역 관리자나 권한 있는 역할 관리자에게 보내세요.", "The command is copied. Send it to a Global Administrator or Privileged Role Administrator of Entra.")
+          : tUi("명령을 복사했습니다. 이 범위의 소유자나 사용자 액세스 관리자에게 보내세요.", "The command is copied. Send it to an Owner or User Access Administrator of this scope."));
       } catch (_e) {
         say(text, "");
       }
     }
 
     const rows = needs.map((need) => {
-      const who = need.account || (need.is_person ? tUi("이 컴퓨터에 로그인한 Azure 계정", "The Azure account on this computer") : tUi("FDAI가 쓰는 계정", "The account that FDAI uses"));
+      const who = (need.entra ? pick(need.account) : need.account) || (need.is_person ? tUi("이 컴퓨터에 로그인한 Azure 계정", "The Azure account on this computer") : tUi("FDAI가 쓰는 계정", "The account that FDAI uses"));
       const action = need.key
         ? button(tUi("역할 주기", "Give the role"), (ev) => give(need, ev))
         : need.only_lent ? null
         : need.settling ? el("span", { className: "ed-right-state" }, tUi("역할 있음, 적용 대기 중", "Role given, not active yet"))
-        : button(tUi("요청 명령 복사", "Copy the command"), () => copy(need.command));
+        : button(tUi("요청 명령 복사", "Copy the command"), () => copy(need.command, need.entra));
       return el("li", { className: "ed-right" }, [
         el("div", { className: "ed-right-words", "data-i18n-skip": "" }, [
           el("strong", {}, pick(need.effect)),
@@ -101,6 +103,9 @@
     const once = canAsk && window.BroadcastChannel && !insight.person_lacks && needs.some((need) => need.lendable);
     // FDAI never gets a role that could also change what it only wants to read.
     const onlyLent = needs.every((need) => need.only_lent);
+    const onlyEntra = needs.every((need) => need.entra);
+    // An approved change runs with an identity of its own. A right for it does not replace the approval.
+    const onlyChange = needs.every((need) => need.for_change);
     if (onlyLent && !once && !insight.lent_by_other && !insight.person_lacks) return null;
     const note = insight.lent_by_other
       ? tUi("고른 Azure 계정이 이 콘솔에 로그인한 계정과 달라 쓰지 않았습니다. 같은 계정으로 다시 시도하세요.", "The Azure account is not the one that is signed in to this Console, so it was not used. Try again with the same account.")
@@ -110,11 +115,15 @@
           : tUi("이 역할은 리소스를 바꿀 수도 있어 FDAI에 주지 않습니다. 필요하면 지금 한 번만 본인 권한으로 읽습니다. 본인 권한은 저장하지 않습니다.", "This role could also change resources, so FDAI does not get it. If you need more, read it once with your own rights. They are not stored.")
       : insight.person_lacks
         ? tUi("본인 계정에도 이 권한이 없습니다. 이 범위의 소유자가 역할을 줄 수 있습니다.", "Your own account does not have this right either. An Owner of this scope can give the role.")
+        : onlyChange
+          ? tUi("이 대상 하나에만 역할을 줍니다. 역할을 주어도 변경은 승인을 거쳐야 실행됩니다. 적용에 몇 분 걸립니다.", "The role is given for this one target. A change still needs its approval. It takes some minutes to apply.")
+        : onlyEntra
+          ? tUi("명령을 복사해 Entra 관리자에게 보내세요. 실행하면 다음부터 읽습니다. 읽기 권한만 줍니다.", "Copy the command and send it to an Entra administrator. Once it has run, FDAI reads this from then on. The permission is read only.")
         : once
           ? tUi("지금 한 번만 본인 권한으로 읽거나, FDAI에 역할을 계속 줄 수 있습니다. 본인 권한은 이 질문에만 쓰고 저장하지 않습니다.", "Read it once with your own rights, or give FDAI the role for good. Your rights are used for this question only and are not stored.")
           : tUi("역할을 주면 다음부터 읽습니다. 적용에 몇 분 걸립니다.", "With the role FDAI can read it from then on. It takes some minutes to apply.");
     const card = el("section", { className: "ed-proposal ed-rights", "data-missing-rights": "open", "aria-label": tUi("부족한 권한", "Missing rights") }, [
-      el("div", { className: "ed-proposal-head" }, [el("span", { className: "ed-proposal-title" }, onlyLent ? tUi("본인 권한으로 더 읽을 수 있습니다", "More can be read with your own rights") : tUi("권한이 없어 읽지 못한 것이 있습니다", "Some things could not be read without a role"))]),
+      el("div", { className: "ed-proposal-head" }, [el("span", { className: "ed-proposal-title" }, onlyLent ? tUi("본인 권한으로 더 읽을 수 있습니다", "More can be read with your own rights") : onlyChange ? tUi("변경을 실행할 권한이 없습니다", "The right to carry out this change is missing") : tUi("권한이 없어 읽지 못한 것이 있습니다", "Some things could not be read without a role"))]),
       el("p", { className: "ed-proposal-note" }, note),
       el("ul", { className: "ed-right-list" }, rows),
       el("div", { className: "ed-proposal-foot" }, [status, el("div", { className: "ed-proposal-actions" }, [again, once ? button(tUi("이번 한 번만 내 권한으로 읽기", "Read once with my rights"), lend, true) : null].filter(Boolean))]),

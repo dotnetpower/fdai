@@ -706,6 +706,8 @@
       appendMetricLines(bodyWrap, payload, title, t);
     } else if (surface.kind === "connection_path") {
       appendConnectionPath(bodyWrap, payload, t);
+    } else if (surface.kind === "cause_candidates") {
+      appendCauses(bodyWrap, payload, t);
     } else if (surface.kind === "bitemporal_timeline") {
       appendChangeTimeline(bodyWrap, payload, t);
     } else if (surface.kind === "pantheon_tradeoff_matrix") {
@@ -831,6 +833,20 @@
     const last = end(payload.to, t("도착", "To"));
     if (isCut) last.classList.add("is-after");
     bodyWrap.append(el("ol", { className: "ed-way" }, [end(payload.from, t("출발", "From")), ...steps, last]));
+  }
+
+  /** Each weighed cause with its verdict in words and with a sign, and the reason below it. */
+  function appendCauses(bodyWrap, payload, t) {
+    const words = { yes: ["✓", t("맞음", "Confirmed")], no: ["✕", t("아님", "Ruled out")], unknown: ["?", t("모름", "Not known")] };
+    const rows = (payload.causes || []).map((one) => {
+      const [mark, word] = words[one.verdict] || words.unknown;
+      return el("li", { className: `ed-cause is-${words[one.verdict] ? one.verdict : "unknown"}` }, [
+        el("span", { className: "ed-way-mark", "aria-hidden": "true" }, mark),
+        el("div", { className: "ed-cause-text", "data-i18n-skip": "" }, [el("strong", {}, one.cause), el("span", {}, one.because)]),
+        el("span", { className: "ed-way-word" }, word),
+      ]);
+    });
+    bodyWrap.append(el("ul", { className: "ed-causes" }, rows));
   }
 
   /** Stacked columns per hour or day, then the created and deleted resources by name. */
