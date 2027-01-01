@@ -24,8 +24,8 @@ const FRAMEWORK_FILES: [&str; 3] = [
 /// The declarations of this module. One that the catalog no longer has is retired, never deleted.
 pub(crate) const NODE_TYPES: [&str; 6] =
     ["ActionType", "PolicyArtifact", "SignalType", "Property", "Framework", "FrameworkControl"];
-pub(crate) const LINK_TYPES: [&str; 5] =
-    ["remediates", "triggered_by", "implemented_by_policy", "evaluates", "framework_contains_control"];
+pub(crate) const LINK_TYPES: [&str; 6] = ["remediates", "triggered_by", "implemented_by_policy", "evaluates",
+    "framework_contains_control", "action_applies_to_type"];
 
 fn read(root: &Path, file: &str) -> Result<Value, String> {
     let raw = std::fs::read_to_string(root.join(file)).map_err(|err| format!("{file}: {err}"))?;
@@ -90,6 +90,17 @@ fn add_actions(graph: &mut TypeGraph, root: &Path) -> Result<(), String> {
         let properties = json!({ "id": id, "version": action["version"], "category": action["category"],
             "operation": action["operation"] });
         graph.add_node("ActionType", id, properties)?;
+        // The program knows what it can change, so the link never promises more than this release does.
+        for provider in fdai_agents::change::targets(id) {
+            let types = match provider {
+                fdai_agents::workload::DEPLOYMENT => vec![String::from("kubernetes.deployment")],
+                provider => graph.types_of_provider(provider),
+            };
+            if types.is_empty() {
+                return Err(format!("{id} changes {provider}, and no resource type is declared for it"));
+            }
+            types.iter().for_each(|kind| graph.add_link("action_applies_to_type", id, kind));
+        }
     }
     Ok(())
 }

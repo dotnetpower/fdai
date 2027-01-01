@@ -26,6 +26,26 @@
     event.stopPropagation();
     open(url);
   }, true);
+  // The menu with the language button is hidden here, so the chat has its own.
+  document.addEventListener("DOMContentLoaded", () => {
+    const before = document.getElementById("cdThreadSearchToggleBtn");
+    const words = window.fdaiV1I18n;
+    if (!before || !words) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = "cdTeamsLanguage";
+    button.className = "cd-icon-toggle";
+    button.setAttribute("data-i18n-skip", "");
+    const name = () => {
+      const english = words.getLang() === "en";
+      button.lang = english ? "ko" : "en";
+      button.textContent = english ? "한국어" : "English";
+    };
+    button.addEventListener("click", () => words.setLang(words.getLang() === "en" ? "ko" : "en"));
+    window.addEventListener("fdai:locale-change", name);
+    name();
+    before.before(button);
+  });
   // Buttons that change the address themselves.
   if (window.navigation) window.navigation.addEventListener("navigate", (event) => {
     const url = new URL(event.destination.url);

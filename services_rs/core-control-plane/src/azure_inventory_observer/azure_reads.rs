@@ -7,16 +7,21 @@
 //! reads with its own reader identity. Sums, averages, ranks and overlaps are computed here, never by the
 //! model. Nothing here changes a resource. What was not read is said in a note.
 
-use super::metric_series::{seconds_of, Series};
+use super::metric_series::{charts, seconds_of, Series};
 use super::*;
+use crate::denied_reads;
 use fdai_domain_core::conversation_grounding::azure_reads::{checked_read, row_lines, ReadScope, MAX_READS};
 use fdai_http_runtime::axum::{extract::State, http::HeaderMap, http::StatusCode, response::Response, Json};
 use fdai_http_runtime::{format_utc_rfc3339, json_no_store};
 
 mod actors;
 mod app_checks;
+mod backends;
+mod boot;
 pub(super) mod cluster;
 mod free_query;
+mod moments;
+mod path;
 
 const DEADLINE: Duration = Duration::from_secs(22);
 /// Characters of one result.
@@ -66,13 +71,16 @@ struct Found {
     lines: Vec<String>,
     total: usize,
     notes: Vec<String>,
+    /// Measured values over time, and the steps of a connection, which only the drawing under the answer needs.
+    series: Vec<Value>,
+    way: Value,
 }
 
 impl Found {
     fn of_rows(rows: &[Value], total: usize) -> Self {
         let (lines, shown) = row_lines(rows, MAX_CHARS);
         let notes = if shown < total { vec![format!("only {shown} of {total} rows are shown, so narrow or count in the query")] } else { Vec::new() };
-        Self { lines, total, notes }
+        Self { lines, total, notes, ..Self::default() }
     }
 }
 
@@ -186,12 +194,12 @@ impl Reader<'_> {
         let Some(rows) = answer["value"].as_array() else {
             if let Some(lines) = version_lines(&answer) {
                 let note = "all versions of this region are listed. A version that is missing is no longer offered. One that has only AKSLongTermSupport is out of the standard support. Azure gives no end date here";
-                return Ok(Found { total: lines.len(), lines, notes: vec![String::from(note)] });
+                return Ok(Found { total: lines.len(), lines, notes: vec![String::from(note)], ..Found::default() });
             }
             return Ok(Found::of_rows(std::slice::from_ref(&answer), 1));
         };
         if let Some(lines) = quota_lines(rows).filter(|lines| !lines.is_empty()) {
-            return Ok(Found { lines, total: rows.len(), notes: vec![String::from("all quotas of this region are listed")] });
+            return Ok(Found { lines, total: rows.len(), notes: vec![String::from("all quotas of this region are listed")], ..Found::default() });
         }
         // `value` of a certificate or a secret is no list, so a list is always a list of rows.
         let mut found = Found::of_rows(&newest_first(rows), rows.len());
@@ -304,6 +312,7 @@ impl Reader<'_> {
         // The highest first, and one metric after the other.
         series.sort_by(|a, b| a.metric.cmp(&b.metric).then(b.rank(kind).total_cmp(&a.rank(kind))));
         found.total = series.len();
+        found.series = charts(&series, kind);
         if matches!(kind, "Maximum" | "Minimum") && step != "PT1M" {
             let exact = futures_util::future::join_all(series.iter().take(MAX_SERIES).map(|one| self.minute_of(one, kind))).await;
             series.iter_mut().zip(exact).for_each(|(one, at)| one.minute = at);
@@ -429,6 +438,7 @@ impl Reader<'_> {
             total: lines.len(),
             lines: std::iter::once(head).chain(lines).collect(),
             notes: vec![String::from("the newest one or two days of this month are not complete, so its sums are a little too low")],
+            ..Found::default()
         })
     }
 
@@ -443,6 +453,7 @@ impl Reader<'_> {
             total: lines.len(),
             lines: std::iter::once(head).chain(lines).collect(),
             notes: vec![String::from("today and yesterday are left out, because their costs are not complete yet")],
+            ..Found::default()
         })
     }
 
@@ -464,12 +475,16 @@ impl Reader<'_> {
         if asked != "last_month" {
             notes.push(String::from("the newest one or two days are not complete"));
         }
-        Ok(Found { total: sums.len(), lines: std::iter::once(head).chain(cost_lines(&sums, by)).collect(), notes })
+        Ok(Found { total: sums.len(), lines: std::iter::once(head).chain(cost_lines(&sums, by)).collect(), notes, ..Found::default() })
     }
 
     /// One answer of Cost Management. It refuses more than a few questions in a minute and its amounts
     /// change only every few hours, so a subscription is asked one question at a time and an answer is kept.
     async fn cost_answer(&self, url: String, body: Value) -> Result<Value, String> {
+        if crate::denied_reads::person().is_some() {
+            // Others must not see from the cache what only this person may read.
+            return send_arm_json(Method::POST, &url, self.token, Some(body)).await;
+        }
         static KEPT: std::sync::OnceLock<std::sync::Mutex<BTreeMap<String, CostAnswers>>> = std::sync::OnceLock::new();
         let of_url = KEPT.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(url.clone()).or_default().clone();
         let mut kept = of_url.lock().await;
@@ -782,7 +797,7 @@ impl Reader<'_> {
             .map(|row| format!("{} {} of {}", last_part(row["class"].as_str().unwrap_or("")), row["unused"].as_u64().unwrap_or(0), row["total"]))
             .collect();
         lines.insert(0, format!("without any use, of all that exist: {}. Snapshots are only counted", all.join(", ")));
-        let mut found = Found { lines, total: rows.len(), notes: Vec::new() };
+        let mut found = Found { lines, total: rows.len(), notes: Vec::new(), ..Found::default() };
         if shown < rows.len() || rows.iter().any(|row| !row["left_out"].is_null()) {
             found.notes.push(String::from("not all of them are listed"));
         }
@@ -842,7 +857,7 @@ impl Reader<'_> {
         )
         .await;
         let (rows, total) = networks?;
-        let mut found = Found { lines: network_lines(&rows, names), total: rows.len(), notes: Vec::new() };
+        let mut found = Found { lines: network_lines(&rows, names), total: rows.len(), notes: Vec::new(), ..Found::default() };
         match (routes, holders, machines) {
             (Ok(routes), Ok(holders), Ok(machines)) => {
                 let ways = way_out_lines(&rows, names, &routes, &holders, &machines);
@@ -854,6 +869,24 @@ impl Reader<'_> {
             found.notes.push(format!("only {} of {total} networks were read", rows.len()));
         }
         Ok(found)
+    }
+
+    /// The read, and what Azure refused on the way. A person who lends their sign-in makes a refused read once
+    /// more. What the reader identity may read itself never uses it.
+    async fn run_for(&self, read: &Value, person: Option<&str>) -> Value {
+        let (mut found, denied) = denied_reads::collect(None, self.run(read)).await;
+        if denied.is_empty() {
+            return found;
+        }
+        if let Some(token) = person.filter(|_| denied.iter().any(denied_reads::Denied::lendable)) {
+            let (again, still) = denied_reads::collect(Some(token), Reader { token, ..*self }.run(read)).await;
+            if again["ok"] == true && still.is_empty() {
+                return json!({"as_person": true, "title": again["title"], "kind": again["kind"], "ok": true, "lines": again["lines"], "total": again["total"], "note": again["note"], "series": again["series"], "way": again["way"], "ms": again["ms"]});
+            }
+            found["person_lacks"] = json!(still.iter().any(denied_reads::Denied::lendable));
+        }
+        found["denied"] = denied.iter().map(denied_reads::Denied::to_json).collect();
+        found
     }
 
     async fn run(&self, read: &Value) -> Value {
@@ -869,6 +902,11 @@ impl Reader<'_> {
                 "query" => self.free_query(read).await,
                 "diagnose" => self.diagnose(read).await,
                 "cluster" => self.cluster(read).await,
+                "path" => self.path(read).await,
+                "backends" => self.backends(read).await,
+                "releases" => self.releases(read).await,
+                "before_after" => self.before_after(read).await,
+                "boot" => self.boot(read).await,
                 "access" => self.access(&strings(read, "roles")).await,
                 "health" => self.health().await,
                 "expiry" => self.expiry().await,
@@ -882,7 +920,7 @@ impl Reader<'_> {
         match found {
             Ok(found) => json!({
                 "title": read["title"], "kind": read["kind"], "ok": true, "lines": found.lines, "total": found.total,
-                "note": found.notes.join("; "), "ms": ms,
+                "note": found.notes.join("; "), "series": found.series, "way": found.way, "ms": ms,
             }),
             Err(why) => {
                 let why = tokio::time::timeout(Duration::from_secs(4), self.helped(read, why.clone())).await.unwrap_or(why);
@@ -896,7 +934,7 @@ impl Reader<'_> {
 /// with the place in the query.
 fn plain_error(why: &str, query: &str) -> String {
     let Some(error) = why.find('{').and_then(|at| serde_json::from_str::<Value>(&why[at..]).ok()) else { return why.to_string() };
-    let error = &error["error"];
+    let error = if error["error"].is_object() { &error["error"] } else { &error };
     let mut said: Vec<String> = Vec::new();
     for detail in error["details"].as_array().into_iter().flatten() {
         let (code, message, more) = (detail["code"].as_str().unwrap_or(""), detail["message"].as_str().unwrap_or(""), &detail["additionalProperties"]);
@@ -1594,7 +1632,7 @@ async fn scope_of(state: &AzureInventoryObserverState, base: &str, token: &str) 
         .collect())
 }
 
-async fn read_all(state: &AzureInventoryObserverState, asked: &Asked) -> Result<Value, (StatusCode, &'static str)> {
+async fn read_all(state: &AzureInventoryObserverState, asked: &Asked, person: Option<&str>) -> Result<Value, (StatusCode, &'static str)> {
     if asked.reads.len() > MAX_READS || actors::too_many(&asked.who) {
         return Err((StatusCode::BAD_REQUEST, "too_many_reads"));
     }
@@ -1611,7 +1649,7 @@ async fn read_all(state: &AzureInventoryObserverState, asked: &Asked) -> Result<
     let reader = Reader { base, token: &token, scope: &scope };
     let results = futures_util::future::join_all(asked.reads.iter().map(|read| async {
         match checked_read(read, &scope) {
-            Ok(read) => reader.run(&read).await,
+            Ok(read) => reader.run_for(&read, person).await,
             Err(why) => json!({"title": read["title"], "kind": read["kind"], "ok": false, "error": why}),
         }
     }));
@@ -1633,7 +1671,8 @@ pub(super) async fn handle_azure_read(
     if let Err(refused) = crate::effect_observation_gateway::require_internal_reader(&headers).await {
         return refused;
     }
-    match read_all(&state, &asked).await {
+    let person = headers.get(denied_reads::PERSON_HEADER).and_then(|value| value.to_str().ok()).filter(|token| denied_reads::is_for_azure(token));
+    match read_all(&state, &asked, person).await {
         Ok(found) => json_no_store(StatusCode::OK, found),
         Err((status, code)) => json_no_store(status, json!({"error": code, "execution_authority": false})),
     }
@@ -1843,7 +1882,7 @@ mod tests {
             return;
         };
         let asked: Asked = serde_json::from_str(&ask).expect("json");
-        let found = read_all(&AzureInventoryObserverState::from_env(), &asked).await;
+        let found = read_all(&AzureInventoryObserverState::from_env(), &asked, None).await;
         println!("{}", serde_json::to_string_pretty(&found.expect("read")).expect("json"));
     }
 

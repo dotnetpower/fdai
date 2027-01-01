@@ -7,6 +7,7 @@ use super::*;
 use crate::repos::governance::access_rights::fetch_rights;
 use crate::repos::governance::lineage_flow::{snapshot, Ask, FLOW_PATH};
 use crate::repos::governance::lineage_records::{fetch_original, fetch_reads, fetch_trace};
+use crate::repos::governance::setting_history::fetch_setting_history;
 use crate::repos::governance::relation_map::{fetch_changes, fetch_relations};
 
 const RELATIONS_PATH: &str = "/api/v1/governance/ontology/relations";
@@ -16,6 +17,7 @@ const ITEMS_PATH: &str = "/api/v1/governance/ontology/lineage/items";
 const ENTRIES_PATH: &str = "/api/v1/governance/ontology/lineage/entries";
 const TRACE_PATH: &str = "/api/v1/governance/ontology/lineage/trace";
 const READS_PATH: &str = "/api/v1/governance/ontology/lineage/reads";
+const SETTINGS_PATH: &str = "/api/v1/governance/ontology/lineage/settings";
 const ORIGINAL_PATH: &str = "/api/v1/governance/ontology/original";
 const MAX_ID_CHARS: usize = 512;
 
@@ -29,6 +31,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route(ENTRIES_PATH, get(entries))
         .route(TRACE_PATH, get(trace))
         .route(READS_PATH, get(reads))
+        .route(SETTINGS_PATH, get(settings))
         .route(ORIGINAL_PATH, get(original))
 }
 
@@ -230,6 +233,19 @@ async fn reads(State(state): State<AppState>, headers: HeaderMap, RawQuery(query
     let limit = query_usize(&params, "limit").unwrap_or(50).clamp(1, 100);
     let before = params.get("before").and_then(|v| v.parse::<i64>().ok());
     answer(&state, READS_PATH, fetch_reads(&state.db, &resource, &source, before, limit).await)
+}
+
+async fn settings(State(state): State<AppState>, headers: HeaderMap, RawQuery(query): RawQuery) -> Response {
+    let params = match read_params(&headers, query.as_deref(), PATH_KEYS) {
+        Ok(params) => params,
+        Err(refusal) => return refusal,
+    };
+    let resource = text(&params, "resource_id");
+    if resource.is_empty() {
+        return json_no_store_status(StatusCode::BAD_REQUEST, json!({ "error": "resource_id is required" }));
+    }
+    let limit = query_usize(&params, "limit").unwrap_or(20).clamp(1, 100);
+    answer(&state, SETTINGS_PATH, fetch_setting_history(&state.db, &resource, limit).await)
 }
 
 async fn original(State(state): State<AppState>, headers: HeaderMap, RawQuery(query): RawQuery) -> Response {

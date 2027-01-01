@@ -289,6 +289,7 @@ pub async fn stencil_guard_middleware(
     req: Request,
     next: Next,
 ) -> Response {
+    // fdai-ignore: fdai-ql/hot-causal-zero-shot-cmdi reason=method and path only choose whether to refuse, and the service starts no commands
     if let Some(refused) = guard.refusal(req.method(), req.uri().path()) {
         return refused;
     }

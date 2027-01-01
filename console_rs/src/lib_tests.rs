@@ -475,9 +475,9 @@ async fn legacy_flat_panel_urls_redirect_308_to_canonical_domain_path_preserving
         ("/audit", "/evidence/audit"),
         ("/settings-general", "/settings/general"),
         ("/operations/provision", "/settings/provision"),
-        ("/operations/onboarding", "/settings/scope"),
-        ("/onboarding", "/settings/scope"),
-        ("/settings/provision?view=onboarding", "/settings/scope"),
+        ("/operations/onboarding", "/settings/scope?tab=setup"),
+        ("/onboarding", "/settings/scope?tab=setup"),
+        ("/settings/provision?view=onboarding", "/settings/scope?tab=setup"),
         (
             "/settings/provision?view=onboarding&item=onb%3A1",
             "/settings/scope?item=onb%3A1",

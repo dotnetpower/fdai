@@ -10,6 +10,7 @@
 use super::*;
 use fdai_agents::change::{self, requestable};
 use fdai_agents::permission::{self, Check};
+use fdai_agents::app_version;
 use fdai_agents::revision::{self, ROLLBACK};
 use fdai_agents::waf_gateway::DEPLOY;
 use fdai_agents::workload;
@@ -80,9 +81,14 @@ impl Asked {
 
     /// What is asked for a thing that the inventory does not hold can be meant for an app in a cluster.
     fn as_app(&self) -> Option<Self> {
-        let of_apps = matches!(self.act.as_str(), "ops.restart-service" | "ops.scale-out" | "ops.scale-in");
-        let app = self.names.first().filter(|_| of_apps)?.to_ascii_lowercase();
-        let asked = Self { app, names: Vec::new(), ..self.clone() };
+        let act = match self.act.as_str() {
+            "ops.restart-service" | "ops.scale-out" | "ops.scale-in" | app_version::ROLLBACK => self.act.clone(),
+            // The same wish, for an app that turned out to run in a cluster.
+            ROLLBACK => String::from(app_version::ROLLBACK),
+            _ => return None,
+        };
+        let app = self.names.first()?.to_ascii_lowercase();
+        let asked = Self { app, act, names: Vec::new(), ..self.clone() };
         asked.is_valid().then_some(asked)
     }
 
@@ -215,6 +221,21 @@ impl Reader<'_> {
             (Ok(app), Some(all)) => revision::overview(&app, &all),
             _ => Value::Null,
         }
+    }
+
+    /// The versions of an app that its cluster keeps.
+    async fn app_versions(&self, place: &Place) -> Value {
+        let Some(app) = workload::Workload::of(&place.path) else {
+            return Value::Null;
+        };
+        let read = |path: String| async move {
+            super::azure_reads::cluster::read_object(self.base, self.token, app.cluster, &path).await.ok()
+        };
+        let Some(shown) = read(app.path()).await else {
+            return Value::Null;
+        };
+        let all = read(app_version::list_path(app.namespace, &shown)).await;
+        all.and_then(|all| all["items"].as_array().cloned()).map_or(Value::Null, |all| app_version::overview(&shown, &all))
     }
 
     /// Whether Azure offers the type in this region, with the newest version of its interface.
@@ -394,6 +415,7 @@ async fn judge_place(reader: Result<&Reader<'_>, ()>, asked: &Asked, place: &Pla
     let revisions = async {
         match reader {
             Ok(reader) if asked.act == ROLLBACK && has_action => reader.revisions(place).await,
+            Ok(reader) if asked.act == app_version::ROLLBACK && has_action => reader.app_versions(place).await,
             _ => Value::Null,
         }
     };
@@ -621,6 +643,10 @@ mod tests {
             ("ops.scale-out", "ops.scale-in", "ops.scale-out", "ops.scale-out"));
         let unknown = Asked { names: vec![String::from("Web")], act: String::from("ops.restart-service"), ..Asked::default() };
         assert_eq!(unknown.as_app().expect("app").app, "web");
+        let back = Asked { act: String::from(ROLLBACK), ..unknown.clone() }.as_app().expect("app");
+        assert_eq!(back.act, app_version::ROLLBACK);
+        let (needs, possible) = back.needs(&found[0]);
+        assert!(possible && needs.iter().any(|op| op.ends_with("/apps/replicasets/read")), "{needs:?}");
         assert!(Asked { act: String::from("ops.start-vm"), ..unknown }.as_app().is_none(), "no app has a power switch");
 
         let named = |app: &str| Asked { app: String::from(app), ..Asked::default() };

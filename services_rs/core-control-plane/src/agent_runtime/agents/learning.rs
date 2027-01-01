@@ -121,6 +121,8 @@ async fn close_case(
 /// Takes one snapshot of the whole system each hour, and removes events that nobody needs.
 pub(super) async fn muninn_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
     super::super::store::delete_expired(tx.client).await?;
+    super::run_records::copy(tx).await?;
+    super::object_checks::daily(tx).await?;
     let hour = tx.now_s / 3600;
     let last = tx.state("snapshot").await?.and_then(|value| value["hour"].as_i64());
     if last == Some(hour) {

@@ -75,7 +75,9 @@ pub(super) fn lacks_its_app(question: &str, plan: &EvidencePlan) -> bool {
     let about_aks = plan.lookups.iter().any(|l| l.source == "resource" && l.types.iter().chain(&l.unmatched).any(|t| t == AKS))
         || ["aks", "kubernetes", "쿠버네티스"].iter().any(|word| question.contains(word));
     let act = plan.lookups.iter().find(|l| l.source == PERMISSION).map_or("", |l| l.act.as_str());
-    let of_an_app = |action: &str| action == "ops.restart-service" || action.starts_with("ops.scale-");
+    let of_an_app = |action: &str| {
+        action == "ops.restart-service" || action == fdai_agents::app_version::ROLLBACK || action.starts_with("ops.scale-")
+    };
     let asked = of_an_app(&plan.order.action) || of_an_app(act)
         || plan.order.action.is_empty() && ["재시작", "다시 시작", "restart"].iter().any(|word| question.contains(word));
     let other = plan.lookups.iter().any(|l| l.source == "resource" && (!l.names.is_empty() || l.types.iter().any(|t| t != AKS)));
@@ -111,6 +113,8 @@ const ACTION_NAMES: &[(&str, &str, &str)] = &[
     ("ops.scale-in", "처리 용량 줄이기", "Scale in"),
     ("ops.failover-primary", "예비 서버로 전환", "Fail over to the standby"),
     ("remediate.add-waf-rule", "WAF에 취약점 차단 규칙 추가", "Add firewall rules against a vulnerability"),
+    ("ops.rollback-kubernetes-rollout", "AKS 앱을 이전 버전으로 되돌리기", "Return an AKS app to an earlier version"),
+    ("remediate.set-retention-policy", "로그 보관 기간 바꾸기", "Change how long logs are kept"),
     ("ops.rollback-container-app", "이전 리비전으로 되돌리기", "Return to an earlier revision"),
     ("remediate.enable-diagnostic-settings", "진단 로그 켜기", "Turn on diagnostic logs"),
     ("remediate.enable-zone-redundancy", "가용성 영역 이중화 켜기", "Turn on zone redundancy"),
@@ -177,7 +181,10 @@ fn change_order(
             statement_en: format!("Nothing was created. FDAI cannot create this resource yet. This is what was checked for creating it.\n\n{}", check(true)),
         };
     }
-    if super::revision_orders::is_meant(plan) {
+    if super::retention_orders::is_meant(plan) {
+        return super::retention_orders::order(req, plan, &asked_targets(plan, results), judged);
+    }
+    if super::revision_orders::is_meant(plan) && !(apps_found(judged).is_empty() && lacks_its_app(&req.raw_prompt, plan)) {
         return super::revision_orders::order(req, plan, judged);
     }
     if let Some(action) = super::rule_orders::meant(plan) {
@@ -187,8 +194,8 @@ fn change_order(
     if apps.is_empty() && lacks_its_app(&req.raw_prompt, plan) {
         return PlannedOrder {
             form: None,
-            statement_ko: String::from("실행하지 않았습니다. AKS에서는 앱을 하나씩 재시작하거나 복제본 수를 바꿀 수 있는데, 어느 앱인지 질문에 없습니다. 앱 이름과 네임스페이스, 클러스터 이름을 알려 주세요."),
-            statement_en: String::from("Nothing was changed. In AKS one app at a time can be restarted or scaled, and the order names none. Give the name of the app, its namespace and the name of the cluster."),
+            statement_ko: String::from("실행하지 않았습니다. AKS에서는 앱을 하나씩 재시작하거나 복제본 수를 바꾸거나 이전 버전으로 되돌릴 수 있는데, 어느 앱인지 질문에 없습니다. 앱 이름과 네임스페이스, 클러스터 이름을 알려 주세요."),
+            statement_en: String::from("Nothing was changed. In AKS one app at a time can be restarted, scaled or returned to an earlier version, and the order names none. Give the name of the app, its namespace and the name of the cluster."),
         };
     }
     let mut targets = asked_targets(plan, results);
@@ -371,9 +378,51 @@ fn incident_order(req: &ParsedStreamRequest, plan: &EvidencePlan, results: &[Loo
     }
 }
 
-fn schedule_order(req: &ParsedStreamRequest, plan: &EvidencePlan) -> PlannedOrder {
+/// A question that FDAI asks again at a set time, in the words of the operator.
+fn check_order(req: &ParsedStreamRequest, plan: &EvidencePlan, asked: &str) -> PlannedOrder {
     let at = if plan.order.at.is_empty() { "09:00" } else { &plan.order.at };
     let cadence = if plan.order.cadence.is_empty() { "daily" } else { &plan.order.cadence };
+    let question = [&plan.order.note, &plan.reading].into_iter().find(|text| !text.trim().is_empty()).unwrap_or(&req.raw_prompt);
+    let only_changes = ["달라", "바뀌", "변하", "변경되면", "only when", "only if", "changes", "different"].iter().any(|word| asked.contains(word));
+    let days = [("1", "월요일", "Monday"), ("2", "화요일", "Tuesday"), ("3", "수요일", "Wednesday"), ("4", "목요일", "Thursday"), ("5", "금요일", "Friday"), ("6", "토요일", "Saturday"), ("0", "일요일", "Sunday")];
+    let form = json!({
+        "kind": "order",
+        "order": plan.intent,
+        "title_ko": "정기 점검 만들기",
+        "title_en": "Create a regular check",
+        "note_ko": "정한 시각마다 이 질문을 다시 실행해 한 대화에 모으고 알림함으로 알립니다. 조회만 하며 아무것도 바꾸지 않습니다.",
+        "note_en": "FDAI asks this question again at the chosen time, keeps the answers in one conversation and tells you in the inbox. It only reads.",
+        "submit_ko": "점검 만들기",
+        "submit_en": "Create",
+        "endpoint": "/api/v1/chat/checks",
+        "body": {"lang": if is_english_dominant_prompt(&req.raw_prompt) { "en" } else { "ko" }, "timezone": "Asia/Seoul"},
+        "fields": [
+            field("question", ("반복할 질문", "Question to repeat"), "textarea", question),
+            field("name", ("이름", "Name"), "text", &plan.order.title),
+            choice("cadence", ("주기", "How often"), cadence, &[
+                ("hourly", "매시간", "Hourly"), ("daily", "매일", "Daily"), ("weekdays", "평일", "Weekdays"), ("weekly", "매주", "Weekly"), ("monthly", "매월 1일", "Monthly, on day 1"),
+            ]),
+            field("at", ("시각(한국 시간)", "Time (KST)"), "time", at),
+            choice("weekday", ("요일(매주일 때)", "Day (when weekly)"), "1", &days),
+            choice("only_changes", ("알림", "Tell me"), if only_changes { "true" } else { "false" }, &[("false", "매번", "Every time"), ("true", "지난 결과와 달라졌을 때만", "Only when the result changed")]),
+        ],
+    });
+    PlannedOrder {
+        form: Some(form),
+        statement_ko: String::from("아직 만들지 않았습니다. 아래에서 질문과 시각을 확인하고 점검을 만들어 주세요."),
+        statement_en: String::from("Nothing is set up yet. Check the question and the time below and create the check."),
+    }
+}
+
+fn schedule_order(req: &ParsedStreamRequest, plan: &EvidencePlan) -> PlannedOrder {
+    let asked = req.raw_prompt.to_lowercase();
+    // Only a report goes out as a file by mail. Everything else is a question to repeat.
+    if !["보고서", "리포트", "메일", "pdf", "pptx", "엑셀", "report", "mail", "excel"].iter().any(|word| asked.contains(word)) {
+        return check_order(req, plan, &asked);
+    }
+    let at = if plan.order.at.is_empty() { "09:00" } else { &plan.order.at };
+    // A report goes out at most once a day.
+    let cadence = if ["weekly", "monthly"].contains(&plan.order.cadence.as_str()) { plan.order.cadence.as_str() } else { "daily" };
     // The first record that the order is about says which report is meant. The operator can change it.
     let report = match plan.lookups.first().map(|l| l.source.as_str()) {
         Some("finding" | "vulnerability") => "security-posture-live",
@@ -386,8 +435,8 @@ fn schedule_order(req: &ParsedStreamRequest, plan: &EvidencePlan) -> PlannedOrde
         "order": plan.intent,
         "title_ko": "정기 점검 보고서 예약",
         "title_en": "Schedule a check report",
-        "note_ko": "고른 보고서를 정한 시각마다 만들어 메일로 보냅니다. 승인자 권한이 필요합니다. 질문을 그대로 반복 실행하는 예약은 아직 없습니다.",
-        "note_en": "The chosen report is made and mailed at the chosen time. It needs the approver role. Repeating a question as it was asked is not possible yet.",
+        "note_ko": "고른 보고서를 정한 시각마다 만들어 메일로 보냅니다. 승인자 권한이 필요합니다.",
+        "note_en": "The chosen report is made and mailed at the chosen time. It needs the approver role.",
         "submit_ko": "예약 등록",
         "submit_en": "Schedule",
         "endpoint": "/api/v1/evidence/reports/schedules",
@@ -691,6 +740,7 @@ mod tests {
         let clusters = EvidenceLookup { source: String::from("resource"), types: vec![String::from("kubernetes-cluster")], ..Default::default() };
         for (message, resource, action) in [
             ("AKS 앱을 재시작해줘", lost("kubernetes-cluster"), "ops.restart-service"),
+            ("AKS 앱을 이전 버전으로 되돌려줘", lost("kubernetes-cluster"), fdai_agents::app_version::ROLLBACK),
             ("AKS 재시작해줘", lost("kubernetes-cluster"), ""),
             ("AKS 클러스터 재시작해줘", clusters, ""),
         ] {
@@ -749,5 +799,21 @@ mod tests {
             let plan = EvidencePlan { intent: String::from("schedule_check"), lookups: vec![lookup], ..EvidencePlan::default() };
             assert_eq!(schedule_order(&req, &plan).form.unwrap()["fields"][0]["value"], report);
         }
+    }
+
+    #[test]
+    fn a_question_to_repeat_becomes_a_check_and_not_a_report() {
+        let form_of = |message: &str, order: PlanOrder| {
+            let req = parse_stream_request(&json!({"message": message, "request_id": "req-1", "session_id": "conv-1"}));
+            schedule_order(&req, &EvidencePlan { intent: String::from("schedule_check"), order, ..EvidencePlan::default() }).form.unwrap()
+        };
+        let order = PlanOrder { note: String::from("백업이 실패한 리소스가 있어?"), cadence: String::from("weekdays"), at: String::from("08:30"), ..PlanOrder::default() };
+        let form = form_of("평일 아침 8시 반마다 백업 실패를 확인하고 달라지면 알려줘", order);
+        let value = |key: &str| form["fields"].as_array().unwrap().iter().find(|f| f["key"] == key).unwrap()["value"].clone();
+        assert_eq!(form["endpoint"], "/api/v1/chat/checks");
+        assert_eq!((value("question"), value("cadence"), value("at"), value("only_changes")), (json!("백업이 실패한 리소스가 있어?"), json!("weekdays"), json!("08:30"), json!("true")));
+        let always = form_of("Every day, list the new alerts", PlanOrder::default());
+        assert_eq!((&always["body"]["lang"], &always["fields"][5]["value"]), (&json!("en"), &json!("false")));
+        assert_eq!(form_of("매시간 보고서를 메일로 보내줘", PlanOrder { cadence: String::from("hourly"), ..PlanOrder::default() })["fields"][1]["value"], "daily");
     }
 }

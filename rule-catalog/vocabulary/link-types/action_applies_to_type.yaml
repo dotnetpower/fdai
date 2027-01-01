@@ -1,0 +1,17 @@
+schema_version: 1.0.0
+name: action_applies_to_type
+version: 1.0.0
+from_type: ActionType
+to_type: ResourceType
+cardinality: many_to_many
+forward_role: applies_to_type
+reverse_role: changed_by_action
+semantic_traits:
+- dependency
+description: Resource type on which the executor can carry out the action. It comes from the program, so it never promises more than a release can do.
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: link-type:action_applies_to_type@1.0.0
+  content_hash: sha256:7232f4f4e3068445ff7028a8f903393b3b426c115e97817f101e089c0b5fbf76
+  license: MIT
+  retrieved_at: '2027-01-02T00:00:00Z'

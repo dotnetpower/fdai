@@ -428,7 +428,7 @@ pub fn humanize_remediation_action_ko(raw: &str) -> String {
         "remediate.enable-diagnostic-settings" => String::from("진단 로그 켜기"),
         "remediate.enable-purge-protection" => String::from("영구 삭제 보호 켜기"),
         "remediate.right-size-role" => String::from("과한 권한 줄이기"),
-        "remediate.set-retention-policy" => String::from("보관 기간 설정"),
+        "remediate.set-retention-policy" => String::from("로그 보관 기간 바꾸기"),
         "remediate.rotate-secret" => String::from("비밀 값 교체"),
         "remediate.remove-orphan-resource" => String::from("쓰지 않는 리소스 정리"),
         "remediate.right-size" => String::from("크기 조정"),

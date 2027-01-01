@@ -548,6 +548,12 @@ pub async fn search_fast(
     }
 }
 
+/// The resources with these IDs, in this order. Unknown IDs are left out.
+pub async fn by_ids(db: &DbHandle, ids: &[&str]) -> Vec<Value> {
+    let Some((snap, _)) = get_or_refresh_index(db).await else { return Vec::new() };
+    ids.iter().filter_map(|id| snap.entries.iter().find(|e| e.id.eq_ignore_ascii_case(id))).map(entry_to_autocomplete_json).collect()
+}
+
 /// Export a compact, gzip-friendly client prefetch index for 0ms browser autocomplete.
 pub async fn export_client_index(
     db: &DbHandle,

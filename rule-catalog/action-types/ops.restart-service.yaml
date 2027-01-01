@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: ops.restart-service
-version: 1.0.0
+version: 1.1.0
 operation: restart
 interfaces:
 - ControlPlane
@@ -43,9 +43,6 @@ ceiling_by_tier:
 argument_schema:
   type: object
   additionalProperties: false
-  required:
-  - target_resource_ref
-  - restart_reason
   properties:
     target_resource_ref:
       type: string
@@ -108,7 +105,7 @@ prod_downgrade:
 live_probe_ref: vm_traffic_last_5m
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:ops.restart-service@1.0.0
-  content_hash: sha256:94b8c9891d7f6a7b8aeaf609a0f2fd37066a8c7ccecd1fb7056a5d923ab9855e
+  resolved_ref: action-type:ops.restart-service@1.1.0
+  content_hash: sha256:7cb4f074169d4c58f47d9a270371d79fcb1d956f4477d290aeef66a2199419fb
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

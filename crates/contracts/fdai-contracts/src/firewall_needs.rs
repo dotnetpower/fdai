@@ -407,6 +407,7 @@ pub const NOT_CALLED: &[(&str, &str)] = &[
     ("*.cloud.microsoft", "Teams pages that may show the Console tab"),
     ("*.teams.microsoft.com", "Teams pages that may show the Console tab"),
     ("developer.microsoft.com", "schema name in the Teams app package"),
+    ("management.core.windows.net", "older name of Azure in a token, only compared"),
     ("msrc.microsoft.com", "link for the reader"),
     ("nvd.nist.gov", "link for the reader"),
     ("github.com", "link and source name"),

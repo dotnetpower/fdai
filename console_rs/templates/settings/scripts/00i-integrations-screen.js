@@ -255,7 +255,7 @@
     if (failed("mcp")) return { ...base, badge: { text: t("확인하지 못함", "Not checked"), tone: "neutral" } };
     if (waiting("mcp")) return { ...base, loading: true };
     const all = list(data("mcp").connections);
-    if (!all.length) return { ...base, badge: NOT_USED(), sub: t("선택 사항: 연결하면 채팅이 GitHub 이슈와 코드도 찾아 답합니다", "Optional: once connected, the chat also answers from GitHub issues and code") };
+    if (!all.length) return { ...base, badge: NOT_USED(), sub: t("선택 사항: 연결하면 채팅이 Microsoft 공식 문서와 GitHub도 찾아 답합니다", "Optional: once connected, the chat also answers from the Microsoft documentation and GitHub") };
     const states = all.map((c) => ({ c, state: T.stateOf(c) }));
     const worst = ["sec", "sre", "live"].map((tone) => states.find((s) => s.state.tone === tone)).find(Boolean) || states[0];
     const broken = states.find((s) => s.c.test?.problem);
@@ -278,7 +278,7 @@
   const setText = (id, value) => { const node = byId(id); if (node) node.textContent = value; };
   const badge = (b) => page().badge(b.text, b.tone);
   // Drawings of the panel template: the marks of the messengers and one plain picture for every other connection.
-  const ICONS = { teams: "teams", slack: "slack", telegram: "telegram", email: "mail", "email-advisory": "mail", webhook: "webhook", webhooks: "webhook", "azure-alerts": "intake", "document-ocr": "ocr", "easm-byok": "easm", mcp: "mcp", code: "code" };
+  const ICONS = { teams: "teams", slack: "slack", telegram: "telegram", email: "mail", "email-advisory": "mail", webhook: "webhook", webhooks: "webhook", "azure-alerts": "intake", "document-ocr": "ocr", "easm-byok": "easm", mcp: "mcp", code: "code", book: "book" };
   function icon(kind) {
     const name = ICONS[low(kind)];
     if (!name) return null;

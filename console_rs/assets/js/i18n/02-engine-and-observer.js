@@ -1213,6 +1213,14 @@
         localStorage.setItem(BROWSER_PREFS_KEY, JSON.stringify(cur));
       } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-console-i18n", _e); }
     }
+    // A language in the address would win over this choice when the page is read again.
+    try {
+      const here = new URL(window.location.href);
+      if (here.searchParams.has("lang")) {
+        here.searchParams.delete("lang");
+        window.history.replaceState(window.history.state, "", here);
+      }
+    } catch (_e) { /* The address then keeps its language. */ }
     return applyLocale(resolved, document);
   }
 

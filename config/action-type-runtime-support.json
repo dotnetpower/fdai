@@ -1,51 +1,69 @@
 {
   "actions": {
     "governance.grant-exemption@1.0.0": {
+      "plan": "elsewhere",
       "proven_types": [],
       "provider_types": [],
+      "reason": "Exemptions are requested and ended for each resource on the operating rules screen.",
       "support": "not_executable"
     },
     "governance.override-ceiling@1.0.0": {
+      "plan": "not_needed",
       "proven_types": [],
       "provider_types": [],
+      "reason": "A person approves every single change, so there is no separate limit to change.",
       "support": "not_executable"
     },
     "governance.override-promote-action-type@1.0.0": {
+      "plan": "elsewhere",
       "proven_types": [],
       "provider_types": [],
+      "reason": "Turning on real changes on this screen does the same and records who did it.",
       "support": "not_executable"
     },
     "governance.promote-action-type@1.0.0": {
+      "plan": "elsewhere",
       "proven_types": [],
       "provider_types": [],
+      "reason": "Turning on real changes on this screen does the same and records who did it.",
       "support": "not_executable"
     },
     "governance.promote-effect-model@1.0.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It first needs a model that predicts the effect of a change.",
       "support": "not_executable"
     },
     "governance.promote-typed-selection-read@1.0.0": {
+      "plan": "not_needed",
       "proven_types": [],
       "provider_types": [],
+      "reason": "Read functions come with each version, so there is nothing to turn on.",
       "support": "not_executable"
     },
     "governance.reapply-rule-assignment@1.0.0": {
+      "plan": "elsewhere",
       "proven_types": [],
       "provider_types": [],
+      "reason": "The rule checks the resource again by itself when an exemption ends.",
       "support": "not_executable"
     },
     "governance.retire-rule@1.0.0": {
+      "plan": "elsewhere",
       "proven_types": [],
       "provider_types": [],
+      "reason": "Rules are turned off and on with the switch on the operating rules screen.",
       "support": "not_executable"
     },
     "ops.apply-human-access@1.0.0": {
+      "plan": "by_hand",
       "proven_types": [],
       "provider_types": [],
+      "reason": "An administrator gives people access in the Microsoft Entra groups. FDAI has no right to change groups.",
       "support": "not_executable"
     },
-    "ops.deallocate-vm@1.1.0": {
+    "ops.deallocate-vm@1.2.0": {
       "proven_types": [
         "microsoft.compute/virtualmachines"
       ],
@@ -73,11 +91,13 @@
       "support": "executable"
     },
     "ops.drain-connection@1.0.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "Changing the servers of a load balancer and putting them back has to be tested first.",
       "support": "not_executable"
     },
-    "ops.failover-primary@1.0.0": {
+    "ops.failover-primary@1.1.0": {
       "proven_types": [
         "microsoft.dbforpostgresql/flexibleservers"
       ],
@@ -87,16 +107,20 @@
       "support": "executable"
     },
     "ops.flush-cache@1.0.0": {
+      "plan": "by_hand",
       "proven_types": [],
       "provider_types": [],
+      "reason": "A cleared cache cannot be brought back, so a person does it.",
       "support": "not_executable"
     },
     "ops.publish-change-summary@1.0.0": {
+      "plan": "elsewhere",
       "proven_types": [],
       "provider_types": [],
+      "reason": "The change history screen shows what changed in a period.",
       "support": "not_executable"
     },
-    "ops.restart-service@1.0.0": {
+    "ops.restart-service@1.1.0": {
       "proven_types": [
         "microsoft.app/containerapps",
         "microsoft.compute/virtualmachines",
@@ -112,13 +136,17 @@
       "support": "executable"
     },
     "ops.restore-alert-configuration@1.1.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It comes together with changing the settings of Azure alerts.",
       "support": "not_executable"
     },
     "ops.revoke-human-access@1.0.0": {
+      "plan": "by_hand",
       "proven_types": [],
       "provider_types": [],
+      "reason": "An administrator removes people in the Microsoft Entra groups. FDAI has no right to change groups.",
       "support": "not_executable"
     },
     "ops.rollback-container-app@1.0.0": {
@@ -130,17 +158,23 @@
       ],
       "support": "executable"
     },
-    "ops.rollback-kubernetes-rollout@1.0.0": {
-      "proven_types": [],
-      "provider_types": [],
-      "support": "not_executable"
+    "ops.rollback-kubernetes-rollout@1.1.0": {
+      "proven_types": [
+        "microsoft.containerservice/managedclusters/namespaces/deployments"
+      ],
+      "provider_types": [
+        "microsoft.containerservice/managedclusters/namespaces/deployments"
+      ],
+      "support": "executable"
     },
     "ops.rotate-cert@1.0.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It first needs a way to issue a new certificate and move every service to it in turn.",
       "support": "not_executable"
     },
-    "ops.scale-in@1.1.0": {
+    "ops.scale-in@1.2.0": {
       "proven_types": [
         "microsoft.app/containerapps",
         "microsoft.compute/virtualmachinescalesets",
@@ -155,7 +189,7 @@
       ],
       "support": "executable"
     },
-    "ops.scale-out@1.1.0": {
+    "ops.scale-out@1.2.0": {
       "proven_types": [
         "microsoft.app/containerapps",
         "microsoft.compute/virtualmachinescalesets",
@@ -171,11 +205,13 @@
       "support": "executable"
     },
     "ops.set-alert-notification-window@1.1.0": {
+      "plan": "elsewhere",
       "proven_types": [],
       "provider_types": [],
+      "reason": "Messages can be paused for a period on the alert quality screen.",
       "support": "not_executable"
     },
-    "ops.start-vm@1.1.0": {
+    "ops.start-vm@1.2.0": {
       "proven_types": [
         "microsoft.compute/virtualmachines"
       ],
@@ -185,18 +221,24 @@
       "support": "executable"
     },
     "ops.switch-t2-proposer-route@1.0.0": {
+      "plan": "elsewhere",
       "proven_types": [],
       "provider_types": [],
+      "reason": "The analysis model and the checking model are changed in the AI model settings.",
       "support": "not_executable"
     },
     "ops.tune-alert-evaluation@1.1.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It first needs a check that no incident is missed after the limit of an alert changes.",
       "support": "not_executable"
     },
     "ops.update-alert-routing@1.1.0": {
+      "plan": "by_hand",
       "proven_types": [],
       "provider_types": [],
+      "reason": "The receivers of Azure alerts are changed in Azure. The receivers of messages from FDAI are changed in the integration settings.",
       "support": "not_executable"
     },
     "ops.upsert-network-rule@1.1.0": {
@@ -218,11 +260,13 @@
       "support": "executable"
     },
     "remediate.apply-preflight-toggle@1.0.0": {
+      "plan": "not_needed",
       "proven_types": [],
       "provider_types": [],
+      "reason": "FDAI does not edit deployment plans. It changes the Azure settings itself after an approval.",
       "support": "not_executable"
     },
-    "remediate.assign-identity@1.2.0": {
+    "remediate.assign-identity@1.3.0": {
       "proven_types": [
         "microsoft.compute/virtualmachines"
       ],
@@ -232,21 +276,27 @@
       "support": "executable"
     },
     "remediate.azure-policy-managed@1.0.0": {
+      "plan": "by_hand",
       "proven_types": [],
       "provider_types": [],
+      "reason": "These rules come from Azure Policy. A person fixes them with the guidance in the rule.",
       "support": "not_executable"
     },
     "remediate.block-ca-named-location@1.0.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It needs a separate right to change Microsoft Entra Conditional Access.",
       "support": "not_executable"
     },
     "remediate.deploy-security-sensor@1.0.0": {
+      "plan": "elsewhere",
       "proven_types": [],
       "provider_types": [],
+      "reason": "The Defender plans that are needed can be turned on from the operating rules screen.",
       "support": "not_executable"
     },
-    "remediate.disable-public-access@1.1.0": {
+    "remediate.disable-public-access@1.2.0": {
       "proven_types": [],
       "provider_types": [
         "microsoft.storage/storageaccounts"
@@ -254,11 +304,13 @@
       "support": "executable"
     },
     "remediate.emergency-patch-workload@1.0.0": {
+      "plan": "by_hand",
       "proven_types": [],
       "provider_types": [],
+      "reason": "Somebody who knows the service has to check it after the patch. The vulnerability details say how to fix it.",
       "support": "not_executable"
     },
-    "remediate.enable-backup-protection@1.2.0": {
+    "remediate.enable-backup-protection@1.3.0": {
       "proven_types": [
         "microsoft.dbforpostgresql/flexibleservers",
         "microsoft.sql/servers/databases",
@@ -271,7 +323,7 @@
       ],
       "support": "executable"
     },
-    "remediate.enable-diagnostic-settings@1.1.0": {
+    "remediate.enable-diagnostic-settings@1.2.0": {
       "proven_types": [
         "microsoft.containerservice/managedclusters",
         "microsoft.dbforpostgresql/flexibleservers",
@@ -288,7 +340,7 @@
       ],
       "support": "executable"
     },
-    "remediate.enable-encryption@1.1.0": {
+    "remediate.enable-encryption@1.2.0": {
       "proven_types": [
         "microsoft.dbforpostgresql/flexibleservers"
       ],
@@ -297,14 +349,14 @@
       ],
       "support": "executable"
     },
-    "remediate.enable-purge-protection@1.1.0": {
+    "remediate.enable-purge-protection@1.2.0": {
       "proven_types": [],
       "provider_types": [
         "microsoft.keyvault/vaults"
       ],
       "support": "executable"
     },
-    "remediate.enable-rbac@1.1.0": {
+    "remediate.enable-rbac@1.2.0": {
       "proven_types": [
         "microsoft.keyvault/vaults"
       ],
@@ -314,7 +366,7 @@
       ],
       "support": "executable"
     },
-    "remediate.enable-tde@1.1.0": {
+    "remediate.enable-tde@1.2.0": {
       "proven_types": [
         "microsoft.sql/servers/databases"
       ],
@@ -323,7 +375,7 @@
       ],
       "support": "executable"
     },
-    "remediate.enable-zone-redundancy@1.1.0": {
+    "remediate.enable-zone-redundancy@1.2.0": {
       "proven_types": [
         "microsoft.dbforpostgresql/flexibleservers",
         "microsoft.sql/servers/databases"
@@ -335,26 +387,34 @@
       "support": "executable"
     },
     "remediate.enforce-ai-mcp-guardrail@1.0.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "Changing an AI content filter and putting it back has to be tested first.",
       "support": "not_executable"
     },
     "remediate.enforce-ca-mfa-policy@1.0.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It needs a separate right to change Microsoft Entra Conditional Access.",
       "support": "not_executable"
     },
     "remediate.enforce-edr-hardening-policy@1.0.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It needs the right to connect to Microsoft Defender for Endpoint and Intune.",
       "support": "not_executable"
     },
     "remediate.kubernetes-network-policy@1.0.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It first needs the list of connections in the cluster so that no needed one is blocked.",
       "support": "not_executable"
     },
-    "remediate.remove-orphan-resource@1.1.0": {
+    "remediate.remove-orphan-resource@1.2.0": {
       "proven_types": [
         "microsoft.compute/disks"
       ],
@@ -364,11 +424,13 @@
       "support": "executable"
     },
     "remediate.remove-rogue-app-credential@1.0.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It needs a separate right to change Microsoft Entra apps, and a removed secret cannot be brought back.",
       "support": "not_executable"
     },
-    "remediate.restrict-network-access@1.2.0": {
+    "remediate.restrict-network-access@1.3.0": {
       "proven_types": [
         "microsoft.cache/redis",
         "microsoft.containerregistry/registries",
@@ -388,23 +450,27 @@
       "support": "executable"
     },
     "remediate.revoke-entra-sessions@1.0.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It needs a separate Microsoft Entra right to sign people out.",
       "support": "not_executable"
     },
     "remediate.revoke-oauth-consent@1.0.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It needs a separate Microsoft Entra right to take back the consent given to an app.",
       "support": "not_executable"
     },
-    "remediate.right-size-role@1.1.0": {
+    "remediate.right-size-role@1.2.0": {
       "proven_types": [],
       "provider_types": [
         "microsoft.managedidentity/userassignedidentities"
       ],
       "support": "executable"
     },
-    "remediate.right-size@1.1.0": {
+    "remediate.right-size@1.2.0": {
       "proven_types": [
         "microsoft.app/containerapps",
         "microsoft.compute/virtualmachinescalesets",
@@ -418,16 +484,22 @@
       "support": "executable"
     },
     "remediate.rotate-secret@1.0.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It first needs a way to find every service that uses the secret and change them in turn.",
       "support": "not_executable"
     },
-    "remediate.set-retention-policy@1.0.0": {
-      "proven_types": [],
-      "provider_types": [],
-      "support": "not_executable"
+    "remediate.set-retention-policy@1.1.0": {
+      "proven_types": [
+        "microsoft.operationalinsights/workspaces"
+      ],
+      "provider_types": [
+        "microsoft.operationalinsights/workspaces"
+      ],
+      "support": "executable"
     },
-    "remediate.set-tls-policy@1.1.0": {
+    "remediate.set-tls-policy@1.2.0": {
       "proven_types": [
         "microsoft.storage/storageaccounts"
       ],
@@ -437,11 +509,13 @@
       "support": "executable"
     },
     "remediate.subscription-tag-add@1.0.0": {
+      "plan": "by_hand",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It applies to the whole subscription and cannot be tested on a test resource, so a person does it. FDAI can change the tags of a resource.",
       "support": "not_executable"
     },
-    "remediate.tag-add@1.1.0": {
+    "remediate.tag-add@1.2.0": {
       "proven_types": [
         "microsoft.app/containerapps",
         "microsoft.cache/redis",
@@ -457,6 +531,7 @@
         "microsoft.network/applicationgatewaywebapplicationfirewallpolicies",
         "microsoft.network/networksecuritygroups",
         "microsoft.network/virtualnetworks",
+        "microsoft.operationalinsights/workspaces",
         "microsoft.sql/servers",
         "microsoft.sql/servers/databases",
         "microsoft.storage/storageaccounts",
@@ -478,6 +553,7 @@
         "microsoft.network/applicationgatewaywebapplicationfirewallpolicies",
         "microsoft.network/networksecuritygroups",
         "microsoft.network/virtualnetworks",
+        "microsoft.operationalinsights/workspaces",
         "microsoft.sql/servers",
         "microsoft.sql/servers/databases",
         "microsoft.storage/storageaccounts",
@@ -487,56 +563,76 @@
       "support": "executable"
     },
     "tool.block-cicd-deployment-and-rotate-token@1.0.0": {
+      "plan": "by_hand",
       "proven_types": [],
       "provider_types": [],
+      "reason": "The deployment tool is an outside service that FDAI does not change.",
       "support": "not_executable"
     },
     "tool.file-irp-followup@1.0.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It needs a connection to a tool for work items.",
       "support": "not_executable"
     },
     "tool.file-security-followup@1.0.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It needs a connection to a tool for work items.",
       "support": "not_executable"
     },
     "tool.generate-pdf@1.0.0": {
+      "plan": "elsewhere",
       "proven_types": [],
       "provider_types": [],
+      "reason": "Reports are made as PDF, Excel or PowerPoint on the reports screen.",
       "support": "not_executable"
     },
     "tool.mde-isolate-machine@1.0.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It needs the right to connect to Microsoft Defender for Endpoint.",
       "support": "not_executable"
     },
     "tool.open-fix-pr@1.0.0": {
+      "plan": "by_hand",
       "proven_types": [],
       "provider_types": [],
+      "reason": "The code security screen shows how to fix it. The owner changes the code.",
       "support": "not_executable"
     },
     "tool.open-incident-ticket@1.0.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It needs a connection to a tool for work items.",
       "support": "not_executable"
     },
     "tool.purview-dlp-alert@1.0.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It needs the right to connect to Microsoft Purview.",
       "support": "not_executable"
     },
     "tool.request-release@1.0.0": {
+      "plan": "by_hand",
       "proven_types": [],
       "provider_types": [],
+      "reason": "The deployment tool is an outside service that FDAI does not change.",
       "support": "not_executable"
     },
     "tool.revoke-developer-deploy-token@1.0.0": {
+      "plan": "by_hand",
       "proven_types": [],
       "provider_types": [],
+      "reason": "The deployment tool is an outside service that FDAI does not change.",
       "support": "not_executable"
     },
-    "tool.run-chaos-experiment@1.0.0": {
+    "tool.run-chaos-experiment@1.1.0": {
       "proven_types": [
         "microsoft.compute/virtualmachinescalesets",
         "microsoft.dbforpostgresql/flexibleservers",
@@ -550,8 +646,10 @@
       "support": "executable"
     },
     "tool.run-investigation@1.0.0": {
+      "plan": "elsewhere",
       "proven_types": [],
       "provider_types": [],
+      "reason": "The cause analysis screen shows the result, and the chat can look further.",
       "support": "not_executable"
     },
     "tool.run-python-on-vm@1.1.0": {
@@ -564,12 +662,14 @@
       "support": "executable"
     },
     "tool.sync-siem-incident@1.0.0": {
+      "plan": "planned",
       "proven_types": [],
       "provider_types": [],
+      "reason": "It needs the right to write to a security monitoring tool such as Microsoft Sentinel.",
       "support": "not_executable"
     }
   },
   "catalog_root": "rule-catalog/action-types",
-  "description": "What the isolated executor of this source can change. Generated from crates/core/fdai-agents/src/change.rs. proven_types names the types on which the change was seen to work on Azure. It says nothing about a deployment.",
-  "schema_version": "2.1.0"
+  "description": "What the isolated executor of this source can change. Generated from crates/core/fdai-agents/src/change.rs. proven_types names the types on which the change was seen to work on Azure. plan and reason say what happens to an action that cannot be carried out. It says nothing about a deployment.",
+  "schema_version": "2.2.0"
 }

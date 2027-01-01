@@ -238,6 +238,12 @@ pub struct PrivateDataViewer {
 }
 
 impl PrivateDataViewer {
+    /// The person who owns a stored record, for work that FDAI does for this person later. A record without
+    /// an owner comes from a local console, where one person owns everything.
+    pub(crate) fn of_record(owner: &str) -> Self {
+        Self { owner: (!owner.is_empty()).then(|| owner.to_string()), sees_unowned: false }
+    }
+
     #[cfg(test)]
     pub(crate) fn signed_in(owner: &str, sees_unowned: bool) -> Self {
         Self {

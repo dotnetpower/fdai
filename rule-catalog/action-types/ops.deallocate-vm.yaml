@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: ops.deallocate-vm
-version: 1.1.0
+version: 1.2.0
 operation: disable
 interfaces:
 - ControlPlane
@@ -46,10 +46,6 @@ ceiling_by_tier:
 argument_schema:
   type: object
   additionalProperties: false
-  required:
-  - resource_group
-  - vm_name
-  - reason
   properties:
     resource_group:
       type: string
@@ -71,7 +67,7 @@ prod_downgrade:
   detection_ref: risk-classification/env-detector
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:ops.deallocate-vm@1.1.0
-  content_hash: sha256:a0afc23701828a01ebb77fdc2be3a20dc8bbd065a78a444fb35ab448ffe7f354
+  resolved_ref: action-type:ops.deallocate-vm@1.2.0
+  content_hash: sha256:ddd15a5a715ff8a7c83ec3381c838fc64bd1e66c1c8cb2b56883f96769b34271
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

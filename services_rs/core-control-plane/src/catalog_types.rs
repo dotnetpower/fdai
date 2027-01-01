@@ -114,6 +114,15 @@ impl TypeGraph {
         matches!(self.nodes.get(id), Some(("ResourceType", _)))
     }
 
+    /// The declared types of one Azure type. Several can share it, such as web apps and functions.
+    pub(crate) fn types_of_provider(&self, provider: &str) -> Vec<String> {
+        let same = |known: &Value| known.as_str().is_some_and(|known| known.eq_ignore_ascii_case(provider));
+        let of_type = |(id, (kind, properties)): (&String, &(&str, Value))| {
+            (*kind == "ResourceType" && same(&properties["provider_type"])).then(|| id.clone())
+        };
+        self.nodes.iter().filter_map(of_type).collect()
+    }
+
     pub(crate) fn add_node(&mut self, kind: &'static str, id: &str, properties: Value) -> Result<(), String> {
         match self.nodes.insert(id.to_string(), (kind, properties)) {
             None => Ok(()),
@@ -293,6 +302,16 @@ mod tests {
                 assert!(graph.links.iter().any(|(of, from, _)| *of == kind && from == id), "{id} {kind}");
             }
         }
+        // What the ontology says about an action is what the program can do.
+        for action in fdai_agents::change::EXECUTABLE_ACTIONS {
+            let linked = graph.links.iter().filter(|(of, from, _)| *of == "action_applies_to_type" && from == action);
+            assert!(linked.count() >= fdai_agents::change::targets(action).len(), "{action}");
+        }
+        let fits = |action: &str, kind: &str| {
+            graph.links.contains(&("action_applies_to_type", String::from(action), String::from(kind)))
+        };
+        assert!(fits("remediate.disable-public-access", "object-storage"));
+        assert!(!fits("remediate.disable-public-access", "disk"));
         let (_, retention) = &graph.nodes["property.postgresql-server.backup_retention_days"];
         assert_eq!(retention["semantic_id"], "retention.backup.days");
         assert_eq!(graph.nodes["property.compute.vm-scale-set.zones"].1["resource_type"], "compute.vm-scale-set");

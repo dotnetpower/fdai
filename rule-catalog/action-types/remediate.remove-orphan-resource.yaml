@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: remediate.remove-orphan-resource
-version: 1.1.0
+version: 1.2.0
 operation: delete
 interfaces:
 - ControlPlane
@@ -50,9 +50,13 @@ ceiling_by_tier:
 prod_downgrade:
   mode: enforce_hil
   detection_ref: risk-classification/env-detector
+argument_schema:
+  type: object
+  additionalProperties: false
+  properties: {}
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.remove-orphan-resource@1.1.0
-  content_hash: sha256:7df75d11dc93ff3739715a0f6c12f51c45fd0c59b2a7bd4eab37d7e5905f3a61
+  resolved_ref: action-type:remediate.remove-orphan-resource@1.2.0
+  content_hash: sha256:eeebf4d0833cbe2a3aa0e72eaa84724985f962ef78a2f40c344f1b0c9dfd32ef
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

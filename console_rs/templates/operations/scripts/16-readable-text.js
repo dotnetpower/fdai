@@ -295,6 +295,7 @@
       minTlsVersion: ["최소 TLS 버전", "Minimum TLS version"],
       deleteRetentionPolicy: ["삭제한 데이터 보관", "Keeping deleted data"],
       containerDeleteRetentionPolicy: ["삭제한 컨테이너 보관", "Keeping deleted containers"],
+      retentionInDays: ["로그 보관 일수", "Days that logs are kept"],
     };
     /** The value of an Azure setting as [Korean, English]. An unknown form stays as it is. */
     function opsSettingValue(value) {
@@ -318,7 +319,7 @@
         const none = (value, text) => (value === "nothing" || value === "none" ? "없음" : text);
         return [`${setting[0]}: ${none(from, before[0])} → ${none(to, after[0])}`, `${setting[1]}: ${before[1]} → ${after[1]}`];
       }
-      const name = { "instance count": "인스턴스 수", "replica count": "복제본 수", "power state": "전원 상태", "running replicas": "실행 중인 복제본", zones: "가용성 영역", "virtual machine": "가상 머신", "web app": "웹 앱", "the revision that serves the requests": "요청을 처리하는 리비전", "the firewall rules": "WAF 규칙", "the logs": "로그", "the size of the app": "앱 크기", "the standby in another zone": "다른 영역의 대기 서버", "zone redundancy": "영역 이중화", "the place of the backups": "백업을 두는 곳", "the disk": "디스크", "the role of the identity": "ID의 구독 역할", "the application gateway in front of the web servers": "웹 서버 앞의 Application Gateway" }[subject] || subject.replace(/^the security rule /, "보안 규칙 ");
+      const name = { "instance count": "인스턴스 수", "replica count": "복제본 수", "power state": "전원 상태", "running replicas": "실행 중인 복제본", zones: "가용성 영역", "virtual machine": "가상 머신", "web app": "웹 앱", "the revision that serves the requests": "요청을 처리하는 리비전", "the firewall rules": "WAF 규칙", "the logs": "로그", "the size of the app": "앱 크기", "the version of the app": "앱 이미지", "the standby in another zone": "다른 영역의 대기 서버", "zone redundancy": "영역 이중화", "the place of the backups": "백업을 두는 곳", "the disk": "디스크", "the role of the identity": "ID의 구독 역할", "the application gateway in front of the web servers": "웹 서버 앞의 Application Gateway" }[subject] || subject.replace(/^the security rule /, "보안 규칙 ");
       const ko = (value) => value === "nothing" || value === "none" ? "없음" : value
         .replace(/^the settings of (\S+)$/, "$1의 설정으로 만든 새 리비전")
         .replace(/^one in the new subnet (\S+), closed to the internet$/, "새 서브넷 $1에 1개, 인터넷에는 닫힌 상태")
@@ -393,7 +394,7 @@
       "ops.publish-change-summary": ["변경 요약 게시", "Publish a change summary"],
       "ops.restart-service": ["서비스 재시작", "Restart a service"],
       "ops.restore-alert-configuration": ["알림 설정 되돌리기", "Restore an alert setting"],
-      "ops.rollback-kubernetes-rollout": ["쿠버네티스 배포 되돌리기", "Roll back a Kubernetes rollout"],
+      "ops.rollback-kubernetes-rollout": ["AKS 앱을 이전 버전으로 되돌리기", "Return an AKS app to an earlier version"],
       "ops.rotate-cert": ["인증서 교체", "Rotate a certificate"],
       "ops.set-alert-notification-window": ["알림 받는 시간 설정", "Set when alerts are sent"],
       "ops.switch-t2-proposer-route": ["AI 제안 모델 연결 전환", "Switch the AI proposer route"],
@@ -412,7 +413,7 @@
       "remediate.remove-rogue-app-credential": ["승인되지 않은 앱 비밀 삭제", "Remove an unapproved app credential"],
       "remediate.revoke-entra-sessions": ["침해된 계정 로그인 끊기", "Sign out a compromised account"],
       "remediate.revoke-oauth-consent": ["과도한 앱 동의 회수", "Revoke an excessive app consent"],
-      "remediate.set-retention-policy": ["보존 기간 설정", "Set a retention period"],
+      "remediate.set-retention-policy": ["로그 보관 기간 바꾸기", "Change how long logs are kept"],
       "remediate.subscription-tag-add": ["구독에 태그 추가", "Add a tag to the subscription"],
       "tool.block-cicd-deployment-and-rotate-token": ["배포 파이프라인 차단 및 토큰 교체", "Block a deployment pipeline and rotate its token"],
       "tool.file-irp-followup": ["사고 후속 작업 등록", "File an incident follow-up"],
@@ -438,6 +439,10 @@
         "되돌리기 전에 요청을 처리하던 리비전으로 복원": "Return to the revision that served the requests before",
         "선택한 리소스 1개": "One selected resource",
         "선택한 Container App 1개": "One selected container app",
+        "선택한 앱 1개": "One selected app",
+        "되돌리기 전 버전으로 복원": "Return to the version from before",
+        "선택한 작업 영역 1개": "One selected workspace",
+        "바꾸기 전의 보관 기간으로 복원": "Return to the number of days from before",
         "선택한 WAF 정책을 쓰는 모든 사이트": "Every site that uses the selected WAF policy",
         "새 게이트웨이와 서브넷. 기존 서버와 DNS는 바뀌지 않음": "A new gateway and subnet. The existing servers and the DNS do not change",
       }[text];
@@ -712,6 +717,10 @@
     /** Names of the changes that the executor can carry out on the resource of an incident. */
     const OPS_ACTION_NAMES = {
       "remediate.tag-add": ["태그 추가", "Add a tag"],
+      "remediate.enable-purge-protection": ["영구 삭제 방지 켜기", "Turn on purge protection"],
+      "remediate.enable-diagnostic-settings": ["진단 로그 켜기", "Turn on diagnostic logs"],
+      "remediate.enable-zone-redundancy": ["가용성 영역 이중화 켜기", "Turn on zone redundancy"],
+      "remediate.right-size-role": ["과도한 역할 권한 줄이기", "Reduce excessive role permissions"],
       "remediate.set-tls-policy": ["HTTPS와 TLS 보안 연결만 허용", "Allow only secure HTTPS and TLS connections"],
       "remediate.disable-public-access": ["공개 접근 끄기", "Turn off public access"],
       "remediate.enable-rbac": ["역할 기반 접근 켜기", "Turn on role-based access"],

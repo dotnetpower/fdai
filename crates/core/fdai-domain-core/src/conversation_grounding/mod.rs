@@ -34,6 +34,7 @@ pub mod evidence_plan;
 pub mod number_claims;
 pub mod outside_reads;
 pub mod number_support;
+pub mod result_change;
 pub mod table_math;
 
 /// Rules that `verify_answer_claims_full` applies to every answer (V1 to V12).

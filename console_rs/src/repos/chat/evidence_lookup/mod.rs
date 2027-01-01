@@ -39,6 +39,10 @@ const LISTED_ROWS: usize = 40;
 pub struct LookupSeries {
     pub resource: String,
     pub metric: String,
+    /// The unit as Azure names it, or empty when the name of the metric says it.
+    pub unit: String,
+    /// How many resources were measured, when only the first ones are here.
+    pub of: usize,
     /// Start of the time slot (Korean time) and the average in it.
     pub points: Vec<(String, f64)>,
 }
@@ -89,6 +93,8 @@ pub struct LookupResult {
     /// When events were counted (ISO, UTC). Empty for a state, which is as old as its collection.
     pub counted_at: String,
     pub series: Vec<LookupSeries>,
+    /// The steps of one connection, as Core found them, for the drawing under the answer.
+    pub way: serde_json::Value,
     /// The records exist, but none of them holds the settings, or the split of a cost, that was asked for.
     pub settings_unheld: bool,
     /// The records themselves name a confirmed cause.
@@ -490,14 +496,26 @@ fn unread_filters(lookup: &EvidenceLookup) -> Vec<String> {
     out
 }
 
+/// Where Core stores the actions of its version.
+const ACTION_LIST_KEY: &str = "operator-projection:workflow:workflow.action-type-list";
+
+/// When Core last wrote the actions, or nothing when that cannot be read.
+async fn action_list_version(db: &DbHandle) -> Option<String> {
+    let sql = format!("SELECT updated_at FROM state_kv WHERE key = {}", pg_quote_literal(ACTION_LIST_KEY));
+    let found = db.query_single_readonly(&sql).await.ok()?;
+    Some(found.rows.first().map(|row| cell_str(row, 0)).unwrap_or_default())
+}
+
 /// The complete lists a plan may choose from. They change slowly, so one minute of reuse is enough.
+/// An update brings new actions at once, so a list from before it is not used again.
 pub async fn evidence_plan_catalog(db: &DbHandle) -> Option<EvidencePlanCatalog> {
     use std::sync::OnceLock;
     use tokio::sync::Mutex;
-    static CACHE: OnceLock<Mutex<Option<(std::time::Instant, EvidencePlanCatalog)>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<Option<(std::time::Instant, Option<String>, EvidencePlanCatalog)>>> = OnceLock::new();
     let mut cache = CACHE.get_or_init(|| Mutex::new(None)).lock().await;
-    if let Some((at, catalog)) = cache.as_ref() {
-        if at.elapsed() < std::time::Duration::from_secs(60) {
+    let version = action_list_version(db).await;
+    if let Some((at, of, catalog)) = cache.as_ref() {
+        if at.elapsed() < std::time::Duration::from_secs(60) && (version.is_none() || *of == version) {
             return Some(EvidencePlanCatalog { now_kst: now_kst(), ..catalog.clone() });
         }
     }
@@ -552,7 +570,7 @@ pub async fn evidence_plan_catalog(db: &DbHandle) -> Option<EvidencePlanCatalog>
             .map(|known| format!("{} ({}; {})", known.cve, known.title, known.affects))
             .collect(),
     };
-    *cache = Some((std::time::Instant::now(), catalog.clone()));
+    *cache = Some((std::time::Instant::now(), version, catalog.clone()));
     Some(EvidencePlanCatalog { now_kst: now_kst(), ..catalog })
 }
 
@@ -846,6 +864,30 @@ mod tests {
         let (other, exact) = (read[0].lines.join("\n"), read[1].lines.join("\n"));
         assert!(other.contains("No request has the name shield-of-the-shop") && other.contains("net-1") && other.contains("net-2"), "{other}");
         assert!(!exact.contains("No request has the name") && exact.contains("  - asked") && !exact.contains("net-2"), "{exact}");
+    }
+
+    /// After an update the chat must not deny an action that Core has just brought.
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_new_action_can_be_asked_for_as_soon_as_core_has_written_it() {
+        let graph = crate::repos::test_graph::TestGraph::create("chat_new_action", &[], &[]).await;
+        graph.run(RECORD_TABLES).await;
+        graph.run("ALTER TABLE azure_telemetry_rollup_hourly ADD resource_type text").await;
+        let write = |actions: &str| {
+            format!(
+                "INSERT INTO state_kv (key, value, updated_at) VALUES ('{ACTION_LIST_KEY}', '{{\"action_types\": [{actions}]}}', NOW()) \
+                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()"
+            )
+        };
+        let db = graph.db.clone();
+        graph.run(&write(r#"{"name": "remediate.tag-add"}"#)).await;
+        let before = evidence_plan_catalog(&db).await.expect("catalog").action_types;
+        graph.run(&write(r#"{"name": "remediate.tag-add"}, {"name": "remediate.set-tls-policy"}"#)).await;
+        let after = evidence_plan_catalog(&db).await.expect("catalog").action_types;
+        drop(db);
+        graph.remove().await;
+        assert_eq!(before, ["remediate.tag-add"]);
+        assert_eq!(after, ["remediate.set-tls-policy", "remediate.tag-add"]);
     }
 
     /// Without the place of a name, a question about one resource also gets those of the same name elsewhere.

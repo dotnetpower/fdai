@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: ops.start-vm
-version: 1.1.0
+version: 1.2.0
 operation: enable
 interfaces:
 - ControlPlane
@@ -46,10 +46,6 @@ ceiling_by_tier:
 argument_schema:
   type: object
   additionalProperties: false
-  required:
-  - resource_group
-  - vm_name
-  - reason
   properties:
     resource_group:
       type: string
@@ -71,7 +67,7 @@ prod_downgrade:
   detection_ref: risk-classification/env-detector
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:ops.start-vm@1.1.0
-  content_hash: sha256:e423e9b2ca6e048c0bf7d2dd0c64aef0466cf59b007b1c23ae47b588250ffe73
+  resolved_ref: action-type:ops.start-vm@1.2.0
+  content_hash: sha256:18b63fa5a55eb5abf9afde880cf13e72a8846f0a299002d7ddcf7d8008b467fc
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

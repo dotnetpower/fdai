@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: remediate.right-size-role
-version: 1.1.0
+version: 1.2.0
 operation: update
 interfaces:
 - ControlPlane
@@ -49,9 +49,12 @@ ceiling_by_tier:
 argument_schema:
   type: object
   additionalProperties: false
-  required:
-  - assignment
   properties:
+    max_owner_count:
+      type: integer
+      minimum: 1
+      maximum: 100
+      x-fdai-audit-safe: true
     assignment:
       type: string
       pattern: "^[0-9a-fA-F-]{36}$"
@@ -61,7 +64,7 @@ prod_downgrade:
   detection_ref: risk-classification/env-detector
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.right-size-role@1.1.0
-  content_hash: sha256:751a09bdaf71e61df41469de66b9f32d9189e8d88c2747445055950a6bfcb57e
+  resolved_ref: action-type:remediate.right-size-role@1.2.0
+  content_hash: sha256:42131241adb2db4a17fa70c44b8a9aa0550a033d5ac0bbe97bf1671564063bae
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

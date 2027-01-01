@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: remediate.set-tls-policy
-version: 1.1.0
+version: 1.2.0
 operation: update
 interfaces:
 - ControlPlane
@@ -44,9 +44,20 @@ ceiling_by_tier:
   t2:
     max_autonomy: shadow_only
     min_role: approver
+argument_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    https_only:
+      type: boolean
+      x-fdai-audit-safe: true
+    min_tls_version:
+      type: string
+      enum: [TLS1_2, TLS1_3]
+      x-fdai-audit-safe: true
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.set-tls-policy@1.1.0
-  content_hash: sha256:58b1879ff2b2f99d9a85306b15b053e1b7da85c0c1ed531a8e8ef722de2a0ee3
+  resolved_ref: action-type:remediate.set-tls-policy@1.2.0
+  content_hash: sha256:2eb81cb6579c3577ab4798243854bd303e6fe4dc7524ccf9b6ab214cb2b1fb21
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

@@ -21,9 +21,13 @@ const ENV: &str = "FDAI_PENDING_ACCESS_B64";
 const SUFFIX: &str = "/providers/Microsoft.Authorization/roleAssignments";
 const DESCRIPTION: &str = "FDAI Console";
 const MAX_ROWS: usize = 300;
+/// Purpose and reason of a permission that a question in the chat needed.
+const ASKED: &str = "asked";
+/// Azure needs some minutes before a new permission works. A refusal after this time counts again.
+const SETTLES_AFTER_MS: u64 = 15 * 60 * 1000;
 
-/// The roles that the installer gives. No other role can be given here, and none of these can give permissions.
-const ROLES: [(&str, &str); 16] = [
+/// The roles that the installer gives, and what the chat can need beyond them. No other role can be given here, and none of these can give permissions.
+const ROLES: [(&str, &str); 19] = [
     ("Reader", "acdd72a7-3385-48ef-bd42-f606fba81ae7"),
     ("Monitoring Reader", "43d0d8ad-25c7-4714-9337-8ba259a9fe05"),
     ("Security Reader", "39bc4728-0917-49c7-9d2c-d95423bc2eb4"),
@@ -40,6 +44,10 @@ const ROLES: [(&str, &str); 16] = [
     ("Container Apps Jobs Contributor", "4e3d2b60-56ae-4dc6-a233-09c8e5a82e68"),
     ("Managed Identity Operator", "f1a07417-d97a-45cb-824c-7a7467783830"),
     ("Container Registry Data Importer and Data Reader", "577a9874-89fd-4f24-9dbd-b5034d0ad23a"),
+    // Only asked for when a question in the chat needs them.
+    ("Azure Kubernetes Service Cluster User Role", "4abbcc35-e782-43d8-92c5-2d3f1bd2253f"),
+    ("Azure Kubernetes Service RBAC Reader", "7f6c6a51-bcf8-42ba-9220-52d62157d7db"),
+    ("Key Vault Reader", "21090545-7ca7-4776-b22c-e363652d74d2"),
 ];
 
 fn role_id(name: &str) -> Option<&'static str> {
@@ -103,11 +111,14 @@ fn assignment_name(principal: &str, role: &str, scope: &str) -> String {
 /// What does not work without a permission.
 fn effect(purpose: &str, role: &str, component: &str) -> (&'static str, &'static str) {
     match (purpose, role) {
-        ("observe", _) | ("taken", "Reader") => ("이 범위의 리소스를 읽지 못해 화면과 탐지에서 빠집니다.", "Resources in this scope are not read, so they are missing on the screens and in detection."),
-        ("observe-more" | "taken", "Cost Management Reader") => ("이 범위의 비용이 보이지 않습니다.", "The cost of this scope is not shown."),
-        ("observe-more" | "taken", "Security Reader") => ("Defender for Cloud가 찾은 문제를 보여 주지 못합니다.", "Problems found by Defender for Cloud are not shown."),
-        ("observe-more" | "taken", "Monitoring Reader") => ("이 범위의 메트릭과 Azure 경고를 읽지 못합니다.", "Metrics and Azure alerts of this scope are not read."),
-        ("observe-more" | "taken", "Log Analytics Reader") => ("이 범위의 로그로 하는 탐지가 동작하지 않습니다.", "Detections that use the logs of this scope do not work."),
+        (ASKED | "taken", "Azure Kubernetes Service Cluster User Role") => ("채팅이 이 AKS 클러스터 안을 읽지 못합니다.", "The chat cannot look inside this AKS cluster."),
+        (ASKED | "taken", "Azure Kubernetes Service RBAC Reader") => ("채팅이 이 클러스터의 파드, 이벤트, 로그를 읽지 못합니다.", "The chat cannot read the pods, events and logs of this cluster."),
+        (ASKED | "taken", "Key Vault Reader") => ("채팅이 이 Key Vault의 만료일을 읽지 못합니다. 이 권한으로 비밀값은 볼 수 없습니다.", "The chat cannot read the expiry dates in this Key Vault. The permission does not show any secret."),
+        ("observe" | ASKED, "Reader") | ("observe", _) | ("taken", "Reader") => ("이 범위의 리소스를 읽지 못해 화면과 탐지에서 빠집니다.", "Resources in this scope are not read, so they are missing on the screens and in detection."),
+        ("observe-more" | "taken" | ASKED, "Cost Management Reader") => ("이 범위의 비용이 보이지 않습니다.", "The cost of this scope is not shown."),
+        ("observe-more" | "taken" | ASKED, "Security Reader") => ("Defender for Cloud가 찾은 문제를 보여 주지 못합니다.", "Problems found by Defender for Cloud are not shown."),
+        ("observe-more" | "taken" | ASKED, "Monitoring Reader") => ("이 범위의 메트릭과 Azure 경고를 읽지 못합니다.", "Metrics and Azure alerts of this scope are not read."),
+        ("observe-more" | "taken" | ASKED, "Log Analytics Reader") => ("이 범위의 로그로 하는 탐지가 동작하지 않습니다.", "Detections that use the logs of this scope do not work."),
         ("observe-fast", _) => ("구독이 많을 때 리소스 수집이 느려집니다. 다른 기능에는 영향이 없습니다.", "Reading resources is slower with many subscriptions. Nothing else is affected."),
         ("console-logs", _) => ("콘솔 화면과 대화에서 로그를 조회하지 못합니다.", "The screens and the chat cannot query logs."),
         ("ai-chat", _) if component == "core" => ("AI를 쓰는 분석이 동작하지 않습니다. 규칙으로 하는 탐지는 그대로입니다.", "Analysis that uses AI does not work. Detection by rules is not affected."),
@@ -515,6 +526,69 @@ pub(super) fn plan(pending: &str, snapshot: &LiveRbacSnapshot, design: &Value, s
     out
 }
 
+/// The name and the part of FDAI of one of its own identities.
+fn own_account<'a>(principal: &str, snapshot: &'a LiveRbacSnapshot, design: &'a Value) -> Option<(&'a str, &'a str)> {
+    let planned = design["identities"].as_array().into_iter().flatten().find_map(|entry| {
+        let instance = entry["observed_instances"].as_array()?.iter().find(|i| i["principal_id"].as_str().is_some_and(|p| p.eq_ignore_ascii_case(principal)))?;
+        Some((instance["name"].as_str()?, entry["entry_id"].as_str()?.trim_start_matches("installed-")))
+    });
+    planned.or_else(|| snapshot.identities.iter().find(|i| i.principal_id.eq_ignore_ascii_case(principal)).map(|i| (i.name.as_str(), "core")))
+}
+
+/// Adds what a question in the chat needed and Azure refused. `asked` comes from Core, never from a page, and
+/// only an identity of FDAI can get a role here.
+pub(super) fn add_asked(out: &mut Access, snapshot: &LiveRbacSnapshot, design: &Value, steps: &Map<String, Value>, asked: &[Value]) {
+    for one in asked {
+        let text = |key: &str| one[key].as_str().unwrap_or_default();
+        let (principal, role, scope) = (text("principal"), text("role"), text("scope"));
+        let (Some(id), Some((name, component))) = (role_id(role), own_account(principal, snapshot, design)) else { continue };
+        let mut steps = steps.clone();
+        let key = part_key(principal, id, scope);
+        let refused_later = |s: &Value| s["state"] == "granted" && s["at_ms"].as_u64().unwrap_or(0) + SETTLES_AFTER_MS < one["at_ms"].as_u64().unwrap_or(0);
+        if steps.get(&key).is_some_and(refused_later) {
+            steps.remove(&key);
+        }
+        let known = Known { assignments: &snapshot.role_assignments, steps: &steps };
+        let path = format!("{scope}{SUFFIX}/{}", assignment_name(principal, id, scope));
+        let offered = out.grants.iter().any(|g| g["parts"].as_array().into_iter().flatten().any(|p| p["path"].as_str().is_some_and(|p| p.eq_ignore_ascii_case(&path))));
+        if !offered && out.grants.len() < MAX_ROWS {
+            out.grants.extend(grant_row(&known, ASKED, component, name, &[principal], role, scope, ASKED));
+        }
+    }
+}
+
+/// What the chat shows about one refused read: the row of the plan when it can be given here, or what to
+/// send to an administrator.
+pub(super) fn need_for_chat(one: &Value, plan: &Access, snapshot: &LiveRbacSnapshot, design: &Value, names: &Value) -> Option<Value> {
+    let text = |key: &str| one[key].as_str().unwrap_or_default();
+    let (principal, role, scope) = (text("principal"), text("role"), text("scope"));
+    if one["only_lent"] == true && is_scope(scope) {
+        // FDAI never gets this role, so there is nothing to give and nothing to ask an administrator for.
+        return Some(json!({
+            "key": null, "role": role, "scope": scope, "place": place_name(scope, names), "account": own_account(principal, snapshot, design).map(|(name, _)| name),
+            "is_person": one["is_person"], "lendable": one["lendable"], "settling": false, "only_lent": true,
+            "effect": pair(match role {
+                "Virtual Machine Contributor" => ("VM이 켜질 때 남긴 마지막 기록을 읽습니다", "Reads the last record that the VM wrote while it started"),
+                _ => ("Azure가 직접 확인한 네트워크 상태와 이유를 읽습니다", "Reads the network state that Azure itself checked, with the reason")
+            })
+        }));
+    }
+    let id = role_id(role)?;
+    if !is_scope(scope) || !is_uuid(principal) {
+        return None;
+    }
+    let path = format!("{scope}{SUFFIX}/{}", assignment_name(principal, id, scope));
+    let row = plan.grants.iter().find(|g| g["parts"].as_array().into_iter().flatten().any(|p| p["path"].as_str().is_some_and(|p| p.eq_ignore_ascii_case(&path))));
+    let own = own_account(principal, snapshot, design);
+    Some(json!({
+        "key": row.map(|r| &r["key"]), "role": role, "scope": scope, "place": place_name(scope, names), "effect": pair(effect(ASKED, role, "core")),
+        "account": own.map(|(name, _)| name), "is_person": one["is_person"], "lendable": one["lendable"],
+        // An identity of FDAI without a row has the role already: Azure needs some minutes to apply it.
+        "settling": row.is_none() && own.is_some(),
+        "command": format!("az role assignment create --assignee-object-id {principal} --role \"{role}\" --scope \"{scope}\"")
+    }))
+}
+
 pub(super) fn pending_setting() -> String {
     std::env::var(ENV).unwrap_or_default()
 }
@@ -629,6 +703,43 @@ mod tests {
         assert!(steps_after(&Value::Null, "started", &done, 5).is_empty());
         assert_eq!(part_key("A", "b", "/resourceGroups/x"), part_key("a", "B", "/resourcegroups/x"));
         assert!(plan("not base64 {", &snapshot, &Value::Null, &Map::new()).grants.is_empty());
+    }
+
+    #[test]
+    fn a_right_that_a_question_needed_can_be_given_to_an_own_identity_only() {
+        let cluster = format!("{SUB}/resourceGroups/rg-a/providers/Microsoft.ContainerService/managedClusters/aks-a");
+        let ask = |principal: &str, role: &str, at: u64| json!({ "principal": principal, "role": role, "scope": cluster, "at_ms": at });
+        let snapshot = LiveRbacSnapshot {
+            identities: vec![super::super::super::part8_deployment_identities::ObservedManagedIdentity { name: "id-core".into(), principal_id: AGENT.into(), ..Default::default() }],
+            ..Default::default()
+        };
+        let cluster_reader = "Azure Kubernetes Service RBAC Reader";
+        let offer = |asked: &[Value], steps: &Map<String, Value>| {
+            let mut out = Access::default();
+            add_asked(&mut out, &snapshot, &Value::Null, steps, asked);
+            out
+        };
+        let asked = [ask(AGENT, cluster_reader, 1), ask(AGENT, cluster_reader, 1), ask(CONSOLE, cluster_reader, 1), ask(AGENT, "Owner", 1)];
+        let plan = offer(&asked, &Map::new());
+        assert_eq!(keys(&plan.grants), [("asked", cluster_reader)], "a stranger and a role outside of the list get nothing");
+        let need = |one: &Value, plan: &Access| need_for_chat(one, plan, &snapshot, &Value::Null, &Value::Null);
+        let shown = need(&asked[0], &plan).unwrap();
+        assert_eq!((&shown["key"], &shown["account"], &shown["settling"]), (&plan.grants[0]["key"], &json!("id-core"), &json!(false)));
+        let stranger = need(&asked[2], &plan).unwrap();
+        assert!(stranger["key"].is_null() && stranger["account"].is_null() && stranger["command"].as_str().unwrap().contains(CONSOLE));
+
+        // A role that could also change networks is never offered, also not as a command for an administrator.
+        let verdict = json!({ "principal": AGENT, "role": "Network Contributor", "scope": format!("{SUB}/resourceGroups/rg-net"), "lendable": true, "only_lent": true });
+        assert!(offer(&[verdict.clone()], &Map::new()).grants.is_empty());
+        let shown = need(&verdict, &plan).unwrap();
+        assert!(shown["key"].is_null() && shown.get("command").is_none() && shown["settling"] == false && shown["lendable"] == true && shown["only_lent"] == true);
+
+        // Azure needs some minutes after it was given. A refusal much later means that it is gone.
+        let done = described(&plan.targets(), &Value::Null, &[plan.grants[0]["key"].as_str().unwrap()]).unwrap();
+        let steps = steps_after(&Value::Null, "applied", &done, 1_000);
+        let soon = offer(&[ask(AGENT, cluster_reader, 2_000)], &steps);
+        assert!(soon.grants.is_empty() && need(&asked[0], &soon).unwrap()["settling"] == true);
+        assert_eq!(offer(&[ask(AGENT, cluster_reader, 2_000 + SETTLES_AFTER_MS)], &steps).grants.len(), 1);
     }
 
     #[test]

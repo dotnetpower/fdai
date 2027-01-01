@@ -171,6 +171,8 @@ impl AzureInventoryObserverState {
         let rg_allow_map = super::rg_allowlist_map(&saved_specs);
         let subscriptions = self.resolve_subscriptions(&arm_base, token).await?;
         if subscriptions.is_empty() {
+            let none = BTreeSet::new();
+            self.tell_lost_rights(&arm_base, token, &super::lost_rights::Read { rows: &[], read_scopes: &none, judged: &none, chosen: None }).await;
             return Err(String::from(
                 "no enabled Azure subscriptions discovered for current identity",
             ));
@@ -410,6 +412,13 @@ impl AzureInventoryObserverState {
         }
     }
 
+    async fn tell_lost_rights(&self, arm_base: &str, token: &str, read: &super::lost_rights::Read<'_>) {
+        let Some(pg_cfg) = self.config.database_url.as_deref().and_then(|dsn| PgConnectionConfig::from_dsn(dsn).ok()) else { return };
+        if let Err(err) = super::lost_rights::tell_lost_rights(&pg_cfg, arm_base, token, read).await {
+            eprintln!("[azure-inventory-observer] the roles of FDAI itself not judged: {err}");
+        }
+    }
+
     pub(super) async fn execute_arg_deep_cycle(
         &self,
         token: &str,
@@ -554,6 +563,7 @@ impl AzureInventoryObserverState {
         if read.len() < whole_subscriptions.len() {
             notes.reason_codes.push(String::from("inherited_role_assignments_query_failed"));
         }
+        let mut roles_read = read.clone();
         notes.inherited_roles_read = read;
         // A scan that no longer covers a whole subscription drops the roles stored from above it,
         // as it drops every other assignment outside its resource groups.
@@ -627,6 +637,15 @@ impl AzureInventoryObserverState {
                 if let Err(err) = store_cluster_snapshots(&pg_cfg).await {
                     eprintln!("[azure-inventory-observer] cluster snapshots not stored: {err}");
                 }
+                roles_read.retain(|scope| role_assignments.complete && read_scopes.contains(scope) && !report.frozen_scopes.contains(scope));
+                let is_chosen = !saved_specs.is_empty() || !self.config.subscription_ids.is_empty();
+                let read = super::lost_rights::Read {
+                    rows: &all_rows,
+                    read_scopes: &read_scopes,
+                    judged: &roles_read,
+                    chosen: is_chosen.then_some(subscriptions.as_slice()),
+                };
+                self.tell_lost_rights(&arm_base, token, &read).await;
                 let judged_scopes = read_scopes.difference(&report.frozen_scopes).cloned().collect();
                 let changed = recent_changes.iter().flat_map(|read| &read.page.rows);
                 if let Err(err) = super::exposure_alerts::tell_new_exposures(

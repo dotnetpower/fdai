@@ -32,9 +32,9 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 
 mod part1_serverruntimeconfig;
 #[allow(unused_imports)]
-pub use part1_serverruntimeconfig::{is_scheduled_report, SCHEDULED_REPORT, ServerRuntimeConfig, build_axum_router, build_axum_router_with_store, build_axum_router_with_store_and_infra, build_axum_router_with_routes, build_axum_router_with_routes_and_guard, serve_axum_http_with_routes, serve_axum_http_with_routes_and_guard, RouteGuard, serve_axum_http};
+pub use part1_serverruntimeconfig::{is_scheduled_report, SCHEDULED_QUESTION, SCHEDULED_REPORT, ServerRuntimeConfig, build_axum_router, build_axum_router_with_store, build_axum_router_with_store_and_infra, build_axum_router_with_routes, build_axum_router_with_routes_and_guard, serve_axum_http_with_routes, serve_axum_http_with_routes_and_guard, RouteGuard, serve_axum_http};
 #[allow(unused_imports)]
-use part1_serverruntimeconfig::{MAX_INTERVENTION_BODY_BYTES, MAX_TEMPORAL_BODY_BYTES, MAX_CHAT_BODY_BYTES, MAX_QUESTION_FORM_CONCURRENCY, MAX_GENERAL_BODY_BYTES, MAX_CONCURRENT_SSE_STREAMS, DEFAULT_LOOPBACK_ORIGINS, locate_default_spa_dist, canonical_causal_graph_digest, read_process_rss_mb, AppState, SseLeaseGuard, build_axum_router_with_store_infra_and_routes, build_cors_layer, serve_axum_http_inner, shutdown_signal};
+use part1_serverruntimeconfig::{scheduled_question_reader, MAX_INTERVENTION_BODY_BYTES, MAX_TEMPORAL_BODY_BYTES, MAX_CHAT_BODY_BYTES, MAX_QUESTION_FORM_CONCURRENCY, MAX_GENERAL_BODY_BYTES, MAX_CONCURRENT_SSE_STREAMS, DEFAULT_LOOPBACK_ORIGINS, locate_default_spa_dist, canonical_causal_graph_digest, read_process_rss_mb, AppState, SseLeaseGuard, build_axum_router_with_store_infra_and_routes, build_cors_layer, serve_axum_http_inner, shutdown_signal};
 mod part2_dispatch_axum_request;
 #[allow(unused_imports)]
 use part2_dispatch_axum_request::{dispatch_axum_request};
@@ -46,11 +46,13 @@ mod image_reading_route;
 mod model_reach;
 mod next_reads_route;
 mod number_reading_route;
+mod result_change_route;
 mod patient_model;
 use evidence_plan_route::handle_evidence_plan;
 use image_reading_route::handle_image_reading;
 use next_reads_route::handle_next_reads;
 use number_reading_route::handle_number_reading;
+use result_change_route::handle_result_change;
 mod part3_auth_me_payload;
 #[allow(unused_imports)]
 pub use part3_auth_me_payload::{format_utc_rfc3339, format_utc_rfc3339_now};

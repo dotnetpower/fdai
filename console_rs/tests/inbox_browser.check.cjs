@@ -18,6 +18,12 @@ function inbox() {
     body: { ko: "포트 22가 모든 주소에 열려 있습니다. | 공용 IP 주소가 연결되어 있습니다.", en: "Port 22 is open to every address. | It has a public IP address." },
     severity, scope: SUBSCRIPTION, at: ago(minutes), last: ago(1),
   });
+  const lost = {
+    title: { ko: "FDAI의 Azure 권한이 사라짐: Reader", en: "FDAI lost a role in Azure: Reader" },
+    body: { ko: "FDAI의 Core 관리 ID가 구독 1에서 Reader 역할을 잃었습니다. 리소스를 읽지 못합니다.", en: "The Core identity of FDAI no longer has Reader on Subscription 1. FDAI cannot read the resources there." },
+    next: { ko: "일부러 회수한 것이 아니면 부족한 권한 목록에서 다시 주세요.", en: "If nobody took it back on purpose, give it again in the list of missing permissions." },
+    severity: "high", scope: SUBSCRIPTION, at: ago(3000), last: ago(3000), fix: "access",
+  };
   return {
     measurement_status: "measured",
     unread: 4,
@@ -30,6 +36,7 @@ function inbox() {
       { kind: "work", severity: "high", unread: 1, count: 1, critical: 0, told_at: ago(50), mark: mark("work:3"), title: { ko: "백업 작업 실패", en: "Backup job failure" }, more_kinds: 0, by: "system", account: "", places: [{ name: "rg-data", ref: "scope-0000000000000001/resource-group/rg-data" }], more_places: 0, href: "/operations/alert-quality?item=a3" },
       { kind: "approval", severity: "", unread: 2, count: 2, critical: 0, told_at: ago(70), mark: mark("approval:4"), title: { ko: "승인을 기다리는 요청", en: "Requests that wait for an approval" }, href: "/operations/hil-queue" },
       { kind: "work", severity: "high", unread: 0, count: 5, critical: 0, told_at: ago(3000), mark: mark("work:5"), title: { ko: "승인 기록 없는 변경", en: "Change without an approval record" }, more_kinds: 0, by: "service", account: "id-build", account_named: true, places: [], more_places: 0, href: "/operations/alert-quality?item=work:a5" },
+      { kind: "message", severity: "high", unread: 0, count: 1, critical: 0, told_at: ago(3000), mark: mark("message:6"), title: lost.title, items: [lost] },
     ],
   };
 }
@@ -74,7 +81,7 @@ async function check(browser, origin, lang, theme, [width, height]) {
   await page.locator("#fdaiNotifOpenCenter").click();
   const list = page.locator("#fdaiNotifList");
   await list.getByText(t("서비스 계정 id-build", "Service account id-build")).waitFor();
-  assert.equal(await list.locator(".fdai-inbox-row").count(), 5);
+  assert.equal(await list.locator(".fdai-inbox-row").count(), 6);
   assert.equal(await list.locator(".fdai-inbox-row.is-unread").count(), 4);
   assert.match(await list.textContent(), t(/꺼 둔 알림 12건/, /12 muted alerts/));
   assert.ok(await list.evaluate((el) => el.scrollWidth <= el.clientWidth), "no sideways scrolling");
@@ -90,6 +97,15 @@ async function check(browser, origin, lang, theme, [width, height]) {
   await shot("message");
   await page.keyboard.press("Escape");
 
+  // A role that FDAI lost leads to the place where it is given back.
+  await page.evaluate(() => window.fdaiNotifications.openModal());
+  await list.locator('[data-inbox-key="message:6"]').click();
+  const give = drawer.getByRole("link", { name: t("부족한 권한 열기", "Open the missing permissions") });
+  assert.equal(await give.getAttribute("href"), "/settings/iam?tab=identities");
+  await page.waitForTimeout(400);
+  await shot("lost-role");
+  await page.keyboard.press("Escape");
+
   // Reading everything sends the times of the list that was shown.
   await page.evaluate(() => window.fdaiNotifications.openModal());
   await page.locator("#fdaiNotifBackdrop").getByRole("button", { name: t("모두 읽음", "Mark all read") }).click();
@@ -101,7 +117,7 @@ async function check(browser, origin, lang, theme, [width, height]) {
   fails = true;
   await page.evaluate(() => window.fdaiInbox.refresh());
   await list.getByText(t("새 알림을 확인하지 못했습니다", "Could not check for new alerts"), { exact: false }).waitFor();
-  assert.equal(await list.locator(".fdai-inbox-row").count(), 5);
+  assert.equal(await list.locator(".fdai-inbox-row").count(), 6);
   fails = false;
   await list.getByRole("button", { name: t("다시 시도", "Try again") }).click();
   await page.waitForFunction(() => window.fdaiInbox.unreadCount() === 4);

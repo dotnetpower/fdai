@@ -1167,13 +1167,40 @@ pub(super) async fn api_chat_messages(
         }
     };
 
+    let asker = Asker {
+        viewer: private_data_viewer(&state, &headers).await,
+        auth: extract_safe_auth_headers(&headers),
+        principal: crate::access_gate::signed_in_principal(&state, &headers).await,
+        from_scratch: false,
+        plan_again: None,
+    };
+    answer_in_one_piece(&state, &store, asker, &parsed_json).await
+}
+
+/// Who asks, and how the question may use what was said before.
+pub(super) struct Asker {
+    pub(super) viewer: PrivateDataViewer,
+    pub(super) auth: SafeAuthHeaders,
+    pub(super) principal: Option<Value>,
+    /// A question that is repeated must not copy its last answer, so it does not see the conversation.
+    pub(super) from_scratch: bool,
+    /// The plan of the last time, so that the same records are read.
+    pub(super) plan_again: Option<Value>,
+}
+
+/// The answer to one question as one document. The caller has checked who asks and holds a place.
+pub(super) async fn answer_in_one_piece(state: &AppState, store: &SharedChatStore, asker: Asker, parsed_json: &Value) -> Response {
+    let Asker { viewer, auth, principal, from_scratch, plan_again } = asker;
     let turn_started = Instant::now();
     let t_intent = Instant::now();
-    let mut req = parse_stream_request(&parsed_json);
-    req.viewer = private_data_viewer(&state, &headers).await;
-    let auth = extract_safe_auth_headers(&headers);
-    let principal = crate::access_gate::signed_in_principal(&state, &headers).await;
-    let hist_ctx = load_session_history_context(&store, &state.db, &req.session_id, &req.viewer).await;
+    let mut req = parse_stream_request(parsed_json);
+    req.viewer = viewer;
+    req.plan_again = plan_again;
+    let hist_ctx = if from_scratch {
+        SessionHistoryContext { turn_count: 0, messages: Vec::new(), prior_identifiers: Vec::new() }
+    } else {
+        load_session_history_context(store, &state.db, &req.session_id, &req.viewer).await
+    };
     let history_turns = hist_ctx.turn_count;
     req.prior_user_prompt = hist_ctx
         .messages
@@ -1263,7 +1290,7 @@ pub(super) async fn api_chat_messages(
         let t_db = Instant::now();
         let alert_prompt = subject_text(&req);
         let planned = if wants_plan {
-            plan_and_read(&state, &auth, &req, &hist_ctx.messages, principal.as_ref(), None).await
+            plan_and_read(state, &auth, &req, &hist_ctx.messages, principal.as_ref(), None).await
         } else {
             None
         };
@@ -1651,7 +1678,7 @@ pub(super) async fn api_chat_messages(
     };
     let (persisted_sid, turn_index, saved) = if !req.prompt.trim().is_empty() {
         persist_chat_turn(
-            &store,
+            store,
             Some(&state.db),
             &req,
             &bundle.answer_text,
@@ -1685,7 +1712,7 @@ pub(super) async fn api_chat_messages(
     };
     record_turn(&state.db, &req, planned.as_ref(), &outcome).await;
 
-    secure_json_response(
+    let mut response = secure_json_response(
         StatusCode::OK,
         json!({
             "request_id": req.request_id,
@@ -1712,7 +1739,11 @@ pub(super) async fn api_chat_messages(
             "surfaces": surfaces,
             "verification": turn_verification(&req, &upstream_res, db_evidence.as_ref(), &bundle).1
         }),
-    )
+    );
+    if let Some(planned) = planned.as_ref() {
+        response.extensions_mut().insert(turn_basis::TurnBasis::of(planned));
+    }
+    response
 }
 
 pub(super) fn extract_safe_header(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -1726,12 +1757,23 @@ pub(super) fn extract_safe_header(headers: &HeaderMap, name: &str) -> Option<Str
     Some(raw.to_string())
 }
 
+/// Carries the Azure sign-in of the person for one question. Core uses the same name.
+pub(super) const AZURE_ONCE_HEADER: &str = "x-fdai-azure-once";
+
 pub(super) fn extract_safe_auth_headers(headers: &HeaderMap) -> SafeAuthHeaders {
     let authorization = extract_safe_header(headers, "authorization")
         .filter(|v| v.to_ascii_lowercase().starts_with("bearer ") && v.len() > 7);
+    // Only the signed-in person can lend their own rights, so that the record of the turn names the right one.
+    let own = authorization.as_deref().and_then(|v| crate::domains::settings::extract_jwt_oid(&v[7..]));
+    let lent = extract_safe_header(headers, AZURE_ONCE_HEADER);
+    let was_lent = lent.is_some();
+    let azure_once = lent.filter(|lent| own.is_some() && crate::domains::settings::extract_jwt_oid(lent) == own).map(LentSignIn);
     SafeAuthHeaders {
         authorization,
+        lent_by_other: was_lent && azure_once.is_none(),
+        azure_once,
         local_session: extract_safe_header(headers, LOCAL_SESSION_HEADER),
+        repeated: false,
     }
 }
 

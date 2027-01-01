@@ -777,7 +777,8 @@ pub(super) fn sql_ontology_resource_priority_case(
 /// Links that describe collection, cost or classification records. They say nothing about how
 /// two resources depend on each other, so they never make a resource a hub.
 const ONTO_RECORD_LINK_TYPES: &str = "'change_targets_resource', 'cost_observation_targets_resource', \
-     'resource_classified_as', 'affects_scope', 'authorization_targets'";
+     'resource_classified_as', 'affects_scope', 'authorization_targets', \
+     'action_run_targets_resource', 'action_run_of_type', 'action_applies_to_type'";
 
 /// The resources offered as a starting point: one of each important type first, then the rest by
 /// the number of real links. Permission records and collection records are never offered.

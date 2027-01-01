@@ -55,8 +55,15 @@ pub(super) async fn ask_core(state: &AppState, auth: &SafeAuthHeaders, path: &st
     if let Some(value) = authorization.and_then(|value| HeaderValue::from_str(&value).ok()) {
         headers.insert(axum::http::header::AUTHORIZATION, value);
     }
+    let lent = auth.azure_once.as_ref().filter(|_| path == "/internal/azure/read").and_then(|lent| HeaderValue::from_str(&lent.0).ok());
+    // A refused read is made a second time with the lent sign-in.
+    let deadline = if lent.is_some() { CORE_DEADLINE * 2 } else { CORE_DEADLINE };
+    if let Some(mut value) = lent {
+        value.set_sensitive(true);
+        headers.insert(AZURE_ONCE_HEADER, value);
+    }
     let url = format!("{}{path}", resolve_backend_service_url("FDAI_CORE_URL", "http://127.0.0.1:8014"));
-    let (status, Json(answer)) = forward_json_within(CORE_DEADLINE, axum::http::Method::POST, &url, &headers, Some(body)).await;
+    let (status, Json(answer)) = forward_json_within(deadline, axum::http::Method::POST, &url, &headers, Some(body)).await;
     if !status.is_success() {
         eprintln!("chat evidence: Core did not answer {path}: HTTP {}", status.as_u16());
     }

@@ -22,11 +22,14 @@
   const language = kept.language || asked.get("lang") || "";
   // Which plan of which subscription, for a Defender plan. For a permission the plan is its key.
   const only = { scope: kept.scope ?? asked.get("scope") ?? "", plan: kept.plan ?? asked.get("plan") ?? "" };
+  // The chat asks for the sign-in of this person, for one question. Nothing is changed here.
+  const lendTo = /^[0-9a-f]{32}$/.test(kept.once ?? asked.get("once") ?? "") ? kept.once ?? asked.get("once") : "";
   const homeAddress = `/setup/logs?item=${item}${only.plan ? `&scope=${encodeURIComponent(only.scope)}&plan=${encodeURIComponent(only.plan)}` : ""}${undoing ? "&do=undo" : ""}${language ? `&lang=${encodeURIComponent(language)}` : ""}`;
   if (cameBack) history.replaceState(null, "", homeAddress);
 
   const saved = name => { try { return localStorage.getItem(name); } catch { return null; } };
-  const english = (language || saved("fdai-lang") || navigator.language || "").toLowerCase().startsWith("en");
+  const chosen = (() => { try { return JSON.parse(saved("fdai-console-browser-prefs") || "{}").lang; } catch { return ""; } })();
+  const english = (language || chosen || navigator.language || "").toLowerCase().startsWith("en");
   const T = (ko, en) => (english ? en : ko);
   document.documentElement.lang = english ? "en" : "ko";
   if (saved("fdai-mockup-theme") === "dark") document.documentElement.dataset.theme = "dark";
@@ -39,7 +42,7 @@
     : item === "activity" ? T("구독 활동 로그 받기", "Receive the activity log of subscriptions")
     : item === "flow" ? T("네트워크 흐름 기록 받기", "Receive network flow logs")
       : T("앱 · Key Vault · AI 서비스 기록 받기", "Receive app, Key Vault and AI service logs");
-  const HEADING = !undoing ? TITLE : kit?.undoTitle || T(`${TITLE} 되돌리기`, `Undo: ${TITLE}`);
+  const HEADING = lendTo ? T("이번 한 번만 내 권한으로 읽기", "Read once with my rights") : !undoing ? TITLE : kit?.undoTitle || T(`${TITLE} 되돌리기`, `Undo: ${TITLE}`);
   document.title = `${HEADING} · FDAI`;
   const GROUP = {
     audit: [T("관리자 기록", "Admin activity"), T("관리자 역할 부여, MFA 수단 등록, 앱 자격 증명 변경. 무료 버전에서도 받습니다.", "Admin role grants, MFA method changes, app credential changes. Works with the free edition.")],
@@ -139,7 +142,7 @@
     const verifier = secureToken();
     const state = secureToken();
     const challenge = base64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
-    sessionStorage.setItem(KEEP, JSON.stringify({ item, undo: undoing, language, verifier, state, left: [...left], workspace, ...only }));
+    sessionStorage.setItem(KEEP, JSON.stringify({ item, once: lendTo, undo: undoing, language, verifier, state, left: [...left], workspace, ...only }));
     location.assign(`${LOGIN}${plan.sign_in.tenant_id}/oauth2/v2.0/authorize?${new URLSearchParams({
       client_id: plan.sign_in.client_id, response_type: "code", response_mode: "fragment",
       redirect_uri: returnAddress(), scope: `${ARM}/user_impersonation openid profile`,
@@ -638,10 +641,28 @@
     box.querySelector(group ? `[data-group="${group}"]` : "[data-place]")?.focus();
   });
 
+  // The token goes to the page that asked, over a channel with a name that only the two know.
+  async function lend() {
+    const chat = new BroadcastChannel(`fdai-once-${lendTo}`);
+    try {
+      if (!plan.sign_in) throw new Error(T("이 콘솔에는 Microsoft 로그인 앱이 없어 본인 권한으로 읽을 수 없습니다.", "This Console has no Microsoft sign-in app, so it cannot read with your rights."));
+      if (!cameBack) { show(`<p>${T("Microsoft 로그인으로 이동합니다.", "Going to the Microsoft sign-in.")}</p>`); return await signIn(); }
+      await finishSignIn();
+      chat.postMessage({ token });
+      token = "";
+      show(note(T("채팅에서 다시 읽고 있습니다. 이 창은 닫아도 됩니다.", "The chat is reading again. You can close this window.")));
+      setTimeout(() => window.close(), 600);
+    } catch (error) {
+      chat.postMessage({ error: error.message });
+      show(note(error.message, "bad"));
+    }
+  }
+
   (async () => {
     show(`<p>${T("설정을 읽고 있습니다.", "Reading the setup.")}</p>`);
     try {
       plan = await own("");
+      if (lendTo) return await lend();
       if (!plan.workspaces.length && !kit) {
         show(note(plan.workspace_configured
           ? T("FDAI가 읽는 작업 영역을 리소스 목록에서 찾지 못했습니다. 관제 범위에 그 구독이 있는지 확인하세요.", "The workspace that FDAI reads is not in the resource list. Check that its subscription is monitored.")

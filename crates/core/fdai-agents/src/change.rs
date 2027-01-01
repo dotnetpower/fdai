@@ -9,6 +9,7 @@
 use crate::waf_gateway::{self, DEPLOY, NETWORK, SERVERS};
 use crate::waf_rules::{self, Effect, Mitigation, POLICY as WAF_POLICY};
 use crate::workload::{self, Workload, MOST_REPLICAS, PAUSED};
+use crate::app_version;
 use crate::revision::{self, REVISION, ROLLBACK};
 use crate::network_rule::{self, DELETE as DELETE_RULE, UPSERT as UPSERT_RULE};
 use crate::redundancy::Copies as Redundancy;
@@ -63,6 +64,10 @@ const TLS_ONLY: &str = "/configurations/require_secure_transport";
 const ENCRYPTION: &str = "/transparentDataEncryption/current";
 /// Nobody can turn this off again, not even Microsoft.
 const PURGE_PROTECTION: &str = "/properties/enablePurgeProtection";
+pub const RETENTION: &str = "remediate.set-retention-policy";
+/// How many days a workspace keeps its logs. Azure waits 30 days before it deletes what a shorter time
+/// no longer covers, so an undo within that time loses nothing.
+const KEPT_DAYS: &str = "/properties/retentionInDays";
 /// Where Core puts the role assignments of the subscription beside the row of an identity, because Azure
 /// keeps them as resources of their own.
 pub const ROLES_OF_THE_SUBSCRIPTION: &str = "fdaiRoleAssignments";
@@ -123,6 +128,8 @@ pub enum Change {
     RoleGrant { assignment: String },
     /// Returns a container app to one of its earlier revisions.
     Revision { to: String },
+    /// Returns an app in an AKS cluster to one of its earlier versions.
+    AppVersion { to: String },
     /// Replaces every running replica of a container app that is older than the request.
     Restart { since: i64 },
     /// Restarts a virtual machine or a web app. The resource looks the same before and after, so only
@@ -165,6 +172,8 @@ pub const EXECUTABLE_ACTIONS: &[&str] = &[
     "ops.failover-primary",
     RESTART,
     ROLLBACK,
+    app_version::ROLLBACK,
+    RETENTION,
     waf_rules::ADD,
     DEPLOY,
     "tool.run-chaos-experiment",
@@ -203,7 +212,7 @@ fn setting(
 /// Returns a stable code when the parameters are missing or not allowed.
 pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<Change>, &'static str> {
     if let Some(app) = Workload::of(resource) {
-        return in_cluster(action, app, parameters);
+        return in_cluster(action, resource, app, parameters);
     }
     if action == "remediate.tag-add" {
         return tag(parameters).map(Some);
@@ -286,6 +295,17 @@ pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<C
             }
             let workspace = diagnostics::destination(parameters)?;
             Change::Diagnostics { part, workspace, audited: diagnostics::has_audit(kind) }
+        }
+        (RETENTION, diagnostics::WORKSPACES) => {
+            // A rule names the most that it accepts, and a person the number itself.
+            let (name, wanted): (_, fn(i64) -> Value) = if parameters["max_retention_days"].is_null() {
+                ("retention_days", |days| json!(days))
+            } else {
+                ("max_retention_days", |days| json!({"most": days}))
+            };
+            let days = parameters[name].as_i64().filter(|days| (30..=730).contains(days));
+            let days = days.ok_or("retention_days_missing_or_invalid")?;
+            setting(("", "2023-09-01", Write::Patch), KEPT_DAYS, wanted(days), json!(30))
         }
         (ZONES, POSTGRES) => Change::Redundancy(Redundancy::Standby),
         (ZONES, SQL_DATABASE) => Change::Redundancy(Redundancy::Zones),
@@ -376,6 +396,8 @@ pub fn example_parameters(action: &str, resource: &str) -> Value {
             "source_address_prefix": "*", "source_port_range": "*",
             "destination_address_prefix": "*", "destination_port_range": "*"}}),
         DELETE_RULE => json!({network_rule::NAME: "x"}),
+        RETENTION => json!({"retention_days": 30}),
+        app_version::ROLLBACK => json!({REVISION: format!("{}-x", resource.rsplit('/').next().unwrap_or(""))}),
         ROLLBACK => json!({REVISION: format!("{}--x", resource.rsplit('/').next().unwrap_or(""))}),
         _ => dated(action, &json!({}), 1),
     }
@@ -392,7 +414,7 @@ fn example_role() -> Value {
 }
 
 /// What can change on an app inside a cluster. Its other settings belong to the team that deploys it.
-fn in_cluster(action: &str, app: Workload<'_>, parameters: &Value) -> Result<Option<Change>, &'static str> {
+fn in_cluster(action: &str, resource: &str, app: Workload<'_>, parameters: &Value) -> Result<Option<Change>, &'static str> {
     if app.is_protected() {
         return Ok(None);
     }
@@ -400,6 +422,10 @@ fn in_cluster(action: &str, app: Workload<'_>, parameters: &Value) -> Result<Opt
         RESTART => {
             let since = parameters[REQUESTED_AT].as_i64().filter(|at| *at > 0);
             return Ok(Some(Change::Rollout { since: since.ok_or("requested_at_missing_or_invalid")? }));
+        }
+        app_version::ROLLBACK => {
+            let to = parameters[REVISION].as_str().filter(|name| app_version::is_of(resource, name));
+            return Ok(Some(Change::AppVersion { to: to.ok_or("revision_missing_or_invalid")?.to_string() }));
         }
         "ops.scale-out" => 1,
         "ops.scale-in" => -1,
@@ -433,7 +459,8 @@ pub fn dated(action: &str, parameters: &Value, asked_at_s: i64) -> Value {
 /// judgment of the agents.
 #[must_use]
 pub fn chosen_by_person(action: &str) -> bool {
-    matches!(action, waf_rules::ADD | DEPLOY | ROLLBACK | UPSERT_RULE | DELETE_RULE | NARROW_ROLE)
+    matches!(action, waf_rules::ADD | DEPLOY | ROLLBACK | app_version::ROLLBACK | RETENTION | UPSERT_RULE | DELETE_RULE
+        | NARROW_ROLE)
 }
 
 /// The actions that a person can ask for on this resource without any further value. Experiments and
@@ -481,6 +508,7 @@ const RULE_TYPES: &[(&str, &str)] = &[
     ("kubernetes-cluster", CLUSTER),
     ("disk", DISK),
     ("managed-identity", MANAGED_IDENTITY),
+    ("log-workspace", diagnostics::WORKSPACES),
 ];
 
 /// The Azure types on which the executor can carry out this action. A tag fits every type, so the
@@ -644,6 +672,13 @@ impl Change {
     pub fn goal(&self, current: &Value) -> Result<Option<Value>, &'static str> {
         Ok(match self {
             Self::Tag { value, .. } => current.is_null().then(|| json!(value)),
+            Self::Setting { pointer: KEPT_DAYS, wanted, .. } => {
+                let now = current.as_i64().ok_or("the_resource_shows_no_retention")?;
+                match wanted["most"].as_i64() {
+                    Some(most) => (now > most).then(|| json!(most)),
+                    None => (current != wanted).then(|| wanted.clone()),
+                }
+            }
             Self::Setting { wanted, .. } => (!satisfies(current, wanted)).then(|| wanted.clone()),
             // A network security perimeter decides about public callers itself.
             Self::PublicNetwork { .. } if current["publicNetworkAccess"] != "Enabled" => None,
@@ -680,6 +715,7 @@ impl Change {
                 Some(json!({"min": next, "max": most.max(next)}))
             }
             Self::Revision { to } => revision::goal(current, to)?,
+            Self::AppVersion { .. } => app_version::goal(current)?,
             Self::Restart { .. } if current.is_null() => return Err("no_replica_is_running"),
             Self::Restart { .. } => (current != RESTARTED).then(|| json!(RESTARTED)),
             Self::Rollout { .. } if current.is_null() => return Err("no_replica_is_running"),
@@ -751,6 +787,7 @@ impl Change {
             Self::RoleGrant { .. } => role_grant::restored(before),
             Self::Copies { .. } => json!({"replicas": before["replicas"]}),
             Self::Revision { .. } => revision::restored(before),
+            Self::AppVersion { .. } => app_version::restored(before),
             _ => before.clone(),
         }
     }
@@ -855,6 +892,7 @@ impl Change {
             Self::Power { on } => String::from(if *on { "power-on" } else { "power-off" }),
             Self::Failover => String::from("failover"),
             Self::Revision { .. } => String::from("revision"),
+            Self::AppVersion { .. } => String::from("version"),
             Self::Copies { step, .. } => {
                 String::from(if *step > 0 { "replicas-up" } else { "replicas-down" })
             }
@@ -895,6 +933,7 @@ impl Change {
             Self::Replicas { .. } | Self::Copies { .. } => String::from("replica count"),
             Self::Restart { .. } | Self::Rollout { .. } => String::from("running replicas"),
             Self::Revision { .. } => String::from("the revision that serves the requests"),
+            Self::AppVersion { .. } => String::from("the version of the app"),
             Self::Reboot { machine } => String::from(if *machine { "virtual machine" } else { "web app" }),
             Self::Power { .. } => String::from("power state"),
             Self::Failover => String::from("zones"),
@@ -956,7 +995,8 @@ impl Change {
                 Some(json!(code.trim_start_matches("PowerState/")))
             }
             Self::Failover => zones(raw),
-            Self::Rollout { .. } | Self::Copies { .. } if !row["spec"].is_object() => None,
+            Self::Rollout { .. } | Self::Copies { .. } | Self::AppVersion { .. } if !row["spec"].is_object() => None,
+            Self::AppVersion { .. } => Some(app_version::seen(row)),
             Self::Rollout { since } => Some(if workload::has_rolled_out(row) {
                 workload::restart_state(row, *since)
             } else {
@@ -977,6 +1017,7 @@ impl Change {
                 None => json!("none"),
             },
             Self::Revision { to } => json!(revision::in_words(value, to)),
+            Self::AppVersion { .. } => json!(app_version::in_words(value)),
             Self::AppSize => json!(app_size::in_words(value)),
             Self::Redundancy(copies) => copies.in_words(value),
             Self::SpareDisk => json!(spare_disk::in_words(value)),
@@ -1158,7 +1199,7 @@ mod tests {
     fn every_listed_action_has_a_change_and_others_have_none() {
         let parameters = json!({
             "tag_name": "owner", "tag_value": "team", "min_tls_version": "TLS1_2",
-            "retention_days": 14, "min_retention_days": 7, "in_transit": true, "blocked_port": 22,
+            "retention_days": 30, "min_retention_days": 7, "in_transit": true, "blocked_port": 22,
             "requested_at_s": 1, "cves": ["CVE-2026-142748"], "effect": "log",
             "servers": [path(VM)], "revision": "name-1--a", "workspace": path(diagnostics::WORKSPACES),
             "assignment": "00000000-0000-0000-0000-000000000001", "rule_name": "x",
@@ -1168,13 +1209,16 @@ mod tests {
         let task = json!({
             "artifact_ref": artifact, "run_id": "run-12345678", "target_resource_ref": path(VM),
         });
+        let app = format!("{}/namespaces/shop/deployments/web", path("microsoft.containerservice/managedclusters"));
         assert!(matches!(plan(python_task::ACTION, &path(VM), &task), Ok(Some(Change::Task { .. }))));
         assert!(plan(python_task::ACTION, "another", &task).is_ok_and(|change| change.is_none()));
         assert!(plan(python_task::ACTION, &path(VM), &json!({})).is_err());
         for action in EXECUTABLE_ACTIONS.iter().filter(|action| **action != python_task::ACTION) {
-            let known = [STORAGE, VAULT, POSTGRES, VM, SCALE_SET, APP_PLAN, SQL_DATABASE, NSG, CONTAINER_APP, WAF_POLICY, NETWORK, DISK, MANAGED_IDENTITY]
+            let known = [STORAGE, VAULT, POSTGRES, VM, SCALE_SET, APP_PLAN, SQL_DATABASE, NSG, CONTAINER_APP, WAF_POLICY, NETWORK, DISK, MANAGED_IDENTITY, diagnostics::WORKSPACES]
                 .iter()
-                .any(|kind| matches!(plan(action, &path(kind), &parameters), Ok(Some(_))));
+                .any(|kind| matches!(plan(action, &path(kind), &parameters), Ok(Some(_))))
+                // The way back of a cluster is a change of an app in it.
+                || plan(action, &app, &json!({"revision": "web-5d9c7"})).is_ok_and(|change| change.is_some());
             assert!(known, "{action}");
         }
         assert_eq!(plan("remediate.rotate-secret", &path(VAULT), &parameters), Ok(None));

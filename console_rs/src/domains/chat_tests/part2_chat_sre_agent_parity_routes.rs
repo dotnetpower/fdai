@@ -1703,8 +1703,11 @@ pub(super) async fn soft_disclosure_violation_auto_annotates_without_fail_closed
         elapsed_ms: 42,
     };
     let auth = SafeAuthHeaders {
+        azure_once: None,
+        lent_by_other: false,
         authorization: None,
         local_session: None,
+        repeated: false,
     };
     run_console_secondary_grounding_guard(
         &state.upstream,

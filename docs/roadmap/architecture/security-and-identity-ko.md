@@ -1,8 +1,8 @@
 ---
 title: 보안과 아이덴티티
 translation_of: security-and-identity.md
-translation_source_sha: 8b8ecd3a2d2390eedf84b79ed93e32253151093a
-translation_revised: 2026-11-04
+translation_source_sha: d53f41396683931eae3ffbb41f27a22ad8204f75
+translation_revised: 2027-01-02
 ---
 
 # 보안과 아이덴티티
@@ -109,6 +109,11 @@ shadow와 enforce 모드 모두에서 이 작업을 보류하고, 다른 direct-
 
 - **RG-스코프, 절대 subscription-wide 아님.** 새 RG는 포크가 명시적으로 할당 IaC에 추가할
   때만 거버넌스에 들어감 - 자동 확장 없음.
+- **질문 한 번에만 쓰는 사람의 Azure 로그인**: Azure가 채팅 질문의 조회를 거절하면, 질문한 사람이 자신의 Azure Resource
+  Manager 위임 토큰을 그 질문에만 빌려줄 수 있습니다. 브라우저가 콘솔의 기존 로그인 앱으로 토큰을 받아 질문과 함께
+  헤더 하나로 보냅니다. 콘솔에 로그인한 계정과 같은 계정일 때만 받습니다. Core는 거절된 조회만 이 토큰으로 다시
+  읽고, 그 요청 동안만 메모리에 둡니다. 저장, 캐시, 로그 기록은 하지 않습니다. 변경에는 쓸 수 없으며, 변경은 기존 승인
+  경로와 실행 신원을 그대로 따릅니다.
 - **보완적 Azure Policy `deny`** 가 선언된 화이트리스트 밖의 MI 액션을 두 번째 방어선으로
   블록하여, 잘못 할당된 롤이 조용히 표면을 넓히지 못하게 함.
 - **모든 액션 화이트리스트 변경은 거버넌스 PR** with `Justification:` 및 Managed

@@ -168,6 +168,21 @@ pub(super) fn is_object_id(id: &str) -> bool {
     id.len() == 36 && id.bytes().enumerate().all(|(i, b)| if [8, 13, 18, 23].contains(&i) { b == b'-' } else { b.is_ascii_hexdigit() })
 }
 
+/// The accounts of FDAI that the installer named, with the part that uses each. Without the installer.
+pub(crate) fn own_accounts() -> BTreeMap<String, String> {
+    let named = std::env::var(ACCOUNTS_ENV).unwrap_or_default();
+    let parts = [("core", "Core"), ("console", "Console"), ("operator", "Operator"), ("agent", "Update"), ("kubelet", "AKS")];
+    named
+        .split(',')
+        .filter_map(|pair| {
+            let (part, id) = pair.split_once('=')?;
+            let (_, name) = parts.iter().find(|(known, _)| part.trim().eq_ignore_ascii_case(known))?;
+            let id = id.trim().to_ascii_lowercase();
+            is_object_id(&id).then(|| (id, name.to_string()))
+        })
+        .collect()
+}
+
 impl Installation {
     /// `None` when anything is missing or not as the installer writes it.
     fn read(accounts: &str, subscription: &str, group: &str, database_since_ms: i64) -> Option<Self> {

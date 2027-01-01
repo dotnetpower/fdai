@@ -131,6 +131,7 @@
       el("div", { id: `turn-${turnIdx}`, className: "chat-turn-agent ed-turn", "data-sse-turn": "1", "data-fx-done": "true" }, [
         buildAgentHead(makeBadge(badgeTone, srcLabel, true), askedSlot),
         proseWrap,
+        turn.session_insight ? buildMissingRightsCard(turn.session_insight, { question: turn.user_message, onQuickAsk: o.onQuickAsk }) : null,
         storedSurfaceDock,
         evidenceWrap,
         el("div", { className: "ed-record" }, [refs.el, storedInsightCard, traj.el]),
@@ -201,6 +202,7 @@
     const surfaceSlot = el("div", { className: "ed-surface-slot", "data-sse-surfaces": "", hidden: true });
     const evidenceEl = el("div", { className: "ed-evidence", "data-sse-evidence": "", hidden: true });
     const insightSlot = el("div", { className: "ed-insight-slot", hidden: true });
+    const rightsSlot = el("div", { className: "ed-insight-slot", hidden: true });
     const footEl = el("div", { className: "sse-turn-foot ed-foot", "data-sse-foot": "", hidden: true });
     /* The lookups are shown above the answer until its text starts, then with the other records below it. */
     const recordEl = el("div", { className: "ed-record" }, [insightSlot, trajWidget.el]);
@@ -225,7 +227,7 @@
         "data-live": "true",
         "aria-busy": "true",
       },
-      [buildAgentHead(badgeEl, askedSlot), refsRail.el, firstWordsEl, proseWrap, draftNote, surfaceSlot, evidenceEl, recordEl, footEl]
+      [buildAgentHead(badgeEl, askedSlot), refsRail.el, firstWordsEl, proseWrap, draftNote, rightsSlot, surfaceSlot, evidenceEl, recordEl, footEl]
     );
     transcriptEl.appendChild(agentTurn);
     if (scrollerEl) scrollerEl.scrollTop = scrollerEl.scrollHeight;
@@ -271,9 +273,11 @@
 
     const streamBuf = createSmoothStreamBuffer(proseWrap, follower, highlightCitation);
     const askedAgents = window.fdaiAgentMentions ? window.fdaiAgentMentions.inText(text) : [];
+    const askedResources = window.fdaiAgentMentions ? window.fdaiAgentMentions.resourcesIn(text) : [];
     const reqBody = {
       message: text,
       ...(askedAgents.length ? { asked_agents: askedAgents } : {}),
+      ...(askedResources.length ? { asked_resources: askedResources } : {}),
       // A conversation without a name is a new one. "active" would read the history of the last one.
       session_id: p.sessionId && p.sessionId !== "active" ? p.sessionId : `conv-${Date.now()}`,
       mode: p.mode || "operator",
@@ -488,6 +492,8 @@
       } else if (evName === "insight") {
         const card = buildSessionInsightCard(payload);
         if (card) revealWithAnswer(insightSlot, card);
+        const rights = buildMissingRightsCard(payload, { question: text, onQuickAsk: p.onQuickAsk });
+        if (rights) revealWithAnswer(rightsSlot, rights);
         if (typeof p.onEvent === "function") p.onEvent("insight", payload);
       } else if (evName === "constitutional") {
         if (typeof p.onEvent === "function") p.onEvent("constitutional", payload);
@@ -545,11 +551,13 @@
           }
         }
       }
+      const lent = takeLentSignIn(text);
       const resp = await fetch("/api/v1/chat/stream", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Accept: "text/event-stream",
+          ...(lent ? { "X-Fdai-Azure-Once": lent } : {}),
         },
         body: JSON.stringify(reqBody),
         signal: turnCtrl.signal,

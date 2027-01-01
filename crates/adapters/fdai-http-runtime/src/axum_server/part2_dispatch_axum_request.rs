@@ -167,6 +167,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
         && norm_path != "/chat/evidence-plan"
         && norm_path != "/chat/number-reading"
         && norm_path != "/chat/next-reads"
+        && norm_path != "/chat/result-change"
         && norm_path != "/chat/image-reading"
         && norm_path != "/ontology/causal/intervene"
         && norm_path != "/ontology/causal/counterfactual"
@@ -185,6 +186,8 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
             Ok(id) => id,
             Err(err) => return auth_error_response(&err),
         }
+    } else if let Some(reader) = scheduled_question_reader(eff_method, norm_path, &headers) {
+        reader
     } else {
         match state
             .authenticator
@@ -214,6 +217,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
         ("POST", "/chat/evidence-plan") => handle_evidence_plan(req.into_body()).await,
         ("POST", "/chat/next-reads") => handle_next_reads(req.into_body()).await,
         ("POST", "/chat/image-reading") => handle_image_reading(req.into_body()).await,
+        ("POST", "/chat/result-change") => handle_result_change(req.into_body()).await,
         ("POST", "/chat/number-reading") => handle_number_reading(req.into_body()).await,
         ("POST", "/chat/question-form") => {
             static ACTIVE_QF_REQUESTS: std::sync::atomic::AtomicUsize =

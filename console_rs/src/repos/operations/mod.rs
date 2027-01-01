@@ -15,7 +15,7 @@ pub use live_item::{fetch_live_item, is_live_reference};
 mod live_monitor;
 mod requested_actions;
 use requested_actions::executable_actions;
-pub use requested_actions::{judged_parameters, with_replica_count};
+pub use requested_actions::{judged_parameters, undeclared_argument, with_replica_count};
 #[cfg(test)]
 mod interventions_pg_tests;
 mod security_scoring;
@@ -78,7 +78,7 @@ mod alert_accounts;
 mod alert_works;
 pub(crate) use alert_works::{fetch_alert_works, open_works, OpenWorks};
 mod inbox;
-pub(crate) use inbox::{inbox_of, mark_read, read_inbox, read_reading, Inbox, Mark};
+pub(crate) use inbox::{check_rows, inbox_of, mark_read, read_inbox, read_reading, Inbox, Mark};
 mod alert_mute_effect;
 pub(crate) use alert_mute_effect::{fetch_alert_mute_effect, hide_alert_suggestion};
 mod alert_mutes;

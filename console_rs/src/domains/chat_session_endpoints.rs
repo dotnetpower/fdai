@@ -141,6 +141,33 @@ pub(super) async fn api_chat_health(State(state): State<AppState>, headers: Head
     secure_json_response(StatusCode::OK, envelope)
 }
 
+/// One entry for each conversation, the last used first. A regular check and another Console add turns in
+/// the database only, so the copy in memory counts only while it is not older.
+fn newest_of_each_session(in_memory: Vec<Value>, persisted: Vec<Value>) -> Vec<Value> {
+    let time = |v: &Value| v["updated_at"].as_str().unwrap_or("").to_string();
+    let mut all: Vec<Value> = in_memory.into_iter().chain(persisted).filter(|v| v["id"].as_str().is_some_and(|id| !id.is_empty())).collect();
+    all.sort_by_key(|v| std::cmp::Reverse(time(v)));
+    let mut seen = std::collections::BTreeSet::new();
+    all.retain(|v| seen.insert(v["id"].to_string()));
+    all
+}
+
+#[cfg(test)]
+mod session_list_tests {
+    use super::*;
+
+    #[test]
+    fn a_turn_that_only_the_database_has_moves_its_conversation_up() {
+        let session = |id: &str, at: &str, turns: u64| json!({"id": id, "updated_at": at, "turn_count": turns});
+        let list = newest_of_each_session(
+            vec![session("a", "2027-01-02T00:02:00Z", 5), session("check", "2027-01-02T00:01:00Z", 2)],
+            vec![session("check", "2027-01-02T00:03:00Z", 3), session("a", "2027-01-02T00:02:00Z", 4), session("", "2027-01-02T00:09:00Z", 1)],
+        );
+        let shown: Vec<_> = list.iter().map(|v| (v["id"].as_str().unwrap_or(""), v["turn_count"].as_u64().unwrap_or(0))).collect();
+        assert_eq!(shown, [("check", 3), ("a", 5)]);
+    }
+}
+
 pub(super) async fn api_chat_sessions(
     State(state): State<AppState>,
     Extension(store): Extension<SharedChatStore>,
@@ -156,22 +183,9 @@ pub(super) async fn api_chat_sessions(
         if db_payload.get("measurement_status").and_then(Value::as_str) == Some("measured") {
             let mut stored_vals = list_stored_session_values(&store, filter_norm, &q_norm, &viewer).await;
             if filter_norm != "incidents" && filter_norm != "unread" && filter_norm != "starred" {
-                let mut seen: std::collections::BTreeSet<String> = stored_vals
-                    .iter()
-                    .filter_map(|v| v.get("id").and_then(Value::as_str).map(String::from))
-                    .collect();
-                for mut p in list_persisted_chat_sessions(&state.db, &viewer, &q_norm).await {
-                    redact_session_summary_title(&mut p);
-                    let pid = p
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    if pid.is_empty() || !seen.insert(pid) {
-                        continue;
-                    }
-                    stored_vals.push(p);
-                }
+                let mut persisted = list_persisted_chat_sessions(&state.db, &viewer, &q_norm).await;
+                persisted.iter_mut().for_each(redact_session_summary_title);
+                stored_vals = newest_of_each_session(stored_vals, persisted);
             }
             if let Some(obj) = db_payload.as_object_mut() {
                 if !stored_vals.is_empty() {

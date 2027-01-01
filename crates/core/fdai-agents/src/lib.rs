@@ -8,6 +8,8 @@
 //! source for the agent contract.
 
 pub mod app_size;
+pub mod app_version;
+pub mod arguments;
 pub mod change;
 pub mod cost;
 pub mod detect;
@@ -17,6 +19,7 @@ pub mod learn;
 pub mod network_rule;
 pub mod objective;
 pub mod open_port;
+pub mod outlook;
 pub mod permission;
 pub mod diagnostics;
 pub mod proof;

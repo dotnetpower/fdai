@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: ops.scale-in
-version: 1.1.0
+version: 1.2.0
 operation: scale
 interfaces:
 - ControlPlane
@@ -42,9 +42,6 @@ ceiling_by_tier:
 argument_schema:
   type: object
   additionalProperties: false
-  required:
-  - target_resource_ref
-  - reason
   properties:
     target_resource_ref:
       type: string
@@ -98,7 +95,7 @@ prod_downgrade:
 live_probe_ref: vm_traffic_last_5m
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:ops.scale-in@1.1.0
-  content_hash: sha256:b971c5a09ec0241a3e83bd2f533b0a5d92c87f09b5398ce6d9f24334fd9bc219
+  resolved_ref: action-type:ops.scale-in@1.2.0
+  content_hash: sha256:e4ab847000f3f75b63a85f12c8b0bde941056c7c39653841f4d08ab53db89ea8
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

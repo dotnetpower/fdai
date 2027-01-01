@@ -212,7 +212,9 @@ async fn read_workspaces(workspaces: &[String], token: &str, asked: &LinesReques
     let body = json!({ "query": asked.query(), "timespan": format!("{}/{}", asked.from, asked.to), "workspaces": more }).to_string();
     let url = format!("{LOG_ANALYTICS_BASE_URL}/v1/workspaces/{first}/query");
     let _turn = QUERIES.acquire().await.ok()?;
-    let answer = http_json_request(Method::POST, &url, token, Some(body)).await.ok()?;
+    let asking = http_json_request(Method::POST, &url, token, Some(body));
+    // A refusal for several does not say which one is meant. Each is asked alone after that.
+    let answer = if more.is_empty() { asking.await } else { crate::denied_reads::collect(None, asking).await.0 }.ok()?;
     is_whole(&answer).then(|| groups_of(&answer))
 }
 
@@ -276,11 +278,17 @@ pub(crate) async fn read_for_question(what: &str, names: Vec<String>, from: Stri
 /// # Errors
 /// Says in the words of Azure what was wrong.
 pub(crate) async fn query_one(resource: &str, query: &str, from: &str, to: &str) -> Result<Value, String> {
+    let body = json!({ "query": query, "timespan": format!("{from}/{to}") }).to_string();
+    if let Some(person) = crate::denied_reads::person() {
+        // The sign-in of a person is for Azure Resource Manager, which answers the same query.
+        let version = if resource.to_ascii_lowercase().contains("/microsoft.insights/components/") { "2018-04-20" } else { "2017-10-01" };
+        let url = format!("{}{resource}/query?api-version={version}", super::ARM_BASE_URL);
+        return http_json_request(Method::POST, &url, &person, Some(body)).await;
+    }
     static STATE: std::sync::OnceLock<AzureLogObserverState> = std::sync::OnceLock::new();
     let state = STATE.get_or_init(AzureLogObserverState::from_env);
     let token = AzureLogObserverState::acquire_cached_token(&state.log_token_cache, LOG_ANALYTICS_SCOPE, false);
     let token = token.await.map_err(|_| String::from("Azure gave no access to the logs"))?;
-    let body = json!({ "query": query, "timespan": format!("{from}/{to}") }).to_string();
     let _turn = QUERIES.acquire().await.map_err(|_| String::from("the logs are closed"))?;
     http_json_request(Method::POST, &format!("{LOG_ANALYTICS_BASE_URL}/v1{resource}/query"), &token, Some(body)).await
 }

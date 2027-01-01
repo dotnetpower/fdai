@@ -991,6 +991,7 @@ pub(crate) async fn http_json_request(
             tokio::time::sleep(Duration::from_secs(wait_secs)).await;
             continue;
         }
+        crate::denied_reads::note(status.as_u16(), url, &bytes, bearer_token);
         let preview = innermost_message(&bytes).unwrap_or_else(|| String::from_utf8_lossy(&bytes).into_owned());
         let short: String = preview.chars().take(240).collect();
         return Err(format!("http {}: {short}", status.as_u16()));

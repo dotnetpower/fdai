@@ -25,6 +25,11 @@ fn messages_of_one_check_are_one_line_and_one_that_ended_is_left_out() {
     assert_eq!(read, [("Open to the internet: x", 1, 5, 1), ("Open 22 on b", 2, 60, 0), ("Back", 1, 31, 1)]);
     assert_eq!(rows[1].shown["title"]["ko"], "b의 22 포트 열림");
     assert_eq!(rows[1].shown["items"].as_array().map(Vec::len), Some(2));
+    assert!(rows[1].shown["items"][0]["fix"].is_null());
+
+    let mut lost = message("observer", "own-right:p:1", "high", "FDAI lost a role in Azure: Reader", 5, 5);
+    lost["recommended_action"] = json!("give_own_right_back");
+    assert_eq!(message_rows(&[lost])[0].shown["items"][0]["fix"], "access");
 }
 
 #[test]
@@ -62,16 +67,16 @@ fn only_what_was_shown_counts_as_read() {
         counts: json!({}),
     };
     let told = |reading: &Reading| -> Vec<(u64, u64)> {
-        let shown = inbox_of(&inbox, reading);
+        let shown = inbox_of(&inbox, &[], reading);
         shown["rows"].as_array().into_iter().flatten().map(|row| (row["unread"].as_u64().unwrap_or(9), row["count"].as_u64().unwrap_or(9))).collect()
     };
     assert_eq!(told(&reading), [(1, 2), (1, 1), (1, 1), (0, 1)]);
     // Everything that this list held is read now. The old message leaves, and the open alerts stay.
-    let until: BTreeMap<String, i64> = serde_json::from_value(inbox_of(&inbox, &reading)["until"].clone()).expect("times");
+    let until: BTreeMap<String, i64> = serde_json::from_value(inbox_of(&inbox, &[], &reading)["until"].clone()).expect("times");
     reading.add(&until, &[]);
     assert_eq!(told(&reading), [(0, 2), (0, 1), (0, 1)]);
     assert!(reading.marks.is_empty(), "the time says it all");
-    assert_eq!(inbox_of(&inbox, &reading)["unread"], 0);
+    assert_eq!(inbox_of(&inbox, &[], &reading)["unread"], 0);
 }
 
 #[test]
@@ -126,11 +131,11 @@ async fn the_inbox_lists_what_nobody_muted_and_each_person_reads_alone() {
         let rows = shown["rows"].as_array().into_iter().flatten();
         rows.map(|row| (row["kind"].as_str().unwrap_or("").to_string(), row["unread"].as_u64().unwrap_or(9), row["count"].as_u64().unwrap_or(9))).collect()
     };
-    let shown = inbox_of(&inbox, &read_reading(&db, "ann").await.expect("nothing read"));
+    let shown = inbox_of(&inbox, &[], &read_reading(&db, "ann").await.expect("nothing read"));
     let mark: Mark = serde_json::from_value(shown["rows"][0]["mark"].clone()).expect("mark");
     mark_read(&db, "ann", &BTreeMap::new(), &[mark]).await.expect("saved");
-    let after = inbox_of(&inbox, &read_reading(&db, "ann").await.expect("reading"));
-    let other = inbox_of(&inbox, &read_reading(&db, "bob").await.expect("reading"));
+    let after = inbox_of(&inbox, &[], &read_reading(&db, "ann").await.expect("reading"));
+    let other = inbox_of(&inbox, &[], &read_reading(&db, "bob").await.expect("reading"));
     let left = db.query_single_readonly(&format!("SELECT count(*) FROM state_kv WHERE key LIKE '{PREFIX}%'")).await.map(|read| cell_i64(&read.rows[0], 0));
     graph.remove().await;
 
@@ -149,4 +154,33 @@ async fn the_inbox_lists_what_nobody_muted_and_each_person_reads_alone() {
 /// The key of a row names no account.
 fn mark_is_clean(shown: &Value) -> bool {
     shown["rows"].as_array().into_iter().flatten().all(|row| !row["mark"].to_string().contains("ann"))
+}
+
+#[test]
+fn the_own_checks_stand_below_the_alerts_and_say_what_changed() {
+    use crate::repos::chat::regular_checks::Run;
+    let now = alert_mutes::now();
+    let check = |id: char, name: &str| Check { id: id.to_string().repeat(32), name: name.to_string(), ..Check::default() };
+    let run = |at, status: &str, summary: &str, told| Run { ended_at: at, status: status.to_string(), summary: summary.to_string(), told, ..Run::default() };
+    let checks = [
+        (check('a', "Morning"), Progress { runs: vec![run(now, "same", "no", false), run(now - 60, "changed", "two more", true)], ..Progress::default() }),
+        (check('b', "Certificates"), Progress { paused: String::from("unseen"), paused_at: now - 5, ..Progress::default() }),
+        (check('c', "Quiet"), Progress { runs: vec![run(now, "same", "no", false)], ..Progress::default() }),
+    ];
+    let own = check_rows(&checks);
+    let alert = Row { key: String::from("work:1"), kind: "work", news: vec![(now - 900, now - 900)], rank: 1, shown: json!({}) };
+    let shown = inbox_of(&Inbox { rows: vec![alert], counts: json!({}) }, &own, &Reading::default());
+    let rows = shown["rows"].as_array().expect("rows");
+    assert_eq!((rows.len(), &shown["unread"]), (3, &json!(3)), "a check without news has no line");
+    assert_eq!((&rows[0]["kind"], &rows[1]["title"]["ko"], &rows[2]["body"]["en"]), (&json!("work"), &json!("Certificates"), &json!("two more")));
+    assert!(rows[1]["body"]["ko"].as_str().is_some_and(|why| why.starts_with("60일")), "{}", rows[1]);
+    assert_eq!(rows[2]["href"], format!("/chat/sessions/check-{}", "a".repeat(32)));
+
+    let mut reading = Reading::default();
+    let until: BTreeMap<String, i64> = serde_json::from_value(shown["until"].clone()).expect("times");
+    assert!(until.contains_key("check"));
+    let mark: Mark = serde_json::from_value(rows[2]["mark"].clone()).expect("mark");
+    assert!(mark.is_valid());
+    reading.add(&until, &[mark]);
+    assert_eq!(inbox_of(&Inbox::default(), &own, &reading)["unread"], 0);
 }

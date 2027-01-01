@@ -437,19 +437,29 @@ async function noState(browser, origin) {
 /** The stored list has the same numbers as Core, so it still says what each action does. */
 async function storedState(browser, origin) {
   const row = (action_type_name, extra) => ({ action_type_name, current_mode: "shadow", ready: false, executable: true, sample_count: 12, agreed_count: 9, accuracy: 0.75, shadow_days: 3, min_shadow_samples: 50, min_accuracy: 0.95, min_shadow_days: 14, ...extra });
-  const fx = { down: "core_unreachable", stored: { measurement_state: "measured", data: { rows: [row(TLS), row("ops.start-vm", { current_mode: "enforce" })], audit_history: [] } } };
+  const fx = { down: "core_unreachable", stored: { measurement_state: "measured", data: { rows: [row(TLS), row("ops.start-vm", { current_mode: "enforce" }),
+    row("governance.retire-rule", { executable: false, outlook: { plan: "elsewhere", screen: "/governance/rules", ko: "스위치로 끕니다.", en: "Turned off with a switch." } }),
+    row("remediate.rotate-secret", { executable: false, outlook: { plan: "planned", screen: "", ko: "절차가 먼저 필요합니다.", en: "It needs a procedure first." } })], audit_history: [] } } };
   const p = await open(browser, origin, fx, { query: `?item=${TLS}` });
   await says(p, "#fdaiDrawerTitle", "HTTPS와 TLS 보안 연결만 허용");
   check("a link opens its details without Core", /12건 \/ 최소 50건/.test(await p.innerText("#fdaiDrawerPanel")), await p.innerText("#fdaiDrawerPanel"));
   check("without Core the details say why nothing can be changed", (await p.innerText("#promoModeNote")).includes("바꿀 수 없습니다") && (await p.locator("#promoModeBtn").count()) === 0);
   await p.click("#fdaiDrawerClose");
   const states = await p.locator("[data-promo-id]").evaluateAll((all) => all.map((n) => n.dataset.promoState).join());
-  check("the stored state is shown", states === "on,watch", states);
+  check("the stored state is shown", states === "on,watch,unsupported,unsupported", states);
+  check("an action that FDAI does not perform says what happens to it", /절차가 먼저 필요합니다[\s\S]*예정/.test(await p.innerText('[data-promo-id="remediate.rotate-secret"]')), await p.innerText("#govPromoList"));
+  await p.locator("#govPromoFilters button", { hasText: "FDAI가 실행하지 않음" }).click();
+  check("the filter shows what FDAI does not perform", (await p.locator("[data-promo-id]").count()) === 2);
+  await p.click('[data-promo-id="governance.retire-rule"]');
+  check("its details lead to the screen that does it", /스위치로 끕니다[\s\S]*운영 규칙 열기/.test(await p.innerText("#fdaiDrawerPanel"))
+    && (await p.locator('#fdaiDrawerPanel a[href*="/governance/rules"]').count()) === 1, await p.innerText("#fdaiDrawerPanel"));
+  await p.click("#fdaiDrawerClose");
+  await p.locator("#govPromoFilters button").first().click();
   check("the list says that it is a record and offers a retry", /저장된 기록[\s\S]*다시/.test(await p.innerText("#govPromoNotice")), await p.innerText("#govPromoNotice"));
   fx.state = controls();
   await p.locator("#govPromoNotice button").click();
   await p.waitForSelector("#actStopBtn");
-  check("the retry removes the notice", (await p.innerText("#govPromoNotice")) === "" && (await p.locator("[data-promo-id]").count()) === 4);
+  check("the retry removes the notice", (await p.innerText("#govPromoNotice")) === "" && (await p.locator("[data-promo-id]").count()) === 6);
   await close(p, "stored state");
 }
 

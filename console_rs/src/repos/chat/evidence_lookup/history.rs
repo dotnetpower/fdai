@@ -4,6 +4,7 @@
 //! What happened over time: changes, metrics, log errors and health.
 
 use super::*;
+use crate::repos::governance::setting_history::fetch_setting_history;
 
 fn target_condition(column: &str, found: &[Target], lookup: &EvidenceLookup) -> String {
     let mut out = String::new();
@@ -224,6 +225,18 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
     }
     result.lines.extend(two_kinds_of_changes(act_total, change_total));
     let touched = &read[5].rows;
+    // The parts of a resource, such as the peerings of a network, count as changed resources of their own,
+    // so the resources that the question named come first.
+    let compared: Vec<String> = if found.is_empty() {
+        touched.iter().map(|r| cell_str(r, 0)).collect()
+    } else {
+        found.iter().map(|target| target.id.clone()).collect()
+    };
+    if compared.len() <= MAX_COMPARED_RESOURCES {
+        for resource in &compared {
+            result.lines.extend(values_before_and_after(db, resource).await);
+        }
+    }
     if read[4].rows.len() > 1 {
         let n = |r: &[Option<String>], i: usize| cell_i64(r, i).unwrap_or(0);
         result.change_buckets = read[4]
@@ -370,6 +383,50 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
         result.identifier(&caller);
     }
     result
+}
+
+const MAX_COMPARED_RESOURCES: usize = 3;
+const MAX_COMPARED_CHANGES: usize = 15;
+
+/// The old and the new values of the changed settings. Azure names only the changed property, so "what
+/// was it before" was answered with "not known" although the complete reads hold both values.
+async fn values_before_and_after(db: &DbHandle, resource: &str) -> Vec<String> {
+    let read = fetch_setting_history(db, resource, MAX_COMPARED_CHANGES).await;
+    let Ok(history) = read else {
+        return vec![format!("Values before and after the changes of {} could not be read.", short_target(resource))];
+    };
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let items = list(&history["items"]);
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let text = |value: &Value| match value {
+        Value::Null => String::from("(not set)"),
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    let time = |value: &Value| format_iso_utc_to_kst(value.as_str().unwrap_or_default());
+    let mut lines = vec![format!(
+        "Values before and after, {}: {} changes of settings since {}, newest first{}. The time is when FDAI read the new value, up to some minutes after the change.",
+        short_target(resource),
+        history["total"],
+        time(&history["kept_since"]),
+        if history["total"].as_u64() > Some(items.len() as u64) { format!(", only the first {} are listed", items.len()) } else { String::new() }
+    )];
+    for item in &items {
+        let values: Vec<String> = list(&item["values"])
+            .iter()
+            .take(8)
+            .map(|v| match v["part"].as_str() {
+                Some(what) => format!("{} {what}", v["path"].as_str().unwrap_or_default()),
+                None => format!("{} from {} to {}", v["path"].as_str().unwrap_or_default(), text(&v["from"]), text(&v["to"])),
+            })
+            .collect();
+        let more = item["count"].as_u64().unwrap_or(0).saturating_sub(values.len() as u64);
+        let more = if more > 0 { format!("; and {more} more values") } else { String::new() };
+        lines.push(format!("  - {} | {}{more}", time(&item["seen_at"]), values.join("; ")));
+    }
+    lines
 }
 
 /// The total of the changes adds two sources that can both know the same change. Without this line, answers
@@ -573,6 +630,7 @@ pub(super) async fn metrics(db: &DbHandle, lookup: &EvidenceLookup, ahead: bool)
                 resource: short_target(&id),
                 metric: metric.clone(),
                 points: own.into_iter().map(|(t, v, _)| (t, v)).collect(),
+                ..LookupSeries::default()
             });
         }
     }

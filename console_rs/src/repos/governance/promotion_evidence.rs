@@ -29,6 +29,7 @@ pub(super) fn gate_row(evidence: &Evidence) -> Value {
         "current_mode": evidence.mode(),
         "ready": evidence.is_ready(),
         "executable": evidence.is_executable(),
+        "outlook": fdai_agents::outlook::of(&evidence.action_type),
         "sample_count": evidence.decided,
         "agreed_count": evidence.agreed,
         "accuracy": evidence.accuracy(),

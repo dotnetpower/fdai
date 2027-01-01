@@ -19,6 +19,7 @@ use std::sync::LazyLock;
 
 const SETTING: &str = "FDAI_CONSOLE_TEAMS_TAB";
 const START_PAGE: &str = "/teams";
+const KOREAN_FILE: &str = "ko.json";
 
 /// The addresses that Microsoft documents for a tab in Teams, and no other Microsoft 365 app.
 pub(crate) const TEAMS_HOSTS: &str = " https://teams.microsoft.com https://*.teams.microsoft.com https://*.cloud.microsoft";
@@ -97,24 +98,41 @@ fn manifest(host: &str) -> Value {
     json!({
         "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.19/MicrosoftTeams.schema.json",
         "manifestVersion": "1.19",
-        "version": "1.0.0",
+        // Teams takes a changed file for the same app only with a higher version.
+        "version": "1.1.0",
         "id": app_id(host),
         "developer": { "name": "FDAI", "websiteUrl": home, "privacyUrl": home, "termsOfUseUrl": home },
         "name": { "short": "FDAI", "full": "FDAI operations chat" },
         "description": {
-            "short": "클라우드 운영 상태를 묻고 답을 받습니다.",
-            "full": "FDAI 콘솔의 채팅을 Teams 안에서 엽니다. 회사 Microsoft 계정으로 로그인합니다."
+            "short": "Ask about your cloud operations and get answers.",
+            "full": "Opens the chat of the FDAI Console inside Teams. Sign in with your Microsoft work account."
+        },
+        "localizationInfo": {
+            "defaultLanguageTag": "en",
+            "additionalLanguages": [{ "languageTag": "ko", "file": KOREAN_FILE }]
         },
         "icons": { "color": "color.png", "outline": "outline.png" },
         "accentColor": "#2B7FE0",
         "staticTabs": [{
             "entityId": "fdai-chat",
-            "name": "채팅",
+            "name": "Chat",
             "contentUrl": format!("{home}{START_PAGE}"),
             "websiteUrl": format!("{home}/chat"),
             "scopes": ["personal"]
         }],
         "validDomains": [host]
+    })
+}
+
+/// The words of the app for people who use Teams in Korean.
+fn korean_words() -> Value {
+    json!({
+        "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.19/MicrosoftTeams.Localization.schema.json",
+        "name.short": "FDAI",
+        "name.full": "FDAI 운영 채팅",
+        "description.short": "클라우드 운영 상태를 묻고 답을 받습니다.",
+        "description.full": "FDAI 콘솔의 채팅을 Teams 안에서 엽니다. 회사 Microsoft 계정으로 로그인합니다.",
+        "staticTabs[0].name": "채팅"
     })
 }
 
@@ -129,7 +147,13 @@ async fn app_file(headers: HeaderMap) -> Response {
             .into_response();
     };
     let text = manifest(&host).to_string();
-    let files = [("manifest.json", text.as_bytes()), ("color.png", COLOR_ICON), ("outline.png", OUTLINE_ICON)];
+    let korean = korean_words().to_string();
+    let files = [
+        ("manifest.json", text.as_bytes()),
+        (KOREAN_FILE, korean.as_bytes()),
+        ("color.png", COLOR_ICON),
+        ("outline.png", OUTLINE_ICON),
+    ];
     (
         [
             (header::CONTENT_TYPE, "application/zip"),
@@ -141,7 +165,7 @@ async fn app_file(headers: HeaderMap) -> Response {
         .into_response()
 }
 
-/// A ZIP file without compression. It holds three small files, so 32-bit sizes are enough.
+/// A ZIP file without compression. It holds a few small files, so 32-bit sizes are enough.
 #[allow(clippy::cast_possible_truncation)]
 fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     let (mut out, mut index) = (Vec::new(), Vec::new());
@@ -208,6 +232,8 @@ mod tests {
 
         let app = manifest("console.example.com");
         assert_eq!(app["staticTabs"][0]["contentUrl"], "https://console.example.com/teams");
+        assert_eq!(app["localizationInfo"]["additionalLanguages"][0]["file"], KOREAN_FILE);
+        assert_eq!(korean_words()["staticTabs[0].name"], "채팅");
         assert_eq!(app["validDomains"], json!(["console.example.com"]));
         assert_eq!(app["id"], manifest("console.example.com")["id"]);
         assert_ne!(app["id"], manifest("other.example.com")["id"]);

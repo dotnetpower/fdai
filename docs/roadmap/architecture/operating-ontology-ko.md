@@ -1,8 +1,8 @@
 ---
 title: FDAI 운영 온톨로지
 translation_of: operating-ontology.md
-translation_source_sha: ad0fc2daee1340ea65a425fe53401243c2a5adfb
-translation_revised: 2026-11-30
+translation_source_sha: 9c5b253fb80663194f528294862b2f9aa33280f5
+translation_revised: 2027-01-02
 ---
 # FDAI 운영 온톨로지
 
@@ -237,6 +237,10 @@ Saga, 재생 소비자가 같은 사실을 참조하게 하는 변경할 수 없
 | `expects` | ActionOption -> ExpectedEffect | 실행 전 predicted 효과입니다. |
 | `executed_as` | ActionOption -> ActionRun | 선택된 옵션의 통제된 실행입니다. |
 | `resulted_in` | ActionRun -> ObservedOutcome | 독립적인 효과 종결입니다. |
+| `action_applies_to_type` | ActionType -> ResourceType | FDAI가 이 액션으로 바꿀 수 있는 리소스 종류입니다. |
+| `action_run_of_type` | ActionRun -> ActionType | 요청된 액션입니다. |
+| `action_run_targets_resource` | ActionRun -> Resource | 인벤토리에 남아 있는 동안 실행의 대상 리소스입니다. |
+| `approval_decides_action_run` | Approval -> ActionRun | 승인을 물은 실행입니다. |
 | `change_targets_resource` | 변경 -> Resource | 변경이 직접 대상으로 하는 managed 리소스입니다. |
 | `case_evaluates_change` | DecisionCase -> 변경 | 변경 개정 번호를 평가하는 변경할 수 없는 결정 맥락입니다. |
 | `change_instantiates_process` | 변경 -> 프로세스 | Multi-step 변경을 기록하는 영속 작업 흐름 저널입니다. |
@@ -458,6 +462,23 @@ ObjectType 선언이 없는 버스 계약이고, `DecisionCase`는 버스 토픽
 graph, catalog, condition, authority, audit 및 유효 구간을 보존합니다. 이 필드는 온톨로지 소유자를
 추가하지 않고 항상 `execution_authority=false`를 전달합니다. 빈칸을 채우기 위한 `lifecycle`
 추가는 지원되지 않습니다.
+
+### 지금 저장되는 것
+
+`config/ontology-type-usage.json`은 모든 ObjectType에 대해 프로그램이 그래프 객체로 저장하는지, 별도
+테이블에 보관하는지, 전혀 쓰지 않는지를 적고 저장되는 LinkType도 적습니다. 테스트가 이 목록을 선언 및
+프로그램과 비교하므로 새 타입이 목록에서 빠질 수 없습니다. 온톨로지 화면은 이 목록으로 개념에 기록이
+없는 까닭을 알려 줍니다.
+
+- **실행, 승인, 결과:** Muninn이 에이전트 이벤트 로그와 독립 관측에서 `ActionRun`, `Approval`,
+  `ObservedOutcome` 객체와 링크로 옮깁니다. 사본을 추가하고 갱신할 뿐 판단하지 않습니다. 판단 기준은 원래
+  기록이며 객체는 권한을 주지 않습니다.
+- **선언과 비교:** 하루에 한 번, 그리고 업데이트 뒤에 Muninn이 저장된 객체와 링크를 타입과 비교하고 차이를
+  기록합니다. 예전 릴리스가 쓴 객체일 수 있으므로 거부하거나 바꾸거나 지우지 않습니다.
+- **설정 변경 이력:** 인벤토리는 변경을 찾을 때마다 리소스 전체를 보관합니다. 변경 전과 후의 값은 이 읽기
+  사이의 차이이므로 이력을 위한 저장 공간이 따로 필요 없습니다. 비밀 값을 뜻하는 필드의 값은 표시하지 않습니다.
+
+### 생명주기가 없는 타입
 
 기계 판독 가능한 `rule-catalog/vocabulary/object-type-lifecycle-classification.yaml`
 레지스트리가 lifecycle 없는 타입의 진실의 원천입니다. 카탈로그 적재는 해당 ObjectType이 정확히

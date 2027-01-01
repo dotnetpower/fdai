@@ -92,7 +92,7 @@ fn register_clean_panel_routes(mut router: Router<AppState>) -> Router<AppState>
                         }
                         if is_onboarding {
                             let dest = if remaining.is_empty() {
-                                "/settings/scope".to_string()
+                                "/settings/scope?tab=setup".to_string()
                             } else {
                                 format!("/settings/scope?{}", remaining.join("&"))
                             };
@@ -155,8 +155,8 @@ fn register_clean_panel_routes(mut router: Router<AppState>) -> Router<AppState>
         ("/dashboard-v2", "/overview/resources"),
         ("/operations/provision", "/settings/provision"),
         ("/provision", "/settings/provision"),
-        ("/operations/onboarding", "/settings/scope"),
-        ("/onboarding", "/settings/scope"),
+        ("/operations/onboarding", "/settings/scope?tab=setup"),
+        ("/onboarding", "/settings/scope?tab=setup"),
         (
             "/operations/conversation-delivery",
             "/settings/integrations?tab=delivery",

@@ -1,10 +1,10 @@
 schema_version: 1.0.0
 name: ops.rollback-kubernetes-rollout
-version: 1.0.0
+version: 1.1.0
 operation: revert
 interfaces:
 - ControlPlane
-rollback_contract: scripted
+rollback_contract: snapshot_restore
 irreversible: false
 default_mode: shadow
 promotion_gate:
@@ -23,9 +23,10 @@ stop_conditions:
 blast_radius:
   computation: static_enum
   static_bucket: resource
-description: Restore one exact Kubernetes Deployment to reviewed digest-pinned container images.
-  The action requires current human approval in production and independent business-effect
-  verification after the Kubernetes API accepts the patch.
+description: Return one app in an AKS cluster to an earlier version that a person names and that
+  Kubernetes still keeps. Kubernetes replaces the copies step by step and stops an old one only when a
+  new one is ready. A rollback writes back the version that ran before. An app that Flux or Argo CD
+  deploys stays as it is, because the tool would take the change back.
 category: ops
 trigger_kind:
   kind: both
@@ -44,74 +45,20 @@ argument_schema:
   type: object
   additionalProperties: false
   required:
-  - target_resource_ref
-  - reason
-  - target_platform
-  - cluster_ref
-  - target_kind
-  - namespace
-  - resource_name
-  - target_uid
-  - resource_version
-  - container_images
+  - revision
   properties:
-    target_resource_ref:
+    revision:
       type: string
-      minLength: 1
-      x-fdai-audit-safe: true
-    reason:
-      type: string
-      minLength: 10
-      maxLength: 200
-      x-fdai-audit-safe: true
-    target_platform:
-      type: string
-      const: kubernetes
-      x-fdai-audit-safe: true
-    cluster_ref:
-      type: string
-      minLength: 1
-      maxLength: 1024
-      x-fdai-audit-safe: true
-    target_kind:
-      type: string
-      const: Deployment
-      x-fdai-audit-safe: true
-    namespace:
-      type: string
-      minLength: 1
+      minLength: 3
       maxLength: 253
-      x-fdai-audit-safe: true
-    resource_name:
-      type: string
-      minLength: 1
-      maxLength: 253
-      x-fdai-audit-safe: true
-    target_uid:
-      type: string
-      minLength: 1
-      maxLength: 128
-      x-fdai-audit-safe: true
-    resource_version:
-      type: string
-      minLength: 1
-      maxLength: 256
-      x-fdai-audit-safe: true
-    container_images:
-      type: object
-      minProperties: 1
-      maxProperties: 32
-      additionalProperties:
-        type: string
-        minLength: 1
-        maxLength: 512
+      pattern: "^[a-z0-9.-]+-[a-z0-9]+$"
       x-fdai-audit-safe: true
 prod_downgrade:
   mode: enforce_hil
   detection_ref: risk-classification/env-detector
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:ops.rollback-kubernetes-rollout@1.0.0
-  content_hash: sha256:9a5672d53fa72e5adcbd5ffceff2703453cf14c9e1b578693b0b4311381ce9ad
+  resolved_ref: action-type:ops.rollback-kubernetes-rollout@1.1.0
+  content_hash: sha256:21536f91a90a93709788282237d332d6fe63ef2b4382fad8381c8e8e1f57343e
   license: MIT
-  retrieved_at: "2026-09-17T00:00:00Z"
+  retrieved_at: "2027-01-02T00:00:00Z"

@@ -515,6 +515,17 @@ Best for: configuration changes, IaC patches, catalog updates, governance change
   touches its own rights, and never leaves a subscription without another owner.
 - **Purge protection** - `remediate.enable-purge-protection` has no undo, because Azure does not allow
   one. The approval request says so.
+- **Earlier version of an AKS app** - `ops.rollback-kubernetes-rollout` returns one Deployment to a version that
+  a person names and that Kubernetes still keeps. It records the images and a fingerprint, never the settings.
+  The Executor refuses a paused rollout, a version that is gone, and an app that Flux or Argo CD deploys, because
+  that tool would change it back. The undo returns the version from before.
+- **Retention of logs** - `remediate.set-retention-policy` changes the interactive retention of a Log Analytics
+  workspace between 30 and 730 days. A rule only shortens it, and only a person can name a longer time. After a
+  shorter time is set, Azure waits 30 days before it removes data, so an undo in that time loses nothing.
+- **Actions without an executor** - `crates/core/fdai-agents/src/action_outlook.json` says for each other
+  ActionType whether it is planned and what it needs first, whether another screen does the work, whether a
+  person does it, or whether it is no longer needed. A test fails when an ActionType has neither an executor
+  nor an entry. The automation review screen and the support list show the same text. The entry grants nothing.
 - **Long-running operation lock** - an ARM `202` keeps the target's Blob lease in the private
   operation record. Executor status polling renews the lease, then records terminal status with
   ETag compare-and-swap before releasing it. Unknown status URL query fields are rejected.

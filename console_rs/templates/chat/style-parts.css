@@ -175,6 +175,7 @@
       [data-parts] .cd-stage-header .cd-status-inline > span:not(.cs-dot) { display: none; }
       [data-parts] .cd-scope-pill { display: inline-flex; order: 9; flex: 1 1 60%; justify-content: flex-start; max-width: none; min-height: 44px; padding: 0 10px; }
       [data-parts] .cd-scope-reset-btn { order: 10; min-height: 44px; }
+      [data-parts] #cdTeamsLanguage { order: 11; min-height: 44px; }
       [data-parts] #cdFocusModeBtn { display: none; }
       [data-parts] .cd-transcript { padding: 14px 14px 12px; }
       [data-parts] .cd-composer-dock { padding: 6px 10px 10px; }
@@ -183,8 +184,8 @@
       [data-parts] :is(.cd-filter-pill, .cd-insp-tab, .cd-preset-tab, .cd-preset-chip, .chat-ghost-select, .cs-action-menu-item) { min-height: 44px; }
       [data-parts] .cd-composer-shell .chat-pill-bar { flex-wrap: nowrap; align-items: flex-end; }
       /* The word gives its place to the title; the button keeps its name for screen readers. */
-      [data-parts] .cd-save-menu > button { width: 40px; min-height: 44px; padding: 0; border-color: transparent; background: none; box-shadow: none; font-size: 0; }
-      [data-parts] .cd-save-menu > button::before { content: "\22EF"; font-size: var(--fp-text-title); }
+      [data-parts] .cd-save-menu > #cdSaveMenuBtn { width: 40px; min-height: 44px; padding: 0; border-color: transparent; background: none; box-shadow: none; font-size: 0 !important; }
+      [data-parts] .cd-save-menu > #cdSaveMenuBtn::before { content: "\22EF"; font-size: var(--fp-text-title); }
     }
     [data-parts] .cd-transcript { scrollbar-gutter: stable both-edges; }
     [data-parts] .cd-insp-item-btn > .cs-act-ico,

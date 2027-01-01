@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: tool.run-chaos-experiment
-version: 1.0.0
+version: 1.1.0
 operation: create
 interfaces:
 - IdempotentByKey
@@ -41,9 +41,6 @@ ceiling_by_tier:
 argument_schema:
   type: object
   additionalProperties: false
-  required:
-  - scenario_id
-  - targets
   properties:
     scenario_id:
       type: string
@@ -59,7 +56,7 @@ argument_schema:
         minLength: 1
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:tool.run-chaos-experiment@1.0.0
-  content_hash: sha256:f66b0fdfbcaf1978bbf7bf94363dad7ff8f0d7d43909d32208e10133faf94f20
+  resolved_ref: action-type:tool.run-chaos-experiment@1.1.0
+  content_hash: sha256:89ae4e23083ab8e0bf1b22e7bdc5aa8bbdbf6e68af9fd11d213a69535354a1a2
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

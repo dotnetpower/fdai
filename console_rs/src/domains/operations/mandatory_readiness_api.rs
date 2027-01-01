@@ -85,7 +85,7 @@ impl CoreServiceTokens {
         }
     }
 
-    pub(crate) fn headers(&self) -> [(&str, &str); 2] {
+    pub(crate) fn headers(&self) -> [(&'static str, &str); 2] {
         [
             ("x-fdai-internal-token", self.internal.as_deref().unwrap_or_default().trim()),
             ("x-fdai-operator-token", self.operator.as_deref().unwrap_or_default().trim()),

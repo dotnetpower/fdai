@@ -36,6 +36,18 @@ const RECORDS_CHARS_WITH_AZURE: usize = 60_000;
 const RECORDS_CHARS_WITH_DOCUMENT: usize = 34_000;
 pub(super) const DOCUMENT_CHARS: usize = 28_000;
 
+/// What the card under the answer shows about missing rights.
+#[derive(Clone, Debug, Default)]
+pub(super) struct AccessNeeds {
+    /// One entry for each role and place, as the card shows it.
+    pub(super) missing: Vec<Value>,
+    /// Reads that were made with the sign-in that the person lent to this question.
+    pub(super) as_person: usize,
+    /// Azure refused the person as well.
+    pub(super) person_lacks: bool,
+    pub(super) lent_by_other: bool,
+}
+
 /// The plan of one question with what was read for it.
 pub(super) struct PlannedEvidence {
     pub(super) plan: EvidencePlan,
@@ -51,6 +63,8 @@ pub(super) struct PlannedEvidence {
     /// What a look into Azure left open, and the reads that Azure refused.
     pub(super) gaps: Vec<String>,
     pub(super) failed_reads: Vec<String>,
+    /// Rights that were missing while Azure was read for this question.
+    pub(super) access: AccessNeeds,
     /// What the answer has to say, worked out when the look ended.
     pub(super) points: Vec<String>,
     /// The points that pass the check of an answer. They stand in for it when the model writes none.
@@ -59,6 +73,8 @@ pub(super) struct PlannedEvidence {
     pub(super) screens: String,
     /// The subscription or resource group that the records and the look into Azure hold.
     pub(super) scope: chat_scope::AppliedScope,
+    /// The plan as the model wrote it, for a question that is asked again.
+    pub(super) asked_plan: Option<Value>,
 }
 
 /// A greeting, thanks or a test needs no record. Everything else is for the model to read.
@@ -104,20 +120,13 @@ pub(super) async fn post_to_operator(
     deadline: Duration,
 ) -> Option<Value> {
     let url = format!("{}{path}", upstream.base_url().trim_end_matches('/'));
-    let authorization = match &auth.authorization {
-        Some(a) => Some(a.clone()),
-        None => upstream.resolve_effective_auth(None).await,
-    };
     let mut builder = Request::builder()
         .method(Method::POST)
         .uri(url.parse::<Uri>().ok()?)
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::ACCEPT, "application/json");
-    if let Some(a) = &authorization {
-        builder = builder.header(header::AUTHORIZATION, a.as_str());
-    }
-    if let Some(session) = &auth.local_session {
-        builder = builder.header("x-fdai-local-session", session.as_str());
+    for (name, value) in auth.to_operator(upstream).await {
+        builder = builder.header(name, value);
     }
     let request = builder.body(Full::new(Bytes::from(payload.to_string()))).ok()?;
     let bytes = tokio::time::timeout(deadline, async {
@@ -159,11 +168,21 @@ async fn fetch_plan(
         notes: Vec::new(),
         gaps: Vec::new(),
         failed_reads: Vec::new(),
+        access: AccessNeeds::default(),
         points: Vec::new(),
         sound_points: Vec::new(),
         screens: String::new(),
         scope: chat_scope::AppliedScope::default(),
+        asked_plan: v.get("plan").cloned(),
     })
+}
+
+/// The plan of the last time, for a question that is asked again. The same records are read then, so a
+/// difference comes from them. A plan that no longer fits the lists is made again.
+fn plan_again(asked: &Value, catalog: &EvidencePlanCatalog) -> Option<PlannedEvidence> {
+    let plan = parse_evidence_plan(&asked.to_string(), catalog)?;
+    let fits = !plan.lookups.is_empty() && plan.lookups.iter().all(|lookup| lookup.unmatched.is_empty());
+    fits.then(|| PlannedEvidence { plan, asked_plan: Some(asked.clone()), ..PlannedEvidence::unread() })
 }
 
 /// The plan when no model read the question: only what the question names exactly. It guesses no intent
@@ -342,8 +361,15 @@ pub(super) async fn plan_and_read(
     progress: Option<&tokio::sync::mpsc::Sender<Event>>,
 ) -> Option<PlannedEvidence> {
     let catalog = evidence_plan_catalog(&state.db).await?;
-    let (turns, screen) = (recent_turns(history), screen_of(req));
-    let plan = || fetch_plan(&state.upstream, auth, &req.raw_prompt, &turns, &screen, &catalog);
+    let picked = asked_resources::known(state, &req.asked_resources, &catalog).await;
+    let (turns, screen) = (recent_turns(history), screen_of(req) + &asked_resources::for_plan(&picked));
+    let plan = || async {
+        let again = req.plan_again.as_ref().and_then(|asked| plan_again(asked, &catalog));
+        match again {
+            Some(planned) => Some(planned),
+            None => fetch_plan(&state.upstream, auth, &req.raw_prompt, &turns, &screen, &catalog).await,
+        }
+    };
     let (mut found, mut outside) = tokio::join!(plan(), outside_tools::connected(state, req, history));
     // The plan knows no outside tools, so it finds nothing to read for a question about one.
     if found.as_ref().is_none_or(|planned| reads_nothing(&planned.plan) && !outside.is_named()) {
@@ -386,6 +412,7 @@ pub(super) async fn plan_and_read(
     if req.screen_text.is_item() {
         read_changes_of_item(&mut planned.plan);
     }
+    asked_resources::keep_to(&mut planned.plan, &picked);
     change_judgment::judge_every_order(&mut planned.plan);
     let firewall_order = waf_orders::claim(&mut planned.plan, &req.raw_prompt);
     waf_orders::bind_numbers(&mut planned.plan, &req.raw_prompt);
@@ -798,10 +825,12 @@ impl PlannedEvidence {
             notes: Vec::new(),
             gaps: Vec::new(),
             failed_reads: Vec::new(),
+            access: AccessNeeds::default(),
             points: Vec::new(),
             sound_points: Vec::new(),
             screens: String::new(),
             scope: chat_scope::AppliedScope::default(),
+            asked_plan: None,
         }
     }
 
@@ -1498,10 +1527,12 @@ mod tests {
             notes: Vec::new(),
             gaps: Vec::new(),
             failed_reads: Vec::new(),
+            access: AccessNeeds::default(),
             points: Vec::new(),
             sound_points: Vec::new(),
             screens: String::new(),
             scope: chat_scope::AppliedScope::default(),
+            asked_plan: None,
         }
     }
 

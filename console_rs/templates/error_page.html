@@ -55,7 +55,8 @@
       },
     };
     const saved = (key) => { try { return localStorage.getItem(key); } catch (_) { return null; } };
-    const lang = ["ko", "en"].find((l) => l === saved("fdai_v1_lang")) || ((navigator.language || "ko").toLowerCase().startsWith("en") ? "en" : "ko");
+    const chosen = (() => { try { return JSON.parse(saved("fdai-console-browser-prefs") || "{}").lang; } catch (_) { return null; } })() || saved("fdai_v1_lang");
+    const lang = ["ko", "en"].find((l) => l === chosen) || ((navigator.language || "ko").toLowerCase().startsWith("en") ? "en" : "ko");
     const theme = saved("fdai_v1_theme");
     const root = document.documentElement;
     if (theme === "light" || (theme !== "dark" && matchMedia("(prefers-color-scheme: light)").matches)) root.dataset.theme = "light";

@@ -824,7 +824,7 @@ fn extract_jwt_claim(bearer: &str, key: &str) -> Option<String> {
 
 /// Extracts the signed-in principal object id (`oid`) from an ARM JWT payload without spawning
 /// an additional `az ad signed-in-user show` subprocess.
-pub(super) fn extract_jwt_oid(bearer: &str) -> Option<String> {
+pub(crate) fn extract_jwt_oid(bearer: &str) -> Option<String> {
     extract_jwt_claim(bearer, "oid")
 }
 

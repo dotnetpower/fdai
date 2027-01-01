@@ -1013,6 +1013,26 @@ pub(super) fn redteam_rt_chat_24_axes_adversarial_hardening_invariants() {
     );
 }
 
+#[test]
+fn only_the_person_who_asks_can_lend_an_azure_sign_in() {
+    use base64::Engine;
+    let token = |oid: &str| format!("h.{}.s", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json!({ "oid": oid }).to_string()));
+    let (ann, bob) = ("00000000-0000-0000-0000-0000000000a1", "00000000-0000-0000-0000-0000000000b1");
+    let asked = |bearer: Option<&str>, lent: &str| {
+        let mut headers = HeaderMap::new();
+        if let Some(bearer) = bearer {
+            headers.insert("authorization", HeaderValue::from_str(&format!("Bearer {}", token(bearer))).unwrap());
+        }
+        headers.insert("x-fdai-azure-once", HeaderValue::from_str(&token(lent)).unwrap());
+        let auth = extract_safe_auth_headers(&headers);
+        assert!(!format!("{auth:?}").contains(&token(lent)) || bearer == Some(lent));
+        (auth.azure_once.is_some(), auth.lent_by_other)
+    };
+    assert_eq!(asked(Some(ann), ann), (true, false));
+    assert_eq!(asked(Some(ann), bob), (false, true));
+    assert_eq!(asked(None, ann), (false, true));
+}
+
 #[tokio::test]
 pub(super) async fn redteam_rt_chat2_24_axes_adversarial_hardening_invariants() {
     // RT-CHAT2-01 & RT-CHAT2-03: CSRF cross-site and mismatched Origin MUST be blocked on all write endpoints

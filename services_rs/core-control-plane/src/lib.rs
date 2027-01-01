@@ -30,6 +30,7 @@ pub mod azure_log_observer;
 pub mod azure_log_observer_telemetry;
 pub mod gpu_driver_telemetry_sync;
 pub(crate) mod cost_collection;
+pub(crate) mod denied_reads;
 pub(crate) mod cost_spike;
 pub mod observation_campaign_collectors;
 mod observation_campaign_capacity;

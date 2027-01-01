@@ -63,7 +63,7 @@ pub use fdai_adapter_cloud::{
     KeylessAzureAdapter,
 };
 pub use auth::{AuthError, AuthMode, EntraJwtConfig, LocalAzureCliProfile, OperatorAuthenticator, OperatorPrincipal, OperatorPrincipalKind, OperatorRole, VerifiedHubPrincipal, VerifiedOperatorIdentity, APPROVAL_ROLES, CONTRIBUTOR_ROLES, OWNER_ROLES, READER_ROLES};
-pub use axum_server::{build_axum_router, build_axum_router_with_routes, build_axum_router_with_routes_and_guard, build_axum_router_with_store, build_axum_router_with_store_and_infra, format_utc_rfc3339, format_utc_rfc3339_now, is_scheduled_report, SCHEDULED_REPORT, serve_axum_http, serve_axum_http_with_routes, serve_axum_http_with_routes_and_guard, RouteGuard, ServerRuntimeConfig};
+pub use axum_server::{build_axum_router, build_axum_router_with_routes, build_axum_router_with_routes_and_guard, build_axum_router_with_store, build_axum_router_with_store_and_infra, format_utc_rfc3339, format_utc_rfc3339_now, is_scheduled_report, SCHEDULED_QUESTION, SCHEDULED_REPORT, serve_axum_http, serve_axum_http_with_routes, serve_axum_http_with_routes_and_guard, RouteGuard, ServerRuntimeConfig};
 pub use hub_security::{check_metrics_bearer, check_trusted_host, constant_time_eq_str, enforce_hub_remote_auth, log_structured_hub_event, resolve_or_generate_correlation_id, HostCheckOutcome, HubPgLedger, HubRemotePolicy, HubStorageMetrics, PgAuditArchiveRow, PgCasOutcome};
 pub use live_infra::LiveInfraHandle;
 pub use local_ocr::{

@@ -25,7 +25,8 @@ only in this browser. Settings for AI answers are saved in your account and foll
 4. Save, then check under **Collection readiness** that the items say **Collecting**.
 
 Saving a scope grants no Azure access and changes no resource. The screen lists missing permissions
-separately. For every step, see [Set the monitoring scope](../guides/set-monitoring-scope.md).
+separately. When FDAI loses a role that it had, the bell at the top tells you, and **Open the missing permissions** leads
+to the place where you can give it back. For every step, see [Set the monitoring scope](../guides/set-monitoring-scope.md).
 
 ## Connect the rest: Get FDAI ready
 
@@ -87,7 +88,8 @@ depend on a person's sign-in. It needs the approval of a Microsoft 365 administr
 
 On the **Outside tools** tab an Owner can connect a tool server that speaks the Model Context Protocol (MCP), such as GitHub. The chat then reads from it when a question needs it. This is optional: FDAI works the same without it.
 
-1. Select **GitHub** or **Another tool server**, and enter the address and a token that may only read. For GitHub, a button opens the GitHub form for a new token with read permissions already chosen.
+1. Select **Microsoft Learn** to let the chat look up the public Azure documentation. It needs no token, and this one click connects it. Then the steps below are done for you.
+   Otherwise select **GitHub** or **Another tool server**, and enter the address and a token that may only read. For GitHub, a button opens the GitHub form for a new token with read permissions already chosen.
 2. Select **Save and check**. FDAI reads the list of tools and nothing else.
 3. Pick the tools you want, and turn the connection on. It stays off until you do.
 
@@ -99,7 +101,7 @@ Before you turn a connection on, know this:
 - **What is sent**: names of resources and repositories, periods, and a few search words. IP addresses, mail addresses, subscription IDs, logs, and secrets are never sent. The answer shows what was sent.
 - **What is recorded**: each call goes to the audit log with the person, the tool, and the values sent.
 
-For GitHub, the firewall must allow `api.githubcopilot.com`.
+For GitHub, the firewall must allow `api.githubcopilot.com`. For Microsoft Learn it must allow `learn.microsoft.com`.
 
 ## Choose the AI models
 

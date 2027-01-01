@@ -43,7 +43,7 @@ pub fn canonical_panel_path(panel_id: &str) -> String {
         "github" | "gitlab" | "azure-devops" => format!("/governance/repositories?repo_service={panel_id}"),
         "scheduled-continuations" => "/operations/workflow-apps".to_string(),
         "provision" => "/settings/provision".to_string(),
-        "onboarding" => "/settings/scope".to_string(),
+        "onboarding" => "/settings/scope?tab=setup".to_string(),
         "conversation-delivery" => "/settings/integrations?tab=delivery".to_string(),
         "pantheon" | "handover" | "agent-activity" | "skills" | "capabilities" => {
             format!("/agents/{panel_id}")

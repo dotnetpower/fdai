@@ -300,6 +300,7 @@ pub(super) async fn costs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
             metric: format!("cost ({currency})"),
             points: read[2].rows.iter().filter(|r| cell_str(r, 1) == currency)
                 .filter_map(|r| Some((cell_str(r, 0), cell_str(r, 2).parse().ok()?))).collect(),
+            ..LookupSeries::default()
         });
     }
     if result.settings_unheld {

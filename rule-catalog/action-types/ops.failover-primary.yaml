@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: ops.failover-primary
-version: 1.0.0
+version: 1.1.0
 operation: failover
 interfaces:
 - ControlPlane
@@ -43,10 +43,6 @@ ceiling_by_tier:
 argument_schema:
   type: object
   additionalProperties: false
-  required:
-  - target_resource_ref
-  - target_region
-  - reason
   properties:
     target_resource_ref:
       type: string
@@ -66,7 +62,7 @@ prod_downgrade:
   detection_ref: risk-classification/env-detector
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:ops.failover-primary@1.0.0
-  content_hash: sha256:f71b7135a95575da3b75c6987946a42941338f60c403b31f64abe2fc8b7661cc
+  resolved_ref: action-type:ops.failover-primary@1.1.0
+  content_hash: sha256:cba9ee5a5b4b999163710b41d154e0cd1cdfa87fa1edffbf1a1d458882898fd5
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

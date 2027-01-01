@@ -29,7 +29,7 @@
     .act-card .mm-list > li:first-child { padding-top: 4px; border-top: 0; }
     .act-stop, .act-mode { display: grid; gap: 10px; }
     .act-desc { margin: 0 0 10px; color: var(--cs-text-soft); }
-    .gc-act { display: grid; grid-template-columns: 16px minmax(0, 1fr) 190px 110px; align-items: center; gap: 4px 14px; width: 100%; padding: 9px 8px; border: 0; border-top: 1px solid var(--cs-hairline-soft); background: none; color: var(--cs-text); font: inherit; text-align: left; cursor: pointer; }
+    .gc-act { display: grid; grid-template-columns: 16px minmax(0, 1fr) 190px minmax(110px, max-content); align-items: center; gap: 4px 14px; width: 100%; padding: 9px 8px; border: 0; border-top: 1px solid var(--cs-hairline-soft); background: none; color: var(--cs-text); font: inherit; text-align: left; cursor: pointer; }
     .gc-act:first-child { border-top: 0; }
     .gc-act:hover { background: var(--cs-hover-tint); }
     .gc-act:focus-visible { outline: 2px solid var(--sig-live); outline-offset: -2px; }

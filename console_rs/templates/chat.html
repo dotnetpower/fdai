@@ -14,6 +14,7 @@
   <style>
 /* @include: chat/style.css */
 /* @include: chat/style-parts.css */
+/* @include: chat/style-checks.css */
   </style>
   <style data-fdai-block="fdai-top-level-panels">
 /* <fdai-top-level-panels> Close affordance and 390px header wrap for top-level drawers and modals. */
@@ -62,6 +63,7 @@
                   <button type="button" class="cs-btn cs-btn-accent cd-new-chat-btn" id="cdNewChatBtn" data-action-surface="none">+ 새 대화</button>
                   <button type="button" class="cd-rail-overlay-close cd-left-close-mobile" id="cdCloseLeftOverlayBtn" data-action-surface="none" aria-label="대화 목록 닫기" data-ut-title="대화 목록 닫기" data-ut-body="대화 목록을 닫고 대화로 돌아갑니다.">×</button>
                 </div>
+                <button type="button" class="rc-open" id="cdChecksBtn" data-action-surface="none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8.5" r="5.5"/><path d="M8 5.5v3l2 1.5M3 2.5 1.5 4M13 2.5 14.5 4"/></svg><span>정기 점검</span><small></small></button>
                 <div class="cd-rail-controls">
                   <input type="search" class="cs-input cd-rail-search" id="cdSessionSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="대화 검색 (⌘K)" aria-label="대화 검색">
                   <div class="cd-filter-pills" id="cdFilterPills" role="group" aria-label="세션 분류 필터">
@@ -92,6 +94,18 @@
 
               <!-- Center Pane: Live Conversation & High-Speed Streaming -->
               <div class="cd-stage">
+                <section class="rc-view" id="cdChecks" data-parts aria-labelledby="cdChecksTitle" hidden>
+                  <div class="rc-body">
+                    <header class="rc-title">
+                      <h1 id="cdChecksTitle" tabindex="-1">정기 점검</h1>
+                      <button type="button" class="cs-btn" id="cdChecksBack" data-action-surface="none">대화로 돌아가기</button>
+                    </header>
+                    <p class="rc-lead">정한 시각마다 질문을 다시 실행해 한 대화에 모으고 알림함으로 알립니다. 조회만 합니다.</p>
+                    <div class="rc-starters" id="cdChecksStarters" role="group" aria-label="새 점검"></div>
+                    <p class="rc-note" id="cdChecksNote" role="status" hidden></p>
+                    <div class="rc-list" id="cdChecksList"></div>
+                  </div>
+                </section>
                 <header class="cd-stage-header">
                   <div class="cd-stage-header-left">
                     <button type="button" class="cd-icon-toggle is-icon-only" id="cdToggleLeftBtn" data-action-surface="sidebar" aria-pressed="true" aria-label="대화 목록 접기/펼치기" data-ut-title="대화 목록" data-ut-body="대화 목록을 접거나 펼칩니다.">
@@ -282,6 +296,7 @@
                           <button type="button" class="chat-pill-icon-btn" id="cdAttachBtn" data-action-surface="modal" aria-label="참고 파일 첨부" data-ut-title="파일 첨부" data-ut-body="질문에 함께 참고할 로컬 파일을 첨부합니다."><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 7.5L7.8 12.7a3 3 0 01-4.3-4.3l5.5-5.5a2 2 0 012.9 2.9l-5.5 5.4a1 1 0 01-1.4-1.4l4.9-4.9"/></svg></button>
                           <button type="button" class="chat-pill-icon-btn" id="cdSlashBtn" data-action-surface="menu" aria-label="빠른 명령어 열기" data-ut-title="빠른 명령어" data-ut-body="/risks, /approvals, /ontology, /trace 빠른 명령어 목록을 엽니다.">/</button>
                           <button type="button" class="chat-pill-icon-btn" data-agent-mention-for="cdInput" data-action-surface="menu" aria-label="에이전트에게 질문" data-ut-title="에이전트에게 질문" data-ut-body="@를 입력해도 됩니다. 고른 에이전트가 남긴 기록으로 답합니다.">@</button>
+                          <button type="button" class="chat-pill-icon-btn" data-agent-mention-for="cdInput" data-mark="#" data-action-surface="menu" aria-label="리소스 고르기" data-ut-title="리소스 고르기" data-ut-body="#를 입력해도 됩니다. 이름이 같은 리소스가 여러 개여도 고른 리소스로 답합니다.">#</button>
                           <button type="button" class="chat-pill-icon-btn" id="cdPresetToggleBtn" data-action-surface="none" aria-label="추천 질문" aria-expanded="false" aria-controls="cdPresetDock" data-ut-title="추천 질문" data-ut-body="분류별 추천 질문을 엽니다."><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 13.5h4M6.3 11.5c0-1.4-2-2.2-2-4.6a3.7 3.7 0 017.4 0c0 2.4-2 3.2-2 4.6z"/></svg></button>
                           <select class="chat-ghost-select" id="cdModeSelect" aria-label="답변 방식" data-ut-title="답변 방식" data-ut-body="단일 요약은 핵심만 정리합니다. 다중 관점 토론은 탐지, 연결 관계, 정책 관점을 함께 비교합니다.">
                             <option value="operator">단일 요약</option>
@@ -486,6 +501,7 @@
 /* @include: chat/scripts/01-chat-api.js */
 /* @include: chat/scripts/02-render-inspector-context.js */
 /* @include: chat/scripts/03-refresh-health-and-context.js */
+/* @include: chat/scripts/04-regular-checks.js */
   </script>
 </body>
 </html>

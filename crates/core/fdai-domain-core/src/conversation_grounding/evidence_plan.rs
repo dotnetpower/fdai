@@ -281,10 +281,10 @@ pub fn build_evidence_plan_prompts(
          - schedule_check: an order to repeat a check or notify later. remember: an order to keep a fact for later. forget: an order to delete such a kept fact. support_request: an order to open an Azure support case.\n\
          For an order, still add the lookups that show the target. For change_resource also add permission with act.\n\n\
          order: only for an order, from the words of the operator and <history>. Never invent a detail.\n\
-         - change_resource: action, the one value of action_types that does exactly what is asked. To restart anything is ops.restart-service, and neither a start nor a stop. One replica or instance more is ops.scale-out, one fewer is ops.scale-in. To bring an app back to an earlier revision, version or deployment is ops.rollback-container-app: FDAI itself reads which revisions exist, so never ask for one. To add, change or delete one rule of a network security group is ops.upsert-network-rule or ops.delete-network-rule. To delete a disk that nothing uses is remediate.remove-orphan-resource, a smaller size is remediate.right-size, a standby or more zones for a database is remediate.enable-zone-redundancy. FDAI itself checks whether the action fits the type of the resource, so name it also when you are not sure of the type. Leave it out only when no value does what is asked, and never take a similar one. Without a fitting action it still is change_resource, and act is change. When the words show that the target is an app, a deployment or pods inside a Kubernetes cluster (AKS), add app: its name, or namespace/name when the namespace is named. The records hold no such app, so the resource lookup then has the name of the cluster, or the type of the clusters when none is named, and never the name of the app. When a total of replicas is named, such as 5 replicas, add count.\n\
+         - change_resource: action, the one value of action_types that does exactly what is asked. To restart anything is ops.restart-service, and neither a start nor a stop. One replica or instance more is ops.scale-out, one fewer is ops.scale-in. To bring an app back to an earlier revision, version or deployment is ops.rollback-container-app, or ops.rollback-kubernetes-rollout when the words show that it runs in a Kubernetes cluster: FDAI itself reads which revisions exist, so never ask for one. To add, change or delete one rule of a network security group is ops.upsert-network-rule or ops.delete-network-rule. To delete a disk that nothing uses is remediate.remove-orphan-resource, a smaller size is remediate.right-size, how many days a Log Analytics workspace keeps its logs is remediate.set-retention-policy, a standby or more zones for a database is remediate.enable-zone-redundancy. FDAI itself checks whether the action fits the type of the resource, so name it also when you are not sure of the type. Leave it out only when no value does what is asked, and never take a similar one. Without a fitting action it still is change_resource, and act is change. When the words show that the target is an app, a deployment or pods inside a Kubernetes cluster (AKS), add app: its name, or namespace/name when the namespace is named. The records hold no such app, so the resource lookup then has the name of the cluster, or the type of the clusters when none is named, and never the name of the app. When a total of replicas is named, such as 5 replicas, add count.\n\
          - To protect web servers against a vulnerability with a web application firewall is remediate.add-waf-rule, or ops.deploy-waf-gateway when the operator asks for a new application gateway. Either way add the lookup mitigation. FDAI itself looks whether a gateway is there and which of the two fits.\n\
          - open_incident: title, note (what is known, with names and numbers from <history>) and severity: critical, high, medium or low. Sev1 is critical, Sev2 high, Sev3 medium.\n\
-         - schedule_check: cadence daily, weekly or monthly, and at HH:MM in Korean time.\n\
+         - schedule_check: cadence hourly, daily, weekdays, weekly or monthly, at HH:MM in Korean time, title, the topic in a few words, and note, the question to ask each time, complete by itself and without the time of the repetition.\n\
          - remember: title, the name or topic in a few words, and note, the fact as one sentence.\n\
          - send_report and support_request: title.\n\n\
          reading: at most 15 words in the language of the question: what is asked, of what, for which period.\n\
@@ -563,7 +563,7 @@ pub fn parse_evidence_plan(raw: &str, catalog: &EvidencePlanCatalog) -> Option<E
         title: field("title", 160),
         note: field("note", 600),
         severity: one_of(field("severity", 12).to_ascii_lowercase(), &["critical", "high", "medium", "low"]),
-        cadence: one_of(field("cadence", 12).to_ascii_lowercase(), &["daily", "weekly", "monthly"]),
+        cadence: one_of(field("cadence", 12).to_ascii_lowercase(), &["hourly", "daily", "weekdays", "weekly", "monthly"]),
         at: Some(field("at", 5))
             .filter(|at| !calendar_field(&format!("2026-01-01T{at}")).is_empty())
             .unwrap_or_default(),
@@ -833,7 +833,7 @@ mod tests {
         let types = vec![String::from("ops.rollback-container-app")];
         let plan = parse_evidence_plan(back, &EvidencePlanCatalog { action_types: types, ..catalog() }).expect("plan");
         assert_eq!((plan.order.app.as_str(), plan.lookups[0].names.clone()), ("", vec![String::from("ca-web")]));
-        let at = r#"{"intent":"schedule_check","order":{"cadence":"daily","at":"09:00"}}"#;
+        let at = r#"{"intent":"schedule_check","order":{"cadence":"weekdays","at":"09:00"}}"#;
         assert_eq!(parse_evidence_plan(at, &catalog()).expect("plan").order.at, "09:00");
     }
 

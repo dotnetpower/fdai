@@ -89,6 +89,10 @@ pub(crate) async fn forward_json_within(
     if let Some(auth) = incoming_headers.get(header::AUTHORIZATION) {
         req_builder = req_builder.header(header::AUTHORIZATION, auth);
     }
+    // Only the chat sets it, for the one request to Core that reads Azure.
+    if let Some(lent) = incoming_headers.get("x-fdai-azure-once").filter(|value| value.is_sensitive()) {
+        req_builder = req_builder.header("x-fdai-azure-once", lent);
+    }
     if let Ok(tok) = std::env::var("FDAI_INTERNAL_SERVICE_TOKEN") {
         let t = tok.trim();
         if !t.is_empty() {

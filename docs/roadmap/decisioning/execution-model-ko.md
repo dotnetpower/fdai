@@ -1,7 +1,7 @@
 ---
 title: Execution 모델
 translation_of: execution-model.md
-translation_source_sha: a71793b452e86ff981b0ff1895a63a1018b95adb
+translation_source_sha: a443a28bec1c30f1399c55006d571cf235d90fe9
 translation_revised: 2027-01-02
 ---
 
@@ -502,6 +502,17 @@ Best for: 구성 변경, IaC patch, 카탈로그 업데이트, 거버넌스 변�
   구독을 만들지 않습니다.
 - **영구 삭제 방지** - Azure가 허용하지 않으므로 `remediate.enable-purge-protection`은 되돌릴 수 없습니다. 승인
   요청에 이 사실을 적습니다.
+- **AKS 앱의 이전 버전** - `ops.rollback-kubernetes-rollout`은 Deployment 하나를 사람이 고른 버전으로 되돌립니다.
+  Kubernetes가 아직 보관하는 버전만 고를 수 있습니다. 이미지와 지문만 기록하고 설정값은 기록하지 않습니다.
+  배포가 일시 중지되어 있거나, 버전이 사라졌거나, Flux나 Argo CD가 배포하는 앱이면 실행기가 거절합니다.
+  그 도구가 다시 바꾸기 때문입니다. 실행을 취소하면 바꾸기 전 버전으로 돌아갑니다.
+- **로그 보관 기간** - `remediate.set-retention-policy`는 Log Analytics 작업 영역의 대화형 보관 기간을 30일에서
+  730일 사이로 바꿉니다. 규칙은 기간을 줄이기만 하고, 더 긴 기간은 사람만 정할 수 있습니다. 기간을 줄여도 Azure는
+  30일을 기다린 뒤 데이터를 지우므로 그 안에 취소하면 잃는 데이터가 없습니다.
+- **실행기가 없는 조치** - `crates/core/fdai-agents/src/action_outlook.json`은 나머지 ActionType마다 예정인지와
+  먼저 필요한 것, 다른 화면에서 처리하는지, 사람이 직접 처리하는지, 더 이상 필요 없는지를 적습니다. 실행기도 항목도
+  없는 ActionType이 있으면 시험이 실패합니다. 자동화 적용 심사 화면과 지원 목록이 같은 내용을 보여 줍니다. 이 항목은
+  어떤 권한도 주지 않습니다.
 - **Long-running 연산 잠금** - ARM `202`는 대상 Blob 임차 기간을 비공개 연산 기록에
   유지합니다. 실행기 상태 polling이 임차 기간을 renew하고 최종 상태를 ETag
   compare-and-swap으로 기록한 후 release합니다. 알 수 없는 상태 URL 조회 필드는 차단합니다.

@@ -683,7 +683,7 @@
         ...(touches ? [
         guard(opsTx("멈추는 조건", "When it stops"), opsStopText(r.stop_condition) ? opsTx(...opsStopText(r.stop_condition)) : ""),
         guard(opsTx("되돌리는 방법", "Way back"), back ? opsTx(...back) : "", oneWay ? "sre" : "live"),
-        guard(opsTx("Azure에서 증명", "Proof on Azure"), opsTx(...changeAbility(r.proof, r.proof)), r.proof?.on ? "live" : "sre"),
+        guard(opsTx("Azure에서 증명", "Proof on Azure"), opsTx(...changeAbility(r.can_change || r.proof, r.proof)), r.proof?.on ? "live" : "sre"),
         guard(opsTx("영향 범위", "Reach"), opsImpactText(r.blast_radius) ? opsTx(...opsImpactText(r.blast_radius)) : ""),
         guard(opsTx("미리 실행해 본 결과", "Dry run"), dryRun),
         { ...guard(opsTx("대상 잠금", "Lock on the target"), ""), sub: opsTx("승인 요청에는 남기지 않는 항목입니다", "An approval request does not hold this"), check: false },

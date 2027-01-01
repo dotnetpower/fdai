@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
   /* ------------------------------------------------------------------
-     @agent in a question field: the list while typing, and the chips that show who is asked.
+     @agent and #resource in a question field: the list while typing, and the chips that show who is asked
+     and about what.
      One set of listeners on the page serves every field with [data-agent-mentions].
      "chips" shows the chosen agents above the field, "text" only completes the name.
      ------------------------------------------------------------------ */
@@ -82,6 +83,75 @@
       return AGENTS.map((a) => [rank(a), a]).filter(([r]) => r < 3).sort((x, y) => x[0] - y[0]).map(([, a]) => a);
     }
 
+    /* `#name` of a resource that was picked from the list. The text shows the name, and the ID says which one. */
+    const MAX_RESOURCES = 5;
+    const picked = [];
+    /* Where the picked names stand. Of two with one name, each place has its own. */
+    function resourceMentions(text) {
+      const out = [];
+      const names = Array.from(new Set(picked.map((r) => r.name))).sort((a, b) => b.length - a.length);
+      if (!names.length) return out;
+      const name = names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+      const places = Array.from(String(text || "").matchAll(new RegExp(`(^|[^\\p{L}\\p{N}_#&/-])#(${name})(?![a-z0-9_-]|\\.[a-z0-9])`, "giu")));
+      const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+      places.forEach((m, i) => {
+        const of = picked.filter((r) => same(r.name, m[2]));
+        const left = places.slice(i + 1).filter((other) => same(other[2], m[2])).length;
+        const start = m.index + m[1].length;
+        out.push({ item: of[Math.max(0, of.length - 1 - left)], start, end: start + 1 + m[2].length });
+      });
+      return out;
+    }
+    const resources = (text) => Array.from(new Set(resourceMentions(text).map((m) => m.item))).slice(0, MAX_RESOURCES);
+    /* For the request: the picked resources that the text still names. */
+    const resourcesIn = (text) => resources(text).map((r) => ({ id: r.id, name: r.name }));
+
+    /* The `#…` that ends at the caret. `#12` is a number of something else. */
+    function resourceToken(input) {
+      const caret = input.selectionStart;
+      if (input.getAttribute("data-agent-mentions") !== "chips" || typeof caret !== "number" || caret !== input.selectionEnd) return null;
+      const m = /(?:^|[^\p{L}\p{N}_#&/-])#([\p{L}\p{N}_.-]{0,80})$/u.exec(input.value.slice(0, caret));
+      return m && !/^\d+$/.test(m[1]) ? { start: caret - m[1].length - 1, end: caret, query: m[1].replace(/[ㄱ-ㅎㅏ-ㅣ]+$/u, "") } : null;
+    }
+
+    let asking = 0;
+    let wait = 0;
+    /* The answer of an earlier letter never replaces the one of a later letter. */
+    function findResources(input, token) {
+      const mine = ++asking;
+      window.clearTimeout(wait);
+      wait = window.setTimeout(async () => {
+        let items = [];
+        try {
+          const res = await fetch(`/api/v1/console/autocomplete?limit=8&q=${encodeURIComponent(token.query)}`, { headers: { Accept: "application/json" } });
+          items = res.ok ? (await res.json()).items || [] : [];
+        } catch (_) { /* The name stays an ordinary word. */ }
+        const now = document.activeElement === input ? resourceToken(input) : null;
+        if (mine !== asking || !now || now.start !== token.start || now.query !== token.query) return;
+        const taken = resources(input.value.slice(0, token.start) + " " + input.value.slice(token.end)).map((r) => r.id);
+        const found = taken.length >= MAX_RESOURCES ? [] : items.filter((r) => r && r.id && r.name && !taken.includes(r.id));
+        if (found.length) open(input, found.map(resourceRow), tUi("질문할 리소스", "Resource to ask about"));
+        else close();
+      }, 120);
+    }
+    const resourceRow = (r) => ({
+      id: `fdaiResourceOption-${String(r.id).replace(/[^a-z0-9]+/gi, "-")}`,
+      icon: r.icon || "/azure-icons/resource-groups.svg",
+      title: r.name,
+      role: "",
+      duty: r.rg || "",
+      word: `#${r.name}`,
+      picked: () => picked.push({ id: r.id, name: r.name, icon: r.icon, group: r.rg || "" }),
+    });
+    const agentRow = (a) => ({
+      id: `fdaiAgentOption-${a.name}`,
+      icon: icon(a.name),
+      title: a.name,
+      role: tUi(`${a.ko} · ${a.role()}`, a.role()),
+      duty: a.duty(),
+      word: `@${a.name}`,
+    });
+
     let menu = null;
     let field = null;
     let rows = [];
@@ -140,7 +210,7 @@
       menu.style.bottom = up ? `${window.innerHeight - box.top + 6}px` : "auto";
     }
 
-    function open(input, found) {
+    function open(input, found, label) {
       if (!menu) {
         menu = document.createElement("div");
         menu.id = "fdaiAgentMenu";
@@ -162,25 +232,25 @@
         if (input.dataset.ownControls !== undefined) input.setAttribute("aria-expanded", "true");
       }
       rows = found;
-      menu.setAttribute("aria-label", tUi("질문할 에이전트", "Agent to ask"));
+      menu.setAttribute("aria-label", label);
       menu.replaceChildren(...found.map((a) => {
         const row = document.createElement("div");
-        row.id = `fdaiAgentOption-${a.name}`;
-        row.className = "cmd-row agent-mention-row";
+        row.id = a.id;
+        row.className = a.role ? "cmd-row agent-mention-row" : "cmd-row agent-mention-row is-resource";
         row.setAttribute("role", "option");
         row.setAttribute("data-i18n-skip", "");
         const img = document.createElement("img");
-        img.src = icon(a.name);
+        img.src = a.icon;
         img.alt = "";
         img.className = "agent-ico";
         const name = document.createElement("strong");
-        name.textContent = a.name;
+        name.textContent = a.title;
         const role = document.createElement("span");
         role.className = "agent-mention-role";
-        role.textContent = tUi(`${a.ko} · ${a.role()}`, a.role());
+        role.textContent = a.role;
         const duty = document.createElement("span");
         duty.className = "agent-mention-duty";
-        duty.textContent = a.duty();
+        duty.textContent = a.duty;
         row.append(img, name, role, duty);
         return row;
       }));
@@ -190,7 +260,15 @@
     }
 
     function update(input) {
-      const token = document.activeElement === input ? tokenAtCaret(input) : null;
+      const isHere = document.activeElement === input;
+      const resource = isHere ? resourceToken(input) : null;
+      if (resource && resource.start !== dismissedAt) {
+        dismissedAt = -1;
+        findResources(input, resource);
+        return;
+      }
+      asking += 1;
+      const token = isHere ? tokenAtCaret(input) || resource : null;
       if (!token || token.start === dismissedAt) {
         if (!token) dismissedAt = -1;
         close();
@@ -200,17 +278,19 @@
       /* Three agents answer one question at most, and a chosen one is not offered again. */
       const others = inText(input.value.slice(0, token.start) + " " + input.value.slice(token.end));
       const found = others.length >= MAX_ASKED ? [] : matching(token.query).filter((a) => !others.includes(a.name));
-      if (found.length) open(input, found);
+      if (found.length) open(input, found.map(agentRow), tUi("질문할 에이전트", "Agent to ask"));
       else close();
     }
 
-    function pick(agent) {
+    function pick(row) {
       const input = field;
-      const token = input && tokenAtCaret(input);
+      const token = input && (tokenAtCaret(input) || resourceToken(input));
+      asking += 1;
       close();
-      if (!agent || !token) return;
+      if (!row || !token) return;
+      if (row.picked) row.picked();
       const after = input.value.slice(token.end);
-      input.setRangeText(`@${agent.name}${/^\s/.test(after) ? "" : " "}`, token.start, token.end, "end");
+      input.setRangeText(`${row.word}${/^\s/.test(after) ? "" : " "}`, token.start, token.end, "end");
       input.dispatchEvent(new Event("input", { bubbles: true }));
       input.focus();
     }
@@ -220,8 +300,11 @@
       if (input.getAttribute("data-agent-mentions") !== "chips") return;
       let bar = input.previousElementSibling;
       if (!bar || !bar.classList.contains("agent-ask-chips")) bar = null;
-      const asked = inText(input.value);
-      const key = `${document.documentElement.lang}:${asked.join()}`;
+      const asked = [
+        ...inText(input.value).map((name) => ({ id: name, name, icon: icon(name), of: () => mentions(input.value).filter((m) => m.name === name), remove: tUi(`${name}에게 묻지 않기`, `Do not ask ${name}`) })),
+        ...resources(input.value).map((r) => ({ ...r, of: () => resourceMentions(input.value).filter((m) => m.item === r), remove: tUi(`${r.name} 빼기`, `Remove ${r.name}`) })),
+      ];
+      const key = `${document.documentElement.lang}:${asked.map((one) => one.id).join()}`;
       if ((bar ? bar.dataset.key : `${document.documentElement.lang}:`) === key) return;
       if (!bar) {
         bar = document.createElement("div");
@@ -231,25 +314,26 @@
       }
       bar.dataset.key = key;
       bar.hidden = !asked.length;
-      bar.replaceChildren(...asked.map((name) => {
+      bar.replaceChildren(...asked.map((one) => {
         const chip = document.createElement("span");
         chip.className = "agent-ask-chip";
         const img = document.createElement("img");
-        img.src = icon(name);
+        img.src = one.icon || "/azure-icons/resource-groups.svg";
         img.alt = "";
         const remove = document.createElement("button");
         remove.type = "button";
         remove.textContent = "×";
-        remove.setAttribute("aria-label", tUi(`${name}에게 묻지 않기`, `Do not ask ${name}`));
+        remove.setAttribute("aria-label", one.remove);
+        if (one.group) chip.title = one.group;
         remove.addEventListener("click", () => {
-          mentions(input.value).filter((m) => m.name === name).reverse().forEach((m) => {
+          one.of().reverse().forEach((m) => {
             const space = /\s/.test(input.value[m.end] || "") ? 1 : 0;
             input.setRangeText("", m.start, m.end + space, "preserve");
           });
           input.dispatchEvent(new Event("input", { bubbles: true }));
           input.focus();
         });
-        chip.append(img, document.createTextNode(name), remove);
+        chip.append(img, document.createTextNode(one.name), remove);
         return chip;
       }));
     }
@@ -285,7 +369,7 @@
       if (picks && composing) pickWhenComposed = true;
       else if (picks) pick(rows[active]);
       else if (ev.key === "Escape") {
-        const token = tokenAtCaret(input);
+        const token = tokenAtCaret(input) || resourceToken(input);
         dismissedAt = token ? token.start : -1;
         close();
       } else select(active + (ev.key === "ArrowDown" ? 1 : -1));
@@ -296,7 +380,8 @@
       if (!input || !pickWhenComposed) return;
       pickWhenComposed = false;
       window.setTimeout(() => {
-        update(input);
+        /* The list of resources needs an answer first, so the row that is marked now is taken. */
+        if (!resourceToken(input)) update(input);
         if (isOpen()) pick(rows[active]);
       }, 0);
     });
@@ -308,7 +393,8 @@
         input.focus();
         const caret = input.selectionStart;
         const lead = caret && !/\s/.test(input.value[caret - 1]) ? " " : "";
-        if (!tokenAtCaret(input)) input.setRangeText(`${lead}@`, caret, input.selectionEnd, "end");
+        const mark = trigger.dataset.mark || "@";
+        if (!(mark === "#" ? resourceToken(input) : tokenAtCaret(input))) input.setRangeText(`${lead}${mark}`, caret, input.selectionEnd, "end");
         dismissedAt = -1;
         input.dispatchEvent(new Event("input", { bubbles: true }));
       } else if (fieldOf(ev)) {
@@ -325,5 +411,5 @@
     window.addEventListener("resize", () => { if (isOpen()) place(); });
     window.addEventListener("load", showChipsSoon);
 
-    return { inText, icon };
+    return { inText, resourcesIn, icon };
   })();

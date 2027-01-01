@@ -234,6 +234,10 @@ The initial relationship set should stay small and query-driven.
 | `expects` | ActionOption -> ExpectedEffect | Predicted effect before execution. |
 | `executed_as` | ActionOption -> ActionRun | Governed execution of the selected option. |
 | `resulted_in` | ActionRun -> ObservedOutcome | Independent effect closure. |
+| `action_applies_to_type` | ActionType -> ResourceType | Resource kinds that FDAI can change with this action. |
+| `action_run_of_type` | ActionRun -> ActionType | The action that was asked for. |
+| `action_run_targets_resource` | ActionRun -> Resource | The resource of the run, while the inventory still has it. |
+| `approval_decides_action_run` | Approval -> ActionRun | The run that the approval was asked for. |
 | `change_targets_resource` | Change -> Resource | Direct managed-resource target of the change. |
 | `case_evaluates_change` | DecisionCase -> Change | Immutable decision context that evaluates the change revision. |
 | `change_instantiates_process` | Change -> Process | Durable Workflow journal for a multi-step change. |
@@ -458,6 +462,25 @@ service projections govern `Resource`, `Signal`, `Finding`, and `Process`; and t
 Architecture review uses additive `Approval` and `Decision` `1.1.0` declarations to retain the approver, receipt, exact case, context,
 evidence, graph, catalog, conditions, authority, audit, and effective interval. These fields add no ontology owner and always carry
 `execution_authority=false`; adding `lifecycle` merely to fill the field is not supported.
+
+### What is stored today
+
+`config/ontology-type-usage.json` lists for every ObjectType whether a program stores it as an object of
+the graph, keeps it in a table of its own, or does not write it at all, and which LinkTypes are stored.
+A test compares the list with the declarations and with the programs, so a new type cannot stay unlisted.
+The ontology screen uses it to say why a concept has no record.
+
+- **Runs, approvals, and results:** Muninn copies them from the agent event log and from the independent
+  observations into `ActionRun`, `Approval`, and `ObservedOutcome` objects with their links. It adds and
+  updates copies and judges nothing. The original records decide, and the objects grant no authority.
+- **Comparison with the declaration:** once a day, and after an update, Muninn compares the stored objects
+  and links with their types and records the differences. Nothing is refused, changed, or deleted, because
+  an older release may have written the object.
+- **History of settings:** the inventory keeps the complete resource each time it finds a change. The value
+  before and after each change is the difference between these reads, so the history needs no storage of its
+  own. Values of fields that name a secret are never shown.
+
+### Lifecycle-free types
 
 The machine-readable `rule-catalog/vocabulary/object-type-lifecycle-classification.yaml` registry is the source of truth for lifecycle-free
 types. Catalog loading requires every such ObjectType to appear in exactly one category and rejects a classified type after it gains a

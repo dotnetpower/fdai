@@ -18,6 +18,7 @@
 
 use super::*;
 use super::safeguards::{self, Blocked};
+use fdai_agents::arguments;
 use fdai_agents::change::{self, APPROVAL_LASTS_S};
 use fdai_agents::judge::can_roll_back;
 use fdai_agents::learn::Outcome;
@@ -551,6 +552,10 @@ async fn prepare(tx: &mut AgentTx<'_>, mut run: Value) -> Result<Option<Value>, 
             return end(tx, run, "failed", &format!("dry_run_refused:{code}")).await.map(|()| None)
         }
     };
+    let declared = super::forseti::catalog_entry(tx, action).await?.unwrap_or(Value::Null);
+    if let Some(code) = arguments::problem(&declared["argument_schema"], &run["parameters"]) {
+        return end(tx, run, "failed", &format!("dry_run_refused:{code}")).await.map(|()| None);
+    }
     let checked = match safeguards::check(tx, action, resource).await? {
         Ok(checked) => match safeguards::undo(tx, &run, &change).await? {
             Ok(undo) => Ok((checked, undo)),

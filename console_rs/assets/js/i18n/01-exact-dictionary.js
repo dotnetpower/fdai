@@ -120,6 +120,8 @@
       "Ask about operations status, incidents, or ontology resources... (/ commands, @ agents)"],
     ["에이전트에게 질문", "Ask an agent"],
     ["@를 입력해도 됩니다. 고른 에이전트가 남긴 기록으로 답합니다.", "You can also type @. The answer uses the records of the agent that you choose."],
+    ["리소스 고르기", "Choose a resource"],
+    ["#를 입력해도 됩니다. 이름이 같은 리소스가 여러 개여도 고른 리소스로 답합니다.", "You can also type #. The answer is about the resource that you choose, also when others have the same name."],
     ["구독", "Subscription"],
     ["혼합", "Mixed"],
     ["검토 대기", "Pending Review"],

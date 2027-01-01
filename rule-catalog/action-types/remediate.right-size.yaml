@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: remediate.right-size
-version: 1.1.0
+version: 1.2.0
 operation: scale
 interfaces:
 - ControlPlane
@@ -54,9 +54,13 @@ ceiling_by_tier:
 prod_downgrade:
   mode: enforce_hil
   detection_ref: risk-classification/env-detector
+argument_schema:
+  type: object
+  additionalProperties: false
+  properties: {}
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.right-size@1.1.0
-  content_hash: sha256:677d39c3c6a5479c52c2736de9e5ce563049aef5d21b10975121b9f277f4fb5e
+  resolved_ref: action-type:remediate.right-size@1.2.0
+  content_hash: sha256:af949e04360c1684fa424b2cef4541f4a484dd5041c6f604dbc1a68e213712f6
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

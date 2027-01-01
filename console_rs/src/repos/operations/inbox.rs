@@ -13,6 +13,7 @@
 use super::alert_works::{open_works_where, OpenWorks};
 use super::*;
 use crate::{directory_search::Asked, domains::chat::question_labels::alert_category_names};
+use crate::repos::chat::regular_checks::{Check, Progress};
 use fdai_adapter_postgres::pg_quote_literal;
 use fdai_contracts::digest::sha256_hex_raw;
 use fdai_domain_core::{alert_mute::group_name, alert_words::{split_body, words_of_stored}, anti_hallucination::parse_rfc3339_epoch_secs};
@@ -35,7 +36,7 @@ const MUTED: &str = "COALESCE(value->>'notification', '') = 'muted'";
 
 /// One line. `news` holds for each thing in it when it happened and when it was told, in seconds.
 #[derive(Clone, Debug)]
-struct Row {
+pub(crate) struct Row {
     /// What stays the same when the line grows: the account, the kind, or the check.
     key: String,
     kind: &'static str,
@@ -92,7 +93,7 @@ impl Reading {
     }
 
     fn add(&mut self, all: &BTreeMap<String, i64>, marks: &[Mark]) {
-        for (kind, until) in all.iter().filter(|(kind, _)| ["work", "message", "approval"].contains(&kind.as_str())) {
+        for (kind, until) in all.iter().filter(|(kind, _)| ["work", "message", "approval", "check"].contains(&kind.as_str())) {
             let known = self.all.entry(kind.clone()).or_default();
             *known = (*known).max(*until);
         }
@@ -206,6 +207,8 @@ fn message_item(record: &Value, told: i64, last: i64) -> Value {
         "title": { "ko": title[0], "en": title[1] }, "body": { "ko": body_ko, "en": body_en },
         "next": next_ko.zip(next_en).map(|(ko, en)| json!({ "ko": ko, "en": en })),
         "target": target, "name": target.rsplit('/').next(), "severity": record["severity"], "scope": record["scope"], "at": told, "last": last,
+        // A lost role of FDAI is given back in the list of missing permissions.
+        "fix": (record["recommended_action"] == "give_own_right_back").then_some("access"),
     })
 }
 
@@ -273,6 +276,53 @@ fn approval_row(parked: &[Vec<Option<String>>], now: i64) -> Option<Row> {
     })
 }
 
+/// Why a run failed or a check was stopped, in Korean and in English.
+fn check_words(reason: &str) -> (&'static str, &'static str) {
+    match reason {
+        "finished" => ("정한 끝에 도달해 점검을 껐습니다.", "The check reached its end and is off now."),
+        "no_access" => ("만든 사람에게 FDAI를 볼 권한이 없어 점검을 껐습니다.", "The check is off, because its person may not use FDAI any more."),
+        "unseen" => ("60일 동안 FDAI를 열지 않아 점검을 껐습니다.", "The check is off, because you did not open FDAI for 60 days."),
+        "no_model" => ("AI 모델이 답하지 않아 점검하지 못했습니다.", "The check failed, because the AI model did not answer."),
+        "asks_for_a_change" => ("질문이 조회가 아니라 작업 요청으로 읽혀 점검하지 못했습니다.", "The check failed, because the question reads as a request to do something."),
+        "time_limit" => ("10분 안에 끝나지 않아 멈췄습니다.", "The check was stopped after 10 minutes."),
+        _ => ("점검하지 못했습니다.", "The check failed."),
+    }
+}
+
+/// The regular checks of one person, one line for each. The shared inbox does not hold them.
+pub(crate) fn check_rows(checks: &[(Check, Progress)]) -> Vec<Row> {
+    checks
+        .iter()
+        .filter_map(|(check, progress)| {
+            let mut news: Vec<(i64, i64)> = progress.runs.iter().filter(|run| run.told).map(|run| (0, run.ended_at)).collect();
+            let latest = progress.runs.iter().find(|run| run.told);
+            let (mut ko, mut en) = match latest {
+                Some(run) if run.status == "failed" => {
+                    let (ko, en) = check_words(&run.reason);
+                    (ko.to_string(), en.to_string())
+                }
+                Some(run) => (run.summary.clone(), run.summary.clone()),
+                None => Default::default(),
+            };
+            if !progress.paused.is_empty() {
+                let (why_ko, why_en) = check_words(&progress.paused);
+                news.push((0, progress.paused_at));
+                (ko, en) = (format!("{ko} {why_ko}").trim().to_string(), format!("{en} {why_en}").trim().to_string());
+            }
+            (!news.is_empty()).then(|| Row {
+                key: key_of("check", &check.id),
+                kind: "check",
+                news,
+                rank: 2,
+                shown: json!({
+                    "title": { "ko": check.name, "en": check.name }, "critical": 0, "body": { "ko": ko, "en": en },
+                    "href": format!("/chat/sessions/{}", check.session_id()),
+                }),
+            })
+        })
+        .collect()
+}
+
 /// Reads what the inbox holds. A failed read is an error, so nobody takes it for an empty inbox.
 pub(crate) async fn read_inbox<F, R>(db: &DbHandle, names_of: F) -> Result<Inbox, &'static str>
 where
@@ -313,17 +363,18 @@ where
 }
 
 /// The inbox as one person sees it: unread first, then the worst, then the newest.
-pub(crate) fn inbox_of(inbox: &Inbox, reading: &Reading) -> Value {
+pub(crate) fn inbox_of(inbox: &Inbox, own: &[Row], reading: &Reading) -> Value {
     let now = alert_mutes::now();
     let mut seen: Vec<(usize, &Row)> = inbox
         .rows
         .iter()
+        .chain(own)
         .map(|row| (row.news.iter().filter(|news| !reading.has_read(row, **news)).count(), row))
-        .filter(|(unread, row)| *unread > 0 || row.kind != "message" || row.told() + READ_MESSAGE_SECS > now)
+        .filter(|(unread, row)| *unread > 0 || !matches!(row.kind, "message" | "check") || row.told() + READ_MESSAGE_SECS > now)
         .collect();
     seen.sort_by_key(|(unread, row)| (*unread == 0, row.rank, std::cmp::Reverse(row.told()), row.key.clone()));
     let mut until: BTreeMap<&str, i64> = BTreeMap::new();
-    for row in &inbox.rows {
+    for row in inbox.rows.iter().chain(own) {
         let known = until.entry(row.kind).or_default();
         *known = (*known).max(row.told());
     }
@@ -335,7 +386,7 @@ pub(crate) fn inbox_of(inbox: &Inbox, reading: &Reading) -> Value {
             let mut shown = row.shown.clone();
             for (key, value) in [
                 ("kind", json!(row.kind)),
-                ("severity", json!(if row.kind == "approval" { "" } else if row.rank == 0 { "critical" } else { "high" })),
+                ("severity", json!(if matches!(row.kind, "approval" | "check") { "" } else if row.rank == 0 { "critical" } else { "high" })),
                 ("count", json!(row.news.len())),
                 ("unread", json!(unread)),
                 ("told_at", json!(row.told())),

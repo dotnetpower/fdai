@@ -47,7 +47,7 @@ fn now() -> i64 {
 }
 
 /// Unique for this server, process and moment. It is a name and not a secret: every read checks the owner.
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos());
     let turn = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -55,13 +55,14 @@ fn new_id() -> String {
 }
 
 /// The first sentence of an answer that is written in Markdown.
-fn first_line(answer: &str) -> String {
+pub(crate) fn first_line(answer: &str) -> String {
     answer
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty() && !line.starts_with(['#', '|', '`', '-', '>']))
         .unwrap_or("")
-        .replace(['*', '`'], "")
+        .replace("**", "")
+        .replace('`', "")
         .chars()
         .take(SUMMARY_CHARS)
         .collect()
@@ -200,6 +201,7 @@ mod tests {
     #[test]
     fn the_list_shows_the_first_sentence_and_not_a_heading() {
         assert_eq!(first_line("## Result\n\n| a | b |\n**It** `restarted`.\nMore"), "It restarted.");
+        assert_eq!(first_line("The source is `*`."), "The source is *.");
         assert_eq!(first_line("## Only a heading"), "");
     }
 

@@ -22,6 +22,8 @@ const RESULTS_CHARS: usize = 28_000;
 const RESULT_CHARS: usize = 7_000;
 const OLD_RESULT_CHARS: usize = 600;
 const PROPOSAL_DEADLINE: Duration = Duration::from_secs(40);
+/// The comparison of the rights of FDAI reads the database only.
+const RIGHTS_DEADLINE: Duration = Duration::from_secs(8);
 /// The verdict over all results takes longer than the choice of a read.
 const JUDGE_DEADLINE: Duration = Duration::from_secs(60);
 /// Points that are shown while the answer is written.
@@ -198,8 +200,21 @@ fn record_of(found: &Value, read_at: &str) -> LookupResult {
         total: found["total"].as_i64(),
         listed: raw.len(),
         lines,
+        series: found["series"].as_array().into_iter().flatten().map(series_of).collect(),
+        way: found["way"].clone(),
         observed_at: read_at.to_string(),
         ..LookupResult::default()
+    }
+}
+
+/// The values of one line of the chart under the answer.
+fn series_of(one: &Value) -> crate::repos::chat::LookupSeries {
+    crate::repos::chat::LookupSeries {
+        resource: text(one, "resource").to_string(),
+        metric: text(one, "metric").to_string(),
+        unit: text(one, "unit").to_string(),
+        of: one["of"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0),
+        points: one["points"].as_array().into_iter().flatten().filter_map(|p| Some((p[0].as_str()?.to_string(), p[1].as_f64()?))).collect(),
     }
 }
 
@@ -288,6 +303,8 @@ async fn investigate(
     let mut asked: Vec<Value> = Vec::new();
     let mut again: Vec<Value> = Vec::new();
     let mut failed: Vec<(Value, String)> = Vec::new();
+    let mut refused_rights: Vec<Value> = Vec::new();
+    planned.access.lent_by_other = auth.lent_by_other;
     let mut read_at = String::new();
     let mut fact = false;
     for step in 1..=MAX_STEPS {
@@ -348,6 +365,13 @@ async fn investigate(
         eprintln!("chat evidence: step {step} of a look into Azure at {} s: {}", started.elapsed().as_secs(), times.join(", "));
         for (read, found) in reads.iter().zip(answer["results"].as_array().into_iter().flatten()) {
             results.push(result_text(step, read, found));
+            planned.access.as_person += usize::from(found["as_person"] == true);
+            planned.access.person_lacks |= found["person_lacks"] == true;
+            for right in found["denied"].as_array().into_iter().flatten() {
+                if !refused_rights.iter().any(|known| (&known["role"], &known["scope"]) == (&right["role"], &right["scope"])) {
+                    refused_rights.push(right.clone());
+                }
+            }
             let plain = without_title(read);
             failed.retain(|(before, _)| *before != plain);
             if found["ok"] == true {
@@ -396,6 +420,13 @@ async fn investigate(
                 planned.points = points;
             }
         }
+    }
+    if !refused_rights.is_empty() {
+        let needs = crate::domains::settings::access_needs_for_chat(state, refused_rights);
+        planned.access.missing = tokio::time::timeout(RIGHTS_DEADLINE, needs).await.unwrap_or_default();
+        planned.gaps.extend(planned.access.missing.iter().map(|need| {
+            format!("the role {} is missing for a part of {}. A card under the answer lets the person read it once with their own rights or give the role, so say in one line what was not read and do not explain how to give a role", text(need, "role"), text(&need["place"], if english { "en" } else { "ko" }))
+        }));
     }
     planned.failed_reads.extend(failed.into_iter().map(|(_, why)| why));
     if !read_at.is_empty() {

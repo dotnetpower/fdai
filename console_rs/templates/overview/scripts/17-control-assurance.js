@@ -24,7 +24,7 @@
         "remediate.right-size-role": ["과도한 역할 권한 줄이기", "Reduce excessive role permissions"],
         "remediate.right-size": ["사용량에 맞게 크기 조정", "Resize to fit the load"],
         "remediate.remove-orphan-resource": ["쓰지 않는 리소스 삭제", "Delete an unused resource"],
-        "remediate.set-retention-policy": ["보존 기간 설정", "Set a retention period"],
+        "remediate.set-retention-policy": ["로그 보관 기간 바꾸기", "Change how long logs are kept"],
         "ops.start-vm": ["가상 머신 시작", "Start a virtual machine"],
         "ops.deallocate-vm": ["가상 머신 중지", "Deallocate a virtual machine"],
         "ops.restart-service": ["서비스 재시작", "Restart a service"],

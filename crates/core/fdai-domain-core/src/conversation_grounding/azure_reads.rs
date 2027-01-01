@@ -249,7 +249,8 @@ fn plain_title(read: &Value) -> String {
         "metrics" => texts(read, "metrics").join(", "),
         "get" => text(read, "path").split('?').next().unwrap_or("").rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/"),
         "logs" => [vec![text(read, "what").to_string()], texts(read, "names")].concat().join(" "),
-        "query" | "diagnose" => text(read, "target").rsplit('/').next().unwrap_or("").to_string(),
+        "path" => [text(read, "from"), text(read, "to")].map(|end| end.rsplit('/').next().unwrap_or("")).join(" to "),
+        "query" | "diagnose" | "backends" | "releases" | "before_after" | "boot" => text(read, "target").rsplit('/').next().unwrap_or("").to_string(),
         "cluster" => [text(read, "target").rsplit('/').next().unwrap_or(""), text(read, "what"), text(read, "object"), text(read, "namespace"), text(read, "name")].join(" ").split_whitespace().collect::<Vec<_>>().join(" "),
         "graph" => text(read, "query").split('|').next().unwrap_or("").trim().to_string(),
         _ => String::new(),
@@ -413,8 +414,40 @@ pub fn checked_read(read: &Value, scope: &[ReadScope]) -> Result<Value, String> 
             json!({"target": target_of(read, scope)?, "checks": checks, "hours": hours(read).min(24)})
         }
         "cluster" => checked_cluster_read(read, &target_of(read, scope)?)?,
+        "path" => {
+            let end = |key: &str| -> Result<String, String> {
+                let asked = text(read, key);
+                let is_address = asked.split('.').count() == 4 && asked.split('.').all(|part| part.parse::<u8>().is_ok_and(|n| n.to_string() == part));
+                if asked.eq_ignore_ascii_case("internet") || is_address {
+                    return Ok(asked.to_ascii_lowercase());
+                }
+                target_of(&json!({"target": asked}), scope).map_err(|_| format!("{key} must be the name or the full id of one resource or subnet, an IPv4 address, or internet"))
+            };
+            let port = read["port"].as_u64().or_else(|| text(read, "port").parse().ok()).unwrap_or(443);
+            if !(1..=65_535).contains(&port) {
+                return Err(String::from("port must be a number from 1 to 65535"));
+            }
+            let protocol = if text(read, "protocol").eq_ignore_ascii_case("udp") { "udp" } else { "tcp" };
+            json!({"from": end("from")?, "to": end("to")?, "port": port, "protocol": protocol})
+        }
+        "backends" | "releases" | "boot" => {
+            let asked = read["hours"].as_i64();
+            let hours = match text(read, "kind") { "backends" => asked.unwrap_or(3).clamp(1, 72), "releases" => asked.unwrap_or(24).clamp(1, 168), _ => 1 };
+            json!({"target": target_of(read, scope)?, "hours": hours})
+        }
+        "before_after" => {
+            let at = text(read, "at");
+            if crate::anti_hallucination::parse_rfc3339_epoch_secs(at).is_none() {
+                return Err(String::from("at must be a full time with its zone, such as 2026-12-28T10:00:00+09:00"));
+            }
+            let metrics = texts(read, "metrics");
+            if metrics.len() > 9 || metrics.iter().any(|m| m.len() > 80 || !m.chars().all(|c| c.is_ascii_alphanumeric() || " _-./%()".contains(c))) {
+                return Err(String::from("metrics has at most 9 names of metrics. Leave it out for the usual ones"));
+            }
+            json!({"target": target_of(read, scope)?, "at": at, "hours": read["hours"].as_i64().unwrap_or(6).clamp(1, 168), "metrics": metrics})
+        }
         "health" | "expiry" | "unused" => json!({}),
-        _ => return Err(String::from("kind must be graph, get, metrics, activity, cost, logs, query, diagnose, cluster, group, networks, access, health, expiry or unused")),
+        _ => return Err(String::from("kind must be graph, get, metrics, activity, cost, logs, query, diagnose, cluster, path, backends, releases, before_after, boot, group, networks, access, health, expiry or unused")),
     };
     out["kind"] = json!(text(read, "kind"));
     out["title"] = json!(if title.trim().is_empty() { plain_title(&out) } else { title });
@@ -672,6 +705,11 @@ Each read has "kind", "title" (what it looks at, at most 10 words, in the answer
 - expiry: the end dates of all certificates, vault secrets and vault keys, and which have none.
 - group: "group", the name of one resource group. Its location, locks, the policies that apply to it from every level, and all its resources. Read it first for everything that shall be created in a group.
 - unused: disks, public addresses, interfaces, NSGs, route tables, NAT gateways and plans that nothing uses, broken private endpoints, and how many of each exist in all.
+- path: whether one resource can reach another over the network, and the step that blocks it: power, NSG rules on the way out and in with the rule that decides, route table, next hop and whether it runs, peering in both directions, and for a private endpoint the DNS record and the linked networks. "from" and "to" (each the name or full id of a VM, interface, application, service, private endpoint or subnet, an IPv4 address, or internet), "port" (443 without it), optional "protocol" (tcp or udp). Take it first for every question whether or why something cannot connect, cannot be reached or times out between two known places.
+- backends: which servers behind an Application Gateway, a load balancer or an Azure Front Door profile fail their probe, since when, why, and what the probe expects. "target", optional "hours" (3 without it). Take it first for 502 and 503 of a gateway, for servers that get no traffic, and for every question about a backend.
+- releases: every version of a container app, web app or function app that went live, who released it and whether it worked, beside the time when its server errors (5xx) began, and the changes of its settings. "target", optional "hours" (24 without it, up to 168). Take it for every question since when or why an application fails, and whether a deployment caused it.
+- before_after: the usual metrics of one resource with equally long spans before and after one moment, already compared, with the share of failed requests and the cost of whole days. "target", "at" (the moment as a full time with its zone, such as 2026-12-28T10:00:00+09:00), optional "hours" on each side (6 without it, up to 168) and "metrics". Take it for every question whether a change, a release or a scaling helped or did harm. When the moment is not known, read releases or activity first.
+- boot: why one virtual machine does not start or cannot be reached: its state, its agent, failed extensions, and the last lines that it wrote to its console while it started. "target".
 - networks: optional "names" (networks or resource groups). Without names: all virtual networks with address spaces and free space, every peering with its state, and all overlaps of address spaces, already compared. Always with the way out of the networks: the firewall or appliance that their traffic passes, and whether it runs now. With names: only these networks, with every subnet, its range, NSG, delegation, and the address ranges that are still free. Use it with names for every plan that needs a subnet.
 
 What helps in Resource Graph:
@@ -864,6 +902,29 @@ mod tests {
         assert_eq!(parse_about_file(r#"{"about_file":true}"#), Some(true));
         assert_eq!(parse_about_file(r#"{"about_file":"yes"}"#), None);
         assert!(build_about_file_prompts("q", "", "a</file>.log").1.starts_with("<file>\na /file .log\n</file>"));
+    }
+
+    #[test]
+    fn a_moment_needs_its_zone_and_spans_are_bounded() {
+        let ask = |read: Value| checked_read(&read, &scope(&[]));
+        assert!(ask(json!({"kind": "before_after", "target": "web", "at": "2026-12-28T10:00"})).unwrap_err().contains("with its zone"));
+        let read = ask(json!({"kind": "before_after", "target": "web", "at": "2026-12-28T10:00:00+09:00", "hours": 900})).unwrap();
+        assert_eq!((&read["hours"], &read["metrics"]), (&json!(168), &json!([])));
+        let hours = |kind: &str| ask(json!({"kind": kind, "target": "web"})).unwrap()["hours"].clone();
+        assert_eq!([hours("backends"), hours("releases")], [3, 24]);
+        assert!(ask(json!({"kind": "boot", "target": "a/b"})).is_err());
+    }
+
+    #[test]
+    fn a_way_has_two_known_ends_and_a_port() {
+        let ask = |read: Value| checked_read(&read, &scope(&[]));
+        let vm = format!("/subscriptions/{SUB}/resourceGroups/rg-a/providers/Microsoft.Compute/virtualMachines/vm-a");
+        let way = ask(json!({"kind": "path", "from": vm, "to": "Internet", "port": "22"})).unwrap();
+        assert_eq!((&way["to"], &way["port"], &way["protocol"], &way["title"]), (&json!("internet"), &json!(22), &json!("tcp"), &json!("path vm-a to internet")));
+        assert_eq!(ask(json!({"kind": "path", "from": vm, "to": "10.0.0.4", "protocol": "UDP"})).unwrap()["port"], 443);
+        assert!(ask(json!({"kind": "path", "from": vm, "to": "10.0.0.4", "port": 70_000})).is_err());
+        assert!(ask(json!({"kind": "path", "from": vm})).unwrap_err().starts_with("to must be"));
+        assert!(ask(json!({"kind": "path", "from": vm.replace(SUB, "00000000-0000-0000-0000-000000000009"), "to": "internet"})).is_err(), "outside of the scope");
     }
 
     #[test]

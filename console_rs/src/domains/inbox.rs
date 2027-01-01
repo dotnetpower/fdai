@@ -7,9 +7,10 @@
 //! what this person sees as new.
 
 use crate::{
-    access_gate::{is_console_access_gate_enforced, signed_in_person},
+    access_gate::{is_console_access_gate_enforced, private_data_viewer, signed_in_person},
     directory_search::names_of,
-    repos::operations::{inbox_of, mark_read, read_inbox, read_reading, Inbox, Mark},
+    repos::chat::regular_checks,
+    repos::operations::{check_rows, inbox_of, mark_read, read_inbox, read_reading, Inbox, Mark},
     AppState,
 };
 use axum::{
@@ -75,9 +76,13 @@ async fn inbox(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let Some(person) = reader(&state, &headers).await else {
         return answer(StatusCode::UNAUTHORIZED, json!({ "error": "sign_in_required" }));
     };
-    let (inbox, reading) = tokio::join!(shared_inbox(&state), read_reading(&state.db, &person));
+    let viewer = private_data_viewer(&state, &headers).await;
+    let (inbox, reading, checks) = tokio::join!(shared_inbox(&state), read_reading(&state.db, &person), regular_checks::listed(&state.db, &viewer));
+    // An unreadable list of checks must not hide the alerts. The screen of the checks reports the failure.
+    let checks = checks.unwrap_or_default();
+    regular_checks::note_seen(&state.db, &checks, i64::try_from(fdai_contracts::digest::now_unix_secs()).unwrap_or(0)).await;
     match (inbox, reading) {
-        (Ok(inbox), Ok(reading)) => answer(StatusCode::OK, inbox_of(&inbox, &reading)),
+        (Ok(inbox), Ok(reading)) => answer(StatusCode::OK, inbox_of(&inbox, &check_rows(&checks), &reading)),
         (Err(reason), _) | (_, Err(reason)) => not_measured(reason),
     }
 }
@@ -95,7 +100,7 @@ struct ReadRequest {
 async fn read(State(state): State<AppState>, headers: HeaderMap, Json(request): Json<ReadRequest>) -> Response {
     let refused = |status, error: &str| answer(status, json!({ "saved": false, "error": error }));
     let is_empty = request.all.is_empty() && request.marks.is_empty();
-    if is_empty || request.all.len() > 3 || request.marks.len() > MOST_MARKS || !request.marks.iter().all(Mark::is_valid) {
+    if is_empty || request.all.len() > 4 || request.marks.len() > MOST_MARKS || !request.marks.iter().all(Mark::is_valid) {
         return refused(StatusCode::BAD_REQUEST, "invalid_request");
     }
     if !state.db.is_configured() {

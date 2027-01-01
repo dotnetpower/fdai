@@ -32,6 +32,27 @@ fn a_tool_is_meant_only_when_its_own_name_stands_there() {
     assert_eq!(chosen("외부 도구 뭐 연결돼 있어?", ""), (true, vec![1, 2]));
     assert_eq!(chosen("두 번째 이슈 자세히", "GitHub 이슈 보여줘"), (true, vec![1]));
     assert!(!choose_named(&mut Vec::new(), "GitHub 이슈", &[]), "nothing is connected");
+    let mut servers = vec![server(1, "Docs", "https://learn.microsoft.com/api/mcp"), server(2, "Shop", "https://tools.example.com/mcp")];
+    assert!(choose_named(&mut servers, "공식 문서에서 찾아줘", &[]) && servers.len() == 1 && servers[0].slot == 1);
+    let missing = not_connected("공식 문서로 알려줘", true, true, &[]).unwrap();
+    assert!(missing.lines.len() == 1 && missing.lines[0].contains("one click on Microsoft Learn"));
+}
+
+/// Reads the public documentation: `cargo test -p fdai-console-v1 --lib -- --ignored the_documentation_of_microsoft`.
+#[tokio::test]
+#[ignore = "asks learn.microsoft.com"]
+async fn the_documentation_of_microsoft_becomes_lines_with_their_pages() {
+    let endpoint = Endpoint::parse("https://learn.microsoft.com/api/mcp", false).unwrap();
+    let listing = list_tools(&endpoint, None).await.unwrap();
+    for name in ["microsoft_docs_search", "microsoft_docs_fetch", "microsoft_code_sample_search"] {
+        assert!(listing.tools.iter().any(|t| t.name == name && t.read_only && !t.suspicious), "{name}");
+    }
+    let hash = listing.tools.iter().find(|t| t.name == "microsoft_docs_search").unwrap().hash.clone();
+    let arguments = json!({ "query": "AKS cluster autoscaler does not scale down" }).as_object().unwrap().clone();
+    let (_, replies) = call_tools(&endpoint, None, &[Call { tool: "microsoft_docs_search".into(), hash, arguments }]).await.unwrap();
+    let text = record_of("Microsoft Learn: search".into(), replies[0].as_ref().unwrap()).evidence(RESULT_CHARS);
+    assert!(text.contains("https://learn.microsoft.com/") && text.to_lowercase().contains("autoscaler"), "{text}");
+    eprintln!("{} characters\n{}", text.chars().count(), text.chars().take(3000).collect::<String>());
 }
 
 #[test]
