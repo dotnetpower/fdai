@@ -41,6 +41,7 @@ jobs:
       - name: Run the jobs again when only the runner failed
         env:
           GH_TOKEN: ${{ github.token }}
+          # fdai-ignore: fdai-ql/gha-workflow-run-poisoning reason=the number only names the run in API calls, no artifact or code of that run is downloaded
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUNNER_LABEL: fdai-ci-docker
         run: bash infra/ci-runner-scaler/rerun-stopped.sh
