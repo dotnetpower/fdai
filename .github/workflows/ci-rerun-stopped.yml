@@ -1,0 +1,46 @@
+name: ci-rerun-stopped
+
+# Runs the failed jobs of a pull request check again, once, when Azure took back their Spot runner VM.
+# A run with a real failure stays red. Runs on main are left alone, because a passed CI run there publishes
+# a version by itself, and no build, release or deployment workflow is listed for the same reason.
+# This workflow always runs the code of the main branch and uses nothing from the run that triggered it.
+on:
+  workflow_run:
+    # Keep in step with the list of workflows in infra/ci-runner-scaler/rerun-stopped.sh.
+    workflows: [CI, container-supply-chain]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  rerun:
+    name: Run jobs of a stopped runner again
+    if: >-
+      vars.FDAI_CI_DOCKER_POOL_ENABLED == 'true'
+      && github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.run_attempt == 1
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    # Never the pool itself: its runners may be stopped.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+      actions: write
+    steps:
+      - name: Checkout the script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: infra/ci-runner-scaler
+          persist-credentials: false
+
+      - name: Run the jobs again when only the runner failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUNNER_LABEL: fdai-ci-docker
+        run: bash infra/ci-runner-scaler/rerun-stopped.sh
