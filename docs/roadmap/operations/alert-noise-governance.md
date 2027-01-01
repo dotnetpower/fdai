@@ -199,7 +199,7 @@ The four `ActionType` declarations use `default_mode: shadow`, state-forward rec
 `execution_path: direct_api`.
 Their only argument is the retained forward plan's 64-character lowercase `plan_digest`, never caller-selected fields.
 Registration is not promotion: current Var quorum, risk, source fencing, safeguards and independent proofs gate dispatch.
-The runtime-support manifest records no provider mutation binding. An alert-specific unavailable
+The runtime-support manifest lists them as `not_executable`. An alert-specific unavailable
 route prevents the generic direct-API fallback from receiving these actions, so every attempted
 provider mutation, in shadow or enforce mode, remains an audited hold until an explicit adapter is
 implemented and reviewed. Other direct-API actions keep their unwired-executor rejection.

@@ -2,7 +2,7 @@
 title: 알림 과다 수신 관리
 description: 조직 전체의 과도한 알림을 진단하고 탐지 품질을 유지하면서 승인 기반 알림 변경을 제안합니다.
 translation_of: alert-noise-governance.md
-translation_source_sha: 03387dcb39e1b5b81216a4423d2903403193bb54
+translation_source_sha: 3c6399c3ffccd73d7cc4a9fed70606ad82ecc0a3
 translation_revised: 2027-01-01
 ---
 # 알림 과다 수신 관리
@@ -203,7 +203,7 @@ T2(근거에 기반한 LLM 추론)는 남은 모호성에만 선택적으로 사
 등록합니다.
 작업 인자는 보존된 정방향 계획의 64자리 소문자 `plan_digest` 하나이며 호출자가 고른 변경 필드는 받지 않습니다.
 등록은 실제 적용 전환이 아닙니다. 현재 Var 필요한 승인 수, 위험 판정, 원본 작성자 통제, 안전장치 및 독립 증명이 전달 조건입니다.
-런타임 지원 매니페스트에는 공급자 변경 연결이 없습니다. 알림 전용 unavailable 경로가 일반
+런타임 지원 매니페스트에는 이 액션들이 `not_executable`로 표시됩니다. 알림 전용 unavailable 경로가 일반
 direct-API 대체 경로로 이 작업이 전달되지 않도록 차단하므로, 명시적 어댑터를 구현하고 검토하기
 전까지 모든 공급자 변경 시도는 shadow와 enforce 모드 모두에서 감사되는 보류 상태로 남습니다.
 다른 direct-API 작업은 실행기 미연결 거부를 그대로 유지합니다.

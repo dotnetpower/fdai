@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: Property
-version: 1.2.0
+version: 1.3.0
 key: id
 description: Meta object describing one resource property referenced by a Rule, with
   optional reviewed shared semantics.
@@ -38,10 +38,12 @@ properties:
     type: string
   normalized_equivalence:
     type: boolean
+  retired:
+    type: boolean
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: object-type:Property@1.2.0
-  content_hash: sha256:b5c988359b2fc6d24b8dce3daeae8da1ee7c4c978126a26a194623c43c27f90a
+  resolved_ref: object-type:Property@1.3.0
+  content_hash: sha256:e1d84d8ab87b9505b74c7b8d808e9dcf53be85173c76daa4f24f3fcf377a24dd
   license: MIT
   retrieved_at: '2026-07-29T00:00:00Z'
 authority_class: catalog_as_code

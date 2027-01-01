@@ -29,3 +29,8 @@ types:
   - detection.readiness.*
   - runtime.*
   description: A normalized FDAI runtime capability or readiness observation.
+- id: db.direct_query_tool_session.observed
+  dispatch_mode: exact
+  event_type_patterns:
+  - db.direct_query_tool_session.*
+  description: A person queried a database directly with a tool instead of through an application.

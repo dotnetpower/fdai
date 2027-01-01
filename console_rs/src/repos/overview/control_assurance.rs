@@ -128,9 +128,9 @@ pub async fn fetch_control_assurance(db: &DbHandle, scope: &str) -> Value {
     );
     let catalog_sql = "SELECT \
            count(*) FILTER (WHERE object_type = 'Rule'), \
-           count(*) FILTER (WHERE object_type = 'PolicyArtifact'), \
-           count(*) FILTER (WHERE object_type = 'ActionType'), \
-           count(*) FILTER (WHERE object_type = 'FrameworkControl'), \
+           count(*) FILTER (WHERE object_type = 'PolicyArtifact' AND properties->>'retired' IS NULL), \
+           count(*) FILTER (WHERE object_type = 'ActionType' AND properties->>'retired' IS NULL), \
+           count(*) FILTER (WHERE object_type = 'FrameworkControl' AND properties->>'retired' IS NULL), \
            count(*) FILTER (WHERE object_type = 'BenchmarkValidation'), \
            count(*) FILTER (WHERE object_type = 'BenchmarkValidation' AND properties->>'passed' = 'true') \
          FROM ontology_resource \

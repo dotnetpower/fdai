@@ -1068,7 +1068,7 @@ pub async fn fetch_ontology_instances_explore(
                    w.hop + 1 \
             FROM walk w \
             JOIN ontology_link l ON (l.from_id = w.node_id OR l.to_id = w.node_id) \
-              AND l.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+              AND l.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') AND l.properties->>'retired' IS NULL \
             WHERE w.hop < {max_depth} \
          ), min_hop AS ( \
             SELECT node_id, min(hop) AS hop FROM walk GROUP BY node_id \
@@ -1171,7 +1171,7 @@ pub async fn fetch_ontology_instances_explore(
              LEFT JOIN ontology_resource rf ON rf.id = l.from_id \
              LEFT JOIN ontology_resource rt ON rt.id = l.to_id \
              WHERE l.from_id IN ({in_ids}) AND l.to_id IN ({in_ids}) \
-               AND l.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+               AND l.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') AND l.properties->>'retired' IS NULL \
              ORDER BY {peer_prio_sql} ASC, {link_prio_sql} ASC, l.from_id ASC, l.to_id ASC \
              LIMIT {edge_lim}"
         )
@@ -1182,7 +1182,7 @@ pub async fn fetch_ontology_instances_explore(
              LEFT JOIN ontology_resource rf ON rf.id = l.from_id \
              LEFT JOIN ontology_resource rt ON rt.id = l.to_id \
              WHERE (l.from_id = {q_root} OR l.to_id = {q_root}) \
-               AND l.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+               AND l.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') AND l.properties->>'retired' IS NULL \
              ORDER BY {peer_prio_sql} ASC, {link_prio_sql} ASC, l.from_id ASC, l.to_id ASC \
              LIMIT {edge_lim}"
         )

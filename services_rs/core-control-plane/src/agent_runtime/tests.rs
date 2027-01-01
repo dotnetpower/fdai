@@ -1102,13 +1102,13 @@ agent_tests! {
         lab.settle().await;
         assert_eq!(lab.questions().await.len(), 20);
         lab.finding("severe", "high").await;
-        let payload = json!({"resource_ref": "vm-now", "symptom": "metric_stress_critical",
+        let payload = json!({"resource_ref": SCALE_SET, "symptom": "metric_stress_critical",
             "severity": "medium"});
-        lab.publish(NewEvent::new(topic::ANOMALY, "now", "now", payload).ordered_by("vm-now")).await;
+        lab.publish(NewEvent::new(topic::ANOMALY, "now", "now", payload).ordered_by(SCALE_SET)).await;
         lab.settle().await;
         let asked: Vec<_> = lab.questions().await.into_iter().map(|row| row[1].clone()).collect();
         assert_eq!(asked.len(), 22, "{asked:?}");
-        assert!(["severe", "vm-now"].iter().all(|name| asked.iter().any(|asked| asked == name)));
+        assert!(["severe", SCALE_SET].iter().all(|name| asked.iter().any(|asked| asked == name)));
     }
 
     a_change_that_nobody_can_undo_needs_two_different_people(lab) {
@@ -1184,8 +1184,8 @@ agent_tests! {
 
     the_proposal_that_loses_is_withdrawn(lab) {
         let propose = |key: &'static str, direction: &'static str, severity: &'static str| {
-            let payload = json!({"resource_ref": "vm-1", "direction": direction, "severity": severity});
-            NewEvent::new(topic::CAPACITY_GRADUATION, key, key, payload).ordered_by("vm-1")
+            let payload = json!({"resource_ref": SCALE_SET, "direction": direction, "severity": severity});
+            NewEvent::new(topic::CAPACITY_GRADUATION, key, key, payload).ordered_by(SCALE_SET)
         };
         lab.publish(propose("idle", "down", "medium")).await;
         lab.settle().await;
@@ -1198,19 +1198,19 @@ agent_tests! {
             [["ops.scale-out", "awaiting_approval"], ["remediate.right-size", "superseded"]]);
         assert_eq!(lab.questions().await.len(), 1);
         // The winner still counts as the open proposal of this resource.
-        assert_eq!(lab.db.scalar("SELECT value->'verdict'->>'action_type' FROM agent_state \
-            WHERE agent = 'Forseti' AND key = 'proposal:vm-1'").await, "ops.scale-out");
+        assert_eq!(lab.db.scalar(&format!("SELECT value->'verdict'->>'action_type' FROM agent_state \
+            WHERE agent = 'Forseti' AND key = 'proposal:{SCALE_SET}'")).await, "ops.scale-out");
     }
 
     a_person_who_approves_one_of_two_opposite_changes_withdraws_the_other(lab) {
         for (key, direction, severity) in [("idle", "down", "critical"), ("lasting", "up", "low")] {
-            let payload = json!({"resource_ref": "vm-1", "direction": direction, "severity": severity});
+            let payload = json!({"resource_ref": SCALE_SET, "direction": direction, "severity": severity});
             lab.publish(NewEvent::new(topic::CAPACITY_GRADUATION, key, key, payload)
-                .ordered_by("vm-1")).await;
+                .ordered_by(SCALE_SET)).await;
             lab.settle().await;
         }
         let open = lab.questions().await;
-        assert_eq!(open.len(), 2, "a person must decide");
+        assert_eq!(open.len(), 1, "no executor can make the other change, so it is only recommended");
         lab.decide(&open[0][0], "person-1", "approve").await;
         assert!(lab.questions().await.is_empty());
         let runs = lab.db.query("SELECT value->>'state' FROM agent_state \
@@ -1479,13 +1479,13 @@ agent_tests! {
 
     repeated_incidents_lower_the_score_and_loki_proposes_an_approved_experiment(lab) {
         for n in 0..8 {
-            lab.send(lab.signal("vm-1", "anomaly", &format!("a{n}"))).await;
+            lab.send(lab.signal(SCALE_SET, "anomaly", &format!("a{n}"))).await;
         }
         lab.settle().await;
         assert!(lab.count(topic::RESILIENCE_SCORE, "true").await >= 1);
         assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, "true").await, 1);
         assert_eq!(lab.count(topic::ANOMALY, "true").await, 1, "one anomaly for each hour");
-        assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
+        assert_eq!(lab.run_state(SCALE_SET).await, "awaiting_approval");
     }
 
     a_problem_that_returns_after_a_fix_needs_a_person(lab) {
@@ -1813,7 +1813,7 @@ agent_tests! {
     }
 
     loki_proposes_one_drill_a_week_and_a_person_decides(lab) {
-        lab.send(lab.signal("vm-1", "anomaly", "a1")).await;
+        lab.send(lab.signal(SCALE_SET, "anomaly", "a1")).await;
         lab.settle().await;
         assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, "true").await, 0);
         lab.db.query("UPDATE agent_state SET value = '{\"at_s\": 1}' \
@@ -1821,7 +1821,7 @@ agent_tests! {
         lab.settle().await;
         assert_eq!(lab.count(topic::CHAOS_EXPERIMENT,
             "payload->>'trigger' = 'weekly_drill'").await, 1);
-        assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
+        assert_eq!(lab.run_state(SCALE_SET).await, "awaiting_approval");
     }
 
     a_shadow_change_rehearses_its_own_rollback(lab) {

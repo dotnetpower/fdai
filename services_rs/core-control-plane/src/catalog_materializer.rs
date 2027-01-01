@@ -295,6 +295,8 @@ pub(crate) fn build_rule_list_projection(repo_root: &Path) -> (Value, usize, usi
                 "parameters": params,
                 "provenance": provenance,
                 "remediates": remediates,
+                "triggered_by": doc.get("triggered_by").cloned().unwrap_or(Value::Null),
+                "evaluates": doc.get("evaluates").cloned().unwrap_or(Value::Null),
                 "action_parameters": if remediates.is_empty() { Value::Null } else { params.clone() },
                 "check_logic": check_logic,
                 "remediation": remediation,
@@ -532,6 +534,7 @@ pub(crate) fn build_action_types(repo_root: &Path) -> (Value, usize) {
         if name.is_empty() {
             continue;
         }
+        let targets = fdai_agents::change::targets(&name);
         let default_mode = {
             let m = str_field(&doc, "default_mode");
             if m.is_empty() {
@@ -547,6 +550,9 @@ pub(crate) fn build_action_types(repo_root: &Path) -> (Value, usize) {
             "category": name.split('.').next().unwrap_or("ops"),
             "default_mode": default_mode,
             "irreversible": doc.get("irreversible").and_then(Value::as_bool).unwrap_or(false),
+            // What the executor of this release can do, and not what the declaration promises.
+            "support": if targets.is_empty() { "not_executable" } else { "executable" },
+            "provider_types": targets,
             "rollback_contract": str_field(&doc, "rollback_contract"),
             // Thor and the isolated executor read their limits from these declarations.
             "stop_conditions": doc.get("stop_conditions").cloned().unwrap_or(Value::Null),
@@ -1083,6 +1089,38 @@ pub async fn materialize_from_env() -> Result<CatalogMaterializeReceipt, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `config/action-type-runtime-support.json` says for people and tools what each action can do. It
+    /// comes from the code, so it cannot promise more. Write it again with
+    /// `FDAI_WRITE_ACTION_SUPPORT=1 cargo test -p fdai-core-control-plane --lib the_support_list`.
+    #[test]
+    fn the_support_list_says_what_the_code_can_do() {
+        let root = resolve_repo_root();
+        let (catalog, _) = build_action_types(&root);
+        let actions: BTreeMap<String, Value> = catalog["action_types"].as_array().expect("entries").iter()
+            .map(|entry| {
+                let name = format!("{}@{}", str_field(entry, "name"), str_field(entry, "version"));
+                (name, json!({"support": entry["support"], "provider_types": entry["provider_types"]}))
+            })
+            .collect();
+        let executable = actions.values().filter(|action| action["support"] == "executable").count();
+        let lost: Vec<_> = fdai_agents::change::EXECUTABLE_ACTIONS.iter()
+            .filter(|action| fdai_agents::change::targets(action).is_empty() || !actions.keys().any(|name| name.split('@').next() == Some(**action)))
+            .collect();
+        assert_eq!((executable, lost), (fdai_agents::change::EXECUTABLE_ACTIONS.len(), vec![]));
+        let list = json!({
+            "schema_version": "2.0.0",
+            "description": "What the isolated executor of this source can change. Generated from crates/core/fdai-agents/src/change.rs. It says nothing about a deployment or about a proof on Azure.",
+            "catalog_root": "rule-catalog/action-types",
+            "actions": actions,
+        });
+        let text = fdai_http_runtime::serde_json::to_string_pretty(&list).expect("json") + "\n";
+        let file = root.join("config/action-type-runtime-support.json");
+        if std::env::var_os("FDAI_WRITE_ACTION_SUPPORT").is_some() {
+            fs::write(&file, &text).expect("write");
+        }
+        assert!(fs::read_to_string(&file).expect("support list") == text, "{} is older than the code", file.display());
+    }
 
     /// Without a limit that can be evaluated, Thor and the executor refuse the action type.
     #[test]

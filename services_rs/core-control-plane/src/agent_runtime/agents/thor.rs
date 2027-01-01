@@ -14,6 +14,7 @@
 //! In shadow mode a run ends as `recorded`, and no resource changes.
 //! In an edition without the approval queue a run that needs a person stays `recommended`, until the
 //! problem is gone or a newer verdict replaces it. It becomes a question when the edition gets one.
+//! A change that no executor can make stays `recommended` too, with `by_hand`, in every edition.
 
 use super::*;
 use super::safeguards::{self, Blocked};
@@ -81,41 +82,60 @@ async fn load(tx: &mut AgentTx<'_>, run_id: &str) -> Result<Option<Value>, Strin
     tx.state(&format!("run:{run_id}")).await
 }
 
-/// Leaves the decision to a person: as a question, or as a recommendation when nobody could answer.
+/// Whether a person has to make this change, because no executor can. Missing or wrong values do not
+/// count: with other values the executor could make it.
+fn only_by_hand(run: &Value) -> bool {
+    matches!(change::plan(text(run, "action_type"), text(run, "resource_ref"), &run["parameters"]), Ok(None))
+}
+
+/// Where a run belongs that needs a person.
+fn place(run: &Value, answers: bool) -> &'static str {
+    if answers && !only_by_hand(run) { "awaiting_approval" } else { "recommended" }
+}
+
+/// Leaves the decision to a person: as a question, or as a recommendation when nobody could answer
+/// or when an answer could start nothing.
 async fn ask_people(tx: &mut AgentTx<'_>, run: &mut Value) -> Result<(), String> {
-    let state = if people_can_answer(tx).await? { "awaiting_approval" } else { "recommended" };
+    run["by_hand"] = if only_by_hand(run) { json!(true) } else { Value::Null };
+    let state = place(run, people_can_answer(tx).await?);
     save(tx, run, state).await
 }
 
-/// Runs that one tick moves when the edition changed.
+/// Runs that one tick moves when the edition or the executor changed.
 const MOVED_PER_TICK: usize = 20;
 
-/// After a change of the edition, open questions become recommendations and the other way round.
-/// Returns whether more of them wait.
+/// After a change of the edition, or a release whose executor can do more or less, open questions
+/// become recommendations and the other way round. Returns whether more of them wait.
 async fn follow_edition(tx: &mut AgentTx<'_>) -> Result<bool, String> {
-    let now = json!({"available": people_can_answer(tx).await?});
-    let known = tx.state("approval_queue").await?.unwrap_or_else(|| json!({"available": true}));
-    if known == now {
+    let answers = people_can_answer(tx).await?;
+    let now = json!({"available": answers, "abilities": change::abilities()});
+    if tx.state("approval_queue").await?.as_ref() == Some(&now) {
         return Ok(false);
     }
-    let left = if now["available"] == true { "recommended" } else { "awaiting_approval" };
-    let runs = tx
-        .sql(&format!(
+    let waiting = tx
+        .sql(
             "SELECT value::text FROM agent_state WHERE agent = 'Thor' AND starts_with(key, 'run:') \
-               AND value->>'state' = '{left}' ORDER BY key LIMIT {MOVED_PER_TICK}"
-        ))
+               AND value->>'state' IN ('recommended', 'awaiting_approval') ORDER BY key",
+        )
         .await?;
-    for row in &runs {
-        let mut run: Value = fdai_http_runtime::serde_json::from_str(cell(row, 0))
+    let mut runs = Vec::new();
+    for row in &waiting {
+        let run: Value = fdai_http_runtime::serde_json::from_str(cell(row, 0))
             .map_err(|_| String::from("waiting_run_invalid"))?;
+        if text(&run, "state") != place(&run, answers) {
+            runs.push(run);
+        }
+    }
+    let more = runs.len() > MOVED_PER_TICK;
+    for mut run in runs.into_iter().take(MOVED_PER_TICK) {
         // The answer to an earlier question can never count for the new one. A withdrawal keeps the
         // round, because Var finds the open question by it.
-        if now["available"] == true {
+        if text(&run, "state") == "recommended" {
             run["ask_round"] = json!(run["ask_round"].as_u64().unwrap_or(0) + 1);
         }
         ask_people(tx, &mut run).await?;
     }
-    if runs.len() == MOVED_PER_TICK {
+    if more {
         return Ok(true);
     }
     tx.set_state("approval_queue", &now).await.map(|()| false)
@@ -520,6 +540,9 @@ async fn prepare(tx: &mut AgentTx<'_>, mut run: Value) -> Result<Option<Value>, 
     let (action, resource) = (text(&run, "action_type"), text(&run, "resource_ref"));
     let change = match change::plan(action, resource, &run["parameters"]) {
         Ok(Some(change)) => change,
+        Ok(None) if text(&run, "approver").is_empty() => {
+            return ask_people(tx, &mut run).await.map(|()| None);
+        }
         Ok(None) => {
             let reason = "executor_has_no_adapter_for_this_action";
             return end(tx, run, "recorded", reason).await.map(|()| None);

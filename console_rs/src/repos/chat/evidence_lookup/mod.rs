@@ -512,8 +512,10 @@ pub async fn evidence_plan_catalog(db: &DbHandle) -> Option<EvidencePlanCatalog>
              AND resource_type NOT IN ('arm.resourcechange', 'finops.cost', 'observability.resource-health') \
              AND metric_or_change_concept NOT LIKE 'activity\\_%' \
              AND metric_or_change_concept NOT LIKE 'domain\\_%' ORDER BY 1",
-            "SELECT id FROM ontology_resource WHERE object_type = 'ActionType' \
-             AND properties->>'category' IN ('ops', 'remediation') ORDER BY 1",
+            // The list that the agents work with. The nodes of the ontology come from the same files.
+            "SELECT action->>'name' FROM state_kv, jsonb_array_elements(value->'action_types') action \
+             WHERE key = 'operator-projection:workflow:workflow.action-type-list' \
+               AND split_part(action->>'name', '.', 1) IN ('ops', 'remediate') ORDER BY 1",
             alerts::KINDS_SQL,
             "SELECT DISTINCT lower(subject_type) FROM inventory_observation_journal \
              WHERE source_identity = 'fdai.delivery.azure_log_observer'",

@@ -392,6 +392,28 @@ const RULE_TYPES: &[(&str, &str)] = &[
     ("compute.function", WEB_APP),
 ];
 
+/// The Azure types on which the executor can carry out this action. A tag fits every type, so the
+/// list names the types that rules use.
+#[must_use]
+pub fn targets(action: &str) -> Vec<&'static str> {
+    let kinds = RULE_TYPES.iter().map(|(_, kind)| *kind).chain([NETWORK, WAF_POLICY, crate::workload::DEPLOYMENT]);
+    let able = kinds.filter(|kind| !matches!(plan(action, &any_path(kind), &json!({"in_transit": true})), Ok(None)));
+    let mut able: Vec<&str> = able.collect();
+    able.sort_unstable();
+    able.dedup();
+    able
+}
+
+/// Identifies what [`plan`] can do. It changes when a release learns or loses a change, so waiting
+/// proposals are sorted again.
+#[must_use]
+pub fn abilities() -> String {
+    let able = EXECUTABLE_ACTIONS.iter().flat_map(|action| targets(action).into_iter().map(move |kind| (*action, kind)));
+    // FNV-1a: the value only has to differ between releases.
+    let hash = able.flat_map(|(action, kind)| [action, "@", kind, ";"]).flat_map(str::bytes);
+    format!("{:016x}", hash.fold(0xcbf2_9ce4_8422_2325_u64, |sum, byte| (sum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)))
+}
+
 /// Whether the executor can carry out what a rule proposes for its resource type. When it cannot,
 /// the rule only detects and a person makes the change.
 #[must_use]

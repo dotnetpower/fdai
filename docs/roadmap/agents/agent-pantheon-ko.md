@@ -1,8 +1,8 @@
 ---
 title: FDAI 에이전트
 translation_of: agent-pantheon.md
-translation_source_sha: 977c7514c0ec67b9287b3dbfcc44e4c76e899b51
-translation_revised: 2026-12-31
+translation_source_sha: 37d2922262557ac1bac6339761508b7fd8afef95
+translation_revised: 2027-01-01
 ---
 # FDAI 에이전트
 
@@ -442,7 +442,7 @@ ActionType은 이 역할을 바꿀 수 없습니다. 카탈로그 항목에 역�
 |------|------|
 | `planned` | Thor가 판정을 받았습니다 |
 | `awaiting_approval` | Var가 사람에게 묻고 있습니다 |
-| `recommended` | 승인 대기열이 없는 에디션이라 아무에게도 묻지 않습니다. 문제가 사라지거나 새 판정이 대신하거나 에디션에 대기열이 생길 때까지 권장 조치로 남습니다 |
+| `recommended` | 에디션에 승인 대기열이 없거나 실행기가 이 리소스에서 이 변경을 할 수 없어(`by_hand`) 아무에게도 묻지 않습니다. 문제가 사라지거나 새 판정이 대신하거나 에디션과 실행기가 질문을 허용할 때까지 권장 조치로 남습니다. 에디션이나 실행기의 능력이 바뀌면 기다리는 질문을 다시 분류합니다 |
 | `queued`, `held` | 순서, 잠금, 실행기, 에이전트의 회복, 긴급 정지 해제, 새 리소스 그래프, 되돌리기의 근거를 기다립니다 |
 | `executing`, `executed` | 실행기가 일하고 있거나, 끝나서 Heimdall이 효과를 확인하고 있습니다 |
 | `succeeded` | Heimdall이 새 값을 확인했고, 변경 뒤의 메트릭이 평소와 같습니다. 태그 변경에는 메트릭이 필요 없습니다 |

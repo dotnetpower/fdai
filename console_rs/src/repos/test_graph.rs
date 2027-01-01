@@ -48,7 +48,7 @@ impl TestGraph {
                 "CREATE TABLE ontology_resource (id text PRIMARY KEY, object_type text NOT NULL, \
                    properties jsonb NOT NULL, revision bigint DEFAULT 1, \
                    updated_at timestamptz NOT NULL DEFAULT now()); \
-                 CREATE TABLE ontology_link (from_id text, link_type text, to_id text); \
+                 CREATE TABLE ontology_link (from_id text, link_type text, to_id text, properties jsonb DEFAULT '{}'); \
                  CREATE INDEX ON ontology_link (from_id); \
                  CREATE INDEX ON ontology_link (to_id); \
                  CREATE TABLE ontology_topology_bitemporal (source_ref text, target_ref text, \

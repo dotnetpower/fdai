@@ -456,6 +456,18 @@ types:
     azure_arm_type: Microsoft.ContainerRegistry/registries
     query_terms: [container registry, container registries, acr, 컨테이너 레지스트리]
     typical_parents: [resource-group]
+  - id: container-registry.task
+    category: storage
+    description: Task that builds or cleans up images inside a container registry.
+    azure_arm_type: Microsoft.ContainerRegistry/registries/tasks
+    query_terms: [container registry task, acr task, 레지스트리 작업]
+    typical_parents: [container-registry]
+  - id: container-registry.replication
+    category: storage
+    description: Copy of a container registry in another region.
+    azure_arm_type: Microsoft.ContainerRegistry/registries/replications
+    query_terms: [container registry replication, geo replication, 레지스트리 복제]
+    typical_parents: [container-registry]
   - id: file-share
     category: storage
     description: Network file share.
@@ -774,6 +786,12 @@ types:
     azure_arm_type: Microsoft.Cdn/profiles
     query_terms: [cdn profile, content delivery profile, 콘텐츠 배달 프로필]
     typical_parents: [resource-group]
+  - id: network.cdn-endpoint
+    category: network
+    description: Public endpoint of a content delivery profile.
+    azure_arm_type: Microsoft.Cdn/profiles/afdEndpoints
+    query_terms: [cdn endpoint, front door endpoint, 콘텐츠 배달 엔드포인트]
+    typical_parents: [network.cdn-profile]
   - id: network.cdn-origin-group
     category: network
     description: Exact child group of backend origins in a content delivery profile.

@@ -845,8 +845,8 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
     let counts_sql = concat!("SELECT (SELECT count(*) FROM ontology_resource), \
                       count(*) FILTER (WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), "), \
                       count(*) FILTER (WHERE object_type = 'Rule'), \
-                      count(*) FILTER (WHERE object_type = 'PolicyArtifact'), \
-                      count(*) FILTER (WHERE object_type = 'ActionType'), \
+                      count(*) FILTER (WHERE object_type = 'PolicyArtifact' AND properties->>'retired' IS NULL), \
+                      count(*) FILTER (WHERE object_type = 'ActionType' AND properties->>'retired' IS NULL), \
                       count(*) FILTER (WHERE id ILIKE '%focus-cost-export%'), \
                       count(DISTINCT object_type) + (SELECT count(*) FROM (SELECT 1 FROM ontology_resource \
                         WHERE object_type = 'Change' LIMIT 1) AS change), \

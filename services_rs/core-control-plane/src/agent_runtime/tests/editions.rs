@@ -51,6 +51,26 @@ agent_tests! {
         assert_eq!(lab.questions().await.len(), 1, "it is asked again");
     }
 
+    a_question_of_an_earlier_release_about_an_impossible_change_becomes_manual_work(lab) {
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        assert_eq!(lab.questions().await.len(), 1);
+        // The earlier release asked about a change that no executor can make.
+        lab.db.query("UPDATE agent_state SET value = value || '{\"action_type\": \"remediate.right-size\"}' \
+            WHERE agent = 'Thor' AND starts_with(key, 'run:'); \
+            UPDATE agent_state SET value = '{\"available\": true}' WHERE agent = 'Thor' AND key = 'approval_queue'").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "recommended");
+        assert_eq!(lab.questions().await.len(), 0, "an answer could start nothing");
+        assert_eq!(lab.count(topic::ACTION_RUN, "payload->>'by_hand' = 'true'").await, 1, "it is said once");
+        lab.approval_screen(false).await;
+        lab.settle().await;
+        lab.approval_screen(true).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "recommended", "it never becomes a question");
+        assert_eq!(lab.count(topic::ACTION_RUN, RECOMMENDED).await, 1);
+    }
+
     a_change_ends_when_its_resource_is_deleted(lab) {
         lab.finding("vm-1", "medium").await;
         lab.finding("vm-2", "medium").await;

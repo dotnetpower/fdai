@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: SignalType
-version: 1.1.0
+version: 1.2.0
 key: id
 description: Meta object describing one normalized event type used for rule dispatch.
 properties:
@@ -19,10 +19,12 @@ properties:
   event_type_patterns:
     type: array
     required: true
+  retired:
+    type: boolean
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: object-type:SignalType@1.1.0
-  content_hash: sha256:c32aa216a8c8df4bcfea3bd9c3fe80f894425b4d5f87518bba5a55900c1a53ba
+  resolved_ref: object-type:SignalType@1.2.0
+  content_hash: sha256:4a45bd3b088a4abc3e0d614227519206a8ab8b493398ae3c0e63f381ef57a76e
   license: MIT
   retrieved_at: '2026-08-04T00:00:00Z'
 authority_class: catalog_as_code

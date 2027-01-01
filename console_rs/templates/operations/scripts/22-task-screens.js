@@ -166,6 +166,8 @@
       unverified: ["sre", ["효과 확인 못 함", "Not verified"], ["변경은 마쳤지만 효과가 있었는지 확인하지 못했습니다.", "The change is done, but its effect could not be checked."], ["리소스 상태를 직접 확인하세요.", "Check the resource yourself."]],
       replaced_by_another_change: ["neutral", ["다른 변경으로 바뀜", "Changed again"], ["누군가 리소스를 다시 바꿔 그 값을 그대로 두었습니다.", "Somebody changed the resource again, so that value was kept."]],
     };
+    /** A recommended action that FDAI cannot carry out, with or without an approval. */
+    const RUN_BY_HAND = ["human", ["직접 조치", "Do it yourself"], ["FDAI가 이 변경을 실행할 수 없어 승인을 요청하지 않습니다. 바뀐 것은 없습니다.", "FDAI cannot make this change, so it asks for no approval. Nothing has changed."], ["고치는 방법을 보고 직접 바꾸세요.", "See how to fix it and change it yourself."]];
     const RUN_HOLDS = {
       executor_not_available: ["조치를 실행하는 서비스에 연결할 수 없습니다.", "The service that carries out actions cannot be reached."],
       installation_not_activated: ["이 설치에서 실제 변경을 아직 허용하지 않았습니다.", "This installation does not allow real changes yet."],
@@ -187,7 +189,7 @@
     const runReason = (r) => (r.reason && (OPS_REASON_TEXT[r.reason] || /^missing_required_tag:/.test(r.reason)) ? opsReasonText(r.reason) : "");
 
     function readActionRun(r) {
-      const known = RUN_STATES[r.state] || ["neutral", ["상태 기록 없음", "State not recorded"], ["지금 상태가 기록되지 않았습니다.", "The current state is not recorded."]];
+      const known = (r.state === "recommended" && r.by_hand ? RUN_BY_HAND : RUN_STATES[r.state]) || ["neutral", ["상태 기록 없음", "State not recorded"], ["지금 상태가 기록되지 않았습니다.", "The current state is not recorded."]];
       const ms = taskMs(r.updated_at);
       const target = opsPlaceName(r.resource_name || String(r.resource_ref || "").split("/").pop() || "") || opsTx("대상 기록 없음", "Target not recorded");
       const row = {
@@ -236,13 +238,17 @@
     function openActionRun(row, trigger) {
       const r = row.raw;
       const held = r.state === "held" ? RUN_HOLDS[r.hold_reason] : null;
-      const back = opsRollbackText(r.rollback_contract);
+      // Only FDAI's own change has a way back.
+      const back = r.by_hand ? null : opsRollbackText(r.rollback_contract);
       const reason = r.rule_id ? opsRuleText(r.rule_id) : "";
       const why = runReason(r);
-      const steps = [row.next ? opsTx(...row.next) : "", row.stuck ? opsTx("FDAI 서버(Core)가 실행 중인지 확인하세요.", "Check that the FDAI server (Core) is running.") : ""].filter(Boolean);
+      // A signal such as unused capacity is no rule, so no page explains its fix.
+      const ofRule = Boolean(r.rule_id) && !r.rule_id.startsWith("signal.");
+      const next = r.state === "recommended" && !ofRule ? ["리소스를 확인하고 필요하면 직접 바꾸세요.", "Check the resource and change it yourself when needed."] : row.next;
+      const steps = [next ? opsTx(...next) : "", row.stuck ? opsTx("FDAI 서버(Core)가 실행 중인지 확인하세요.", "Check that the FDAI server (Core) is running.") : ""].filter(Boolean);
       const links = [
         r.state === "awaiting_approval" ? taskLink("hil-queue", opsTx("승인 요청 열기", "Open the approval request"), r.correlation_id ? `/operations/hil-queue?item=${encodeURIComponent(r.correlation_id)}` : "/operations/hil-queue") : null,
-        r.state === "recommended" ? taskLink("rules", opsTx("운영 규칙 화면 열기", "Open the operating rules"), "/governance/rules") : null,
+        r.state === "recommended" && ofRule ? taskLink("rules", opsTx("고치는 방법 보기", "See how to fix it"), `/governance/rules?item=${encodeURIComponent(r.rule_id)}`) : null,
         r.correlation_id ? taskLink("trace", opsTx("실행 추적 보기", "Open the trace"), buildPanelItemUrl("trace", r.correlation_id)) : null,
       ].filter(Boolean);
       return window.FdaiParts.drawer.open({

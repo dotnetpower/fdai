@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: FrameworkControl
-version: 1.1.0
+version: 1.2.0
 key: id
 description: One advisory framework recommendation with explicit FDAI mapping state.
 properties:
@@ -67,10 +67,12 @@ properties:
   resolved_ref:
     type: string
     required: true
+  retired:
+    type: boolean
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: object-type:FrameworkControl@1.1.0
-  content_hash: sha256:7032aff3bd394cbe193f49d5c1ec68d9de4a52505a4ff996286800fa8d7e6542
+  resolved_ref: object-type:FrameworkControl@1.2.0
+  content_hash: sha256:41b3c89184254d6e70e655d2ff57db080b85fa046b3b0cf48974dbf4a6d46258
   license: MIT
   retrieved_at: '2026-08-31T00:00:00Z'
 authority_class: catalog_as_code

@@ -457,7 +457,7 @@ pub async fn query_chat_evidence_with_form(
                                  (SELECT count(*) FROM ontology_resource) AS total_all, \
                                  count(*) FILTER (WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " AND id NOT LIKE 'doc:%') AS azure_res, \
                                  count(*) FILTER (WHERE object_type = 'Rule') AS rules_cnt, \
-                                 count(*) FILTER (WHERE object_type = 'PolicyArtifact') AS policies_cnt, \
+                                 count(*) FILTER (WHERE object_type = 'PolicyArtifact' AND properties->>'retired' IS NULL) AS policies_cnt, \
                                  count(*) FILTER (WHERE id ILIKE '%focus-cost-export%') AS focus_cost_cnt, \
                                  count(DISTINCT object_type) + (SELECT count(*) FROM (SELECT 1 FROM ontology_resource \
                                    WHERE object_type = 'Change' LIMIT 1) AS change) AS distinct_types, \
@@ -466,7 +466,7 @@ pub async fn query_chat_evidence_with_form(
                                  COALESCE(max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FILTER (WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%'), '') AS newest_res, \
                                  count(*) FILTER (WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%' AND updated_at >= now() - interval '24 hours') AS updated_24h, \
                                  count(*) FILTER (WHERE object_type = 'EvidenceArtifact' AND id LIKE 'doc:%') AS doc_ev_cnt, \
-                                 count(*) FILTER (WHERE object_type = 'FrameworkControl') AS fw_ctrl_cnt, \
+                                 count(*) FILTER (WHERE object_type = 'FrameworkControl' AND properties->>'retired' IS NULL) AS fw_ctrl_cnt, \
                                  count(*) FILTER (WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " AND lower(", resource_state_sql!(), ") ~ '(fail|degrad|unavail|error)') AS failed_cnt, \
                                  count(*) FILTER (WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " AND lower(", resource_state_sql!(), ") ~ '(stop|dealloc|pause)') AS stopped_cnt \
                              FROM ontology_resource WHERE object_type <> 'Change' \

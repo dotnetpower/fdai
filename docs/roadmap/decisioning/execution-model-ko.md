@@ -1,8 +1,8 @@
 ---
 title: Execution 모델
 translation_of: execution-model.md
-translation_source_sha: 7a3445aa6867c094c962e61363c47b4479b24961
-translation_revised: 2026-11-30
+translation_source_sha: 847ffb041ff4cc4f7a4759b4268e9344be620b6e
+translation_revised: 2027-01-01
 ---
 
 # 실행 모델
@@ -468,7 +468,7 @@ Best for: 구성 변경, IaC patch, 카탈로그 업데이트, 거버넌스 변�
   무시되며 강제 적용 변경 증적은 계속 권위 있는하여 페이로드 충돌을 거부합니다.
 - **업스트림 Azure 게이트웨이 연결** - 개발 operations 게이트웨이 URL과 Easy Auth 대상이
   모두 구성되면 headless 런타임은 enforce-capable `AzureGatewayDirectApiExecutor`를 연결합니다. Core는 `ops.start-vm`, `ops.deallocate-vm`, `ops.scale-out`, `ops.upsert-network-rule`, `ops.delete-network-rule`, `remediate.tag-add`를 지원하고 격리 실행기는 `ops.scale-out`을 제외합니다.
-  모든 ActionType은 사람 승인이 필요한 T0 상한과 shadow-first를 유지하며 `config/action-type-runtime-support.json`이 표면별 지원을 기록합니다. `dispatch_not_attempted`는 무효과이고 `receipt_timeout`, `execution_unknown`, `awaiting_effect_evidence`는 실패나 성공이 아닌 대기 상태입니다. 현재 개정 증적은 축약 액션 이름이 아니라 버전을 포함한 정확한 `action_type_ref`에 결속됩니다.
+  모든 ActionType은 사람 승인이 필요한 T0 상한과 shadow-first를 유지하며 `config/action-type-runtime-support.json`은 ActionType마다 격리 실행기가 바꿀 수 있는 Azure 유형을 나열합니다. Core 시험이 이 목록을 `fdai_agents::change`에서 만들고, 둘이 다르면 실패합니다. 실행기는 그 밖의 액션 이름을 모두 거절합니다. `dispatch_not_attempted`는 무효과이고 `receipt_timeout`, `execution_unknown`, `awaiting_effect_evidence`는 실패나 성공이 아닌 대기 상태입니다. 현재 개정 증적은 축약 액션 이름이 아니라 버전을 포함한 정확한 `action_type_ref`에 결속됩니다.
   PR, direct-API, 도구, 원격, 작업 흐름, HIL 경로는 원래 상관관계와 제공된 Action ID 및 시도 번호를 보존합니다. Trace는 각 액션 시도를 분리하고 효과가 발생했을 수 있는 HIL 결과는 종료 전에 독립 조정으로 보냅니다. 실행 전 무효과 종료도 프로바이더를 호출하지 않은 채 작업 흐름의 영속 `not_attempted` 결과를 기록합니다. `remediate.tag-add@1.1.0`에서 gateway는 허용된 dev 그룹의 논리 Resource ID 하나를 받아 잠그고 이전 태그 맵을 저장한 뒤 태그 하나를 병합합니다. Reader identity 확인이 일치하지 않으면 snapshot을 복원합니다. 별도 reader 호출은 실행기 receipt가 아닌 Action과 예상 효과를 받습니다. 기존 7일, 50개 표본, 정확도 99%, 정책 위반 0건 gate와 governance 실제 적용 승인은 그대로 유지됩니다.
 - **Long-running 연산 잠금** - ARM `202`는 대상 Blob 임차 기간을 비공개 연산 기록에
   유지합니다. 실행기 상태 polling이 임차 기간을 renew하고 최종 상태를 ETag

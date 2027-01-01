@@ -13,11 +13,16 @@ use fdai_http_runtime::serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use crate::catalog_declarations as declarations;
+
 const TYPES_FILE: &str = "rule-catalog/vocabulary/resource-types.yaml";
 const CLASSES_FILE: &str = "rule-catalog/vocabulary/resource-classes.yaml";
 /// Links that only the repository catalog writes, so one that it lacks is an old one.
 const CATALOG_LINK_TYPES: [&str; 3] =
     ["applies_to", "resource_type_member_of_class", "resource_class_specializes"];
+
+/// Links that start at a rule.
+const OF_RULES: [&str; 5] = ["applies_to", "remediates", "triggered_by", "implemented_by_policy", "evaluates"];
 
 /// Nodes by id with their type and properties, and links as `(type, from, to)`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -26,8 +31,12 @@ pub(crate) struct TypeGraph {
     links: BTreeSet<(&'static str, String, String)>,
 }
 
-fn text<'a>(entry: &'a Value, key: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(entry: &'a Value, key: &str) -> Option<&'a str> {
     entry[key].as_str().map(str::trim).filter(|value| !value.is_empty())
+}
+
+fn quoted(names: &[&str]) -> String {
+    names.iter().map(|name| format!("'{name}'")).collect::<Vec<_>>().join(", ")
 }
 
 fn names(value: &Value) -> impl Iterator<Item = &str> {
@@ -42,7 +51,10 @@ impl TypeGraph {
                 .map_err(|err| format!("{file}: {err}"))
                 .and_then(|raw| crate::catalog_yaml::parse(&raw).map_err(|err| format!("{file}: {err}")))
         };
-        Self::build(&read(TYPES_FILE)?, &read(CLASSES_FILE)?, rules)
+        let mut graph = Self::build(&read(TYPES_FILE)?, &read(CLASSES_FILE)?, rules)?;
+        declarations::add(&mut graph, root, rules)?;
+        graph.check_ends()?;
+        Ok(graph)
     }
 
     fn build(types: &Value, classes: &Value, rules: &[Value]) -> Result<Self, String> {
@@ -77,25 +89,39 @@ impl TypeGraph {
                 graph.add_link("applies_to", id, resource_type);
             }
         }
-        let known = |id: &String| graph.nodes.contains_key(id);
-        let unknown = graph
+        graph.check_ends()?;
+        Ok(graph)
+    }
+
+    /// Every link ends at a declared node. Rules are the only nodes that another part stores.
+    fn check_ends(&self) -> Result<(), String> {
+        let known = |id: &String| self.nodes.contains_key(id);
+        let unknown = self
             .links
             .iter()
-            .find(|(kind, from, to)| !known(to) || (*kind != "applies_to" && !known(from)));
+            .find(|(kind, from, to)| !known(to) || (!OF_RULES.contains(kind) && !known(from)));
         match unknown {
             Some((kind, from, to)) => Err(format!("{kind} {from} -> {to} names an undeclared type")),
-            None => Ok(graph),
+            None => Ok(()),
         }
     }
 
-    fn add_node(&mut self, kind: &'static str, id: &str, properties: Value) -> Result<(), String> {
+    pub(crate) fn has(&self, id: &str) -> bool {
+        self.nodes.contains_key(id)
+    }
+
+    pub(crate) fn is_resource_type(&self, id: &str) -> bool {
+        matches!(self.nodes.get(id), Some(("ResourceType", _)))
+    }
+
+    pub(crate) fn add_node(&mut self, kind: &'static str, id: &str, properties: Value) -> Result<(), String> {
         match self.nodes.insert(id.to_string(), (kind, properties)) {
             None => Ok(()),
             Some(_) => Err(format!("{id} is declared twice")),
         }
     }
 
-    fn add_link(&mut self, kind: &'static str, from: &str, to: &str) {
+    pub(crate) fn add_link(&mut self, kind: &'static str, from: &str, to: &str) {
         self.links.insert((kind, from.to_string(), to.to_string()));
     }
 
@@ -107,13 +133,17 @@ impl TypeGraph {
     /// Reads the numbers that [`Self::counts`] expects.
     pub(crate) fn stored_counts_sql() -> String {
         format!(
-            "(SELECT count(*) FROM ontology_resource WHERE object_type IN ('ResourceType', 'ResourceClass')), \
-             (SELECT count(*) FROM ontology_link WHERE link_type IN ({}))",
-            CATALOG_LINK_TYPES.map(|name| format!("'{name}'")).join(", ")
+            "(SELECT count(*) FROM ontology_resource WHERE object_type IN ('ResourceType', 'ResourceClass', {}) \
+               AND NOT properties ? 'retired'), \
+             (SELECT count(*) FROM ontology_link WHERE link_type IN ({}, {}) AND NOT properties ? 'retired')",
+            quoted(&declarations::NODE_TYPES),
+            quoted(&CATALOG_LINK_TYPES),
+            quoted(&declarations::LINK_TYPES),
         )
     }
 
     /// Make the stored declarations and catalog links equal to the shipped ones, in one transaction.
+    /// What only an earlier catalog had of the declarations of a rule is kept and marked as retired.
     pub(crate) async fn store(&self, cfg: &PgConnectionConfig, digest: Option<&str>) -> Result<(), String> {
         let quote = pg_quote_literal;
         let digest = digest.map_or_else(|| String::from("NULL"), quote);
@@ -152,16 +182,26 @@ impl TypeGraph {
                  AND NOT EXISTS (SELECT 1 FROM shipped_node v WHERE v.id = r.id); \
              DELETE FROM ontology_resource r WHERE r.object_type IN ('ResourceType', 'ResourceClass') \
                AND NOT EXISTS (SELECT 1 FROM shipped_node v WHERE v.id = r.id); \
+             UPDATE ontology_resource r SET properties = r.properties || jsonb_build_object('retired', true), updated_at = NOW() \
+               WHERE r.object_type IN ({retiring}) AND NOT r.properties ? 'retired' \
+                 AND NOT EXISTS (SELECT 1 FROM shipped_node v WHERE v.id = r.id); \
+             UPDATE ontology_link l SET properties = l.properties || jsonb_build_object('retired', true) \
+               WHERE l.link_type IN ({retiring_links}) AND NOT l.properties ? 'retired' AND NOT EXISTS ( \
+                 SELECT 1 FROM shipped_link v \
+                 WHERE (v.link_type, v.from_id, v.to_id) = (l.link_type, l.from_id, l.to_id)); \
              INSERT INTO ontology_link (link_type, from_id, to_id, properties, type_version, catalog_digest) \
                SELECT v.link_type, v.from_id, v.to_id, '{{}}', CASE WHEN {digest} IS NOT NULL THEN t.version END, {digest} \
                FROM shipped_link v JOIN ontology_link_type t ON t.name = v.link_type \
                ON CONFLICT (from_id, link_type, to_id) DO UPDATE SET \
+                 properties = ontology_link.properties - 'retired', \
                  type_version = COALESCE(EXCLUDED.type_version, ontology_link.type_version), \
                  catalog_digest = COALESCE(EXCLUDED.catalog_digest, ontology_link.catalog_digest); \
              {REPAIR_LINK_TYPES_SQL}",
             nodes = nodes.join(", "),
             links = links.join(", "),
-            owned = CATALOG_LINK_TYPES.map(|name| format!("'{name}'")).join(", "),
+            owned = quoted(&CATALOG_LINK_TYPES),
+            retiring = quoted(&declarations::NODE_TYPES),
+            retiring_links = quoted(&declarations::LINK_TYPES),
         );
         PgWireClient::query_once(cfg, &sql).await.map(|_| ())
     }
@@ -234,5 +274,27 @@ mod tests {
         let root = crate::catalog_materializer::resolve_repo_root();
         let [nodes, links] = TypeGraph::from_repository(&root, &[]).unwrap().counts();
         assert!(nodes > 150 && links > 150, "{nodes} nodes, {links} links");
+    }
+
+    /// The chat and the ontology screen find the fix of a rule through these nodes.
+    #[test]
+    fn every_rule_reaches_its_action_its_policy_and_its_signals() {
+        let root = crate::catalog_materializer::resolve_repo_root();
+        let (catalog, _, _) = crate::catalog_materializer::build_rule_list_projection(&root);
+        let rules: Vec<Value> = crate::catalog_sync::rules_of(&catalog);
+        let graph = TypeGraph::from_repository(&root, &rules).unwrap();
+        let (_, actions) = crate::catalog_materializer::build_action_types(&root);
+        let nodes = |kind: &str| graph.nodes.values().filter(|(of, _)| *of == kind).count();
+        assert_eq!(nodes("ActionType"), actions);
+        assert_eq!(nodes("FrameworkControl"), 530, "15 CAF, 59 WAF and 456 WARA controls");
+        for rule in &rules {
+            let id = rule["id"].as_str().unwrap();
+            for kind in OF_RULES {
+                assert!(graph.links.iter().any(|(of, from, _)| *of == kind && from == id), "{id} {kind}");
+            }
+        }
+        let (_, retention) = &graph.nodes["property.postgresql-server.backup_retention_days"];
+        assert_eq!(retention["semantic_id"], "retention.backup.days");
+        assert_eq!(graph.nodes["property.compute.vm-scale-set.zones"].1["resource_type"], "compute.vm-scale-set");
     }
 }

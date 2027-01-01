@@ -196,7 +196,7 @@ async fn the_newest_snapshot_of_a_cluster_becomes_its_resources() {
         };
         let tree = "SELECT regexp_replace(l.from_id, '.*/', ''), regexp_replace(l.to_id, '.*/', '') FROM ontology_link l \
              JOIN ontology_resource r ON r.id = l.to_id WHERE l.link_type = 'contains' ORDER BY 2";
-        let changed = "SELECT coalesce(sum(revision), 0)::text FROM ontology_resource WHERE id LIKE '%/kubernetes/%'";
+        let changed = "SELECT coalesce(sum(revision), 0)::text FROM ontology_resource WHERE object_type = 'Resource' AND id LIKE '%/kubernetes/%'";
         let replica = Replica::start(&db).await;
         let key = key_of(&replica.enroll(CLUSTER, PRINCIPAL, false).await.1);
         let now = current_unix_epoch_s();

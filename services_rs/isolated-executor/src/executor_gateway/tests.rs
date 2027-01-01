@@ -595,7 +595,7 @@ async fn changes_and_restores(lab: Lab) {
 
     // The target stays locked while nobody has verified the effect.
     let (status, locked) = {
-        let other = lab.prepared("aks.pod.restart", &target(), "other").await;
+        let other = lab.prepared("azure.vm.readback_check", &target(), "other").await;
         lab.call("execute", other).await
     };
     assert_eq!((status, &locked["error"]), (409, &json!("logical_target_locked")));
@@ -620,7 +620,7 @@ async fn changes_and_restores(lab: Lab) {
     assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 2);
 
     // The restored target is free again.
-    let other = lab.prepared("aks.pod.restart", &target(), "other-2").await;
+    let other = lab.prepared("azure.vm.readback_check", &target(), "other-2").await;
     assert_eq!(lab.call("execute", other).await.0, 200);
 }
 
@@ -685,7 +685,7 @@ async fn a_stored_task_runs_once_and_its_result_ends_the_execution() {
         assert_eq!(done["report"]["exit_code"], exit_code);
         assert!(lab.azure.command.lock().expect("command").is_none(), "nothing stays behind");
         let locked = exit_code == 0;
-        let other = lab.prepared("aks.pod.restart", &target(), "other").await;
+        let other = lab.prepared("azure.vm.readback_check", &target(), "other").await;
         assert_eq!(lab.call("execute", other).await.0, if locked { 409 } else { 200 });
     }
 
@@ -1125,7 +1125,7 @@ async fn a_verified_effect_closes_the_execution() {
     lab.published("Heimdall", "object.recovery-effect-observation", observation.clone()).await;
     let (status, closed) = lab.call("verify-effect", observation).await;
     assert_eq!((status, &closed["effect_verified"]), (200, &json!(true)));
-    let other = lab.prepared("aks.pod.restart", &target(), "other").await;
+    let other = lab.prepared("azure.vm.readback_check", &target(), "other").await;
     assert_eq!(lab.call("execute", other).await.0, 200, "the target is free");
 }
 
@@ -1163,7 +1163,7 @@ async fn a_refusal_by_azure_is_final_and_frees_the_target() {
         assert_eq!((status, &answer["error"]), (403, &json!("provider_refused")));
         assert_eq!(answer["message"], "azure_403:AuthorizationFailed");
     }
-    let other = lab.prepared("aks.pod.restart", &target(), "other").await;
+    let other = lab.prepared("azure.vm.readback_check", &target(), "other").await;
     assert_eq!(lab.call("execute", other).await.0, 200);
 }
 
@@ -1219,7 +1219,7 @@ async fn a_rollback_that_azure_refuses_ends_and_frees_the_target() {
         assert_eq!(answer["message"], "azure_403:AuthorizationFailed");
     }
     assert_eq!(lab.tag().as_deref(), Some("unassigned"));
-    let other = lab.prepared("aks.pod.restart", &target(), "other").await;
+    let other = lab.prepared("azure.vm.readback_check", &target(), "other").await;
     assert_eq!(lab.call("execute", other).await.0, 200, "the target is free");
 }
 
@@ -1244,6 +1244,7 @@ async fn safeguards_refuse_an_incomplete_or_changed_request() {
         ("dry_run_id", json!("dr-other"), "dry_run_not_found"),
         ("parameters", json!({"tag_name": "a", "tag_value": "b"}), "dry_run_mismatch"),
         ("action_type", json!("azure.subscription.delete_all"), "provider_commit_fence_ineligible"),
+        ("action_type", json!("remediate.revoke-entra-sessions"), "provider_commit_fence_ineligible"),
         ("idempotency_key", Value::Null, "missing_idempotency_key"),
     ] {
         let mut request = valid.clone();
@@ -1253,14 +1254,14 @@ async fn safeguards_refuse_an_incomplete_or_changed_request() {
         assert_eq!(answer["error"], error, "{name}");
     }
     assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 0);
-    assert_eq!(lab.state.denied.load(Ordering::SeqCst), 17);
+    assert_eq!(lab.state.denied.load(Ordering::SeqCst), 18);
     // Every refusal stays in the audit, also after a restart, and the same one only once a day.
     let count = |lab: &Lab| lab.refusals().len();
-    assert_eq!(count(&lab), 17);
+    assert_eq!(count(&lab), 18);
     let mut repeated = valid.clone();
     repeated["rollback_tested"] = json!(false);
     assert_eq!(lab.call("execute", repeated).await.0, 403);
-    assert_eq!(count(&lab), 17);
+    assert_eq!(count(&lab), 18);
     let found = lab.refusals().into_iter().find(|it| it["error"] == "untested_rollback_plan");
     let found = found.expect("recorded");
     assert_eq!((&found["operation"], &found["approval_id"]), (&json!("execute"), &json!("approval-1")));
@@ -1298,7 +1299,7 @@ async fn dispatch_requires_current_core_entitlement_without_blocking_dry_run() {
 #[tokio::test]
 async fn an_action_without_an_adapter_is_recorded_and_never_verified() {
     let lab = Lab::new().await;
-    let request = lab.prepared("aks.pod.restart", "rg-prod/app-01", "key-1").await;
+    let request = lab.prepared("azure.vm.readback_check", "rg-prod/app-01", "key-1").await;
     let (status, first) = lab.call("execute", request.clone()).await;
     assert_eq!((status, &first["status"]), (200, &json!(RECORDED_WITHOUT_EFFECT)));
     let (_, second) = lab.call("execute", request.clone()).await;
@@ -1312,14 +1313,14 @@ async fn an_action_without_an_adapter_is_recorded_and_never_verified() {
     let (status, answer) = lab.call("verify-effect", claim).await;
     assert_eq!((status, &answer["error"]), (409, &json!("no_provider_effect_to_verify")));
     // Nothing changed, so nothing keeps the target locked.
-    let next = lab.prepared("aks.pod.restart", "rg-prod/app-01", "key-2").await;
+    let next = lab.prepared("azure.vm.readback_check", "rg-prod/app-01", "key-2").await;
     assert_eq!(lab.call("execute", next).await.0, 200);
 }
 
 #[tokio::test]
 async fn a_standing_authorization_starts_nothing() {
     let lab = Lab::new().await;
-    let mut request = lab.prepared("remediate.revoke-entra-sessions", "entra/user-1", "a").await;
+    let mut request = lab.prepared("azure.vm.readback_check", "rg-prod/app-01", "a").await;
     request["autonomy_class"] = json!("Autonomy.A3_E");
     request["standing_envelope_expires_at_s"] = json!(now_unix_secs() + 3600);
     request["distinct_approvers"] = json!(2);
@@ -1328,15 +1329,12 @@ async fn a_standing_authorization_starts_nothing() {
     assert_eq!((status, &answer["error"]), (403, &json!("standing_authorization_not_supported")));
     request["autonomy_class"] = Value::Null;
     assert_eq!(lab.call("execute", request).await.0, 200);
-    for action in DIRECT_API_SECURITY_ACTIONS.iter().chain(GOVERNED_SECURITY_TOOL_ACTIONS) {
-        assert!(is_reviewed(action), "{action}");
-    }
 }
 
 #[tokio::test]
 async fn without_the_store_nothing_is_accepted() {
     let mut lab = Lab::new().await;
-    let request = lab.prepared("aks.pod.restart", "rg-prod/app-01", "key-1").await;
+    let request = lab.prepared("azure.vm.readback_check", "rg-prod/app-01", "key-1").await;
     lab.state.store = Arc::new(Store::Unavailable);
     let (status, answer) = lab.call("execute", request).await;
     assert_eq!((status, &answer["error"]), (503, &json!("execution_store_unavailable")));
