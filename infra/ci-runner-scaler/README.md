@@ -22,7 +22,13 @@ A demand VM powers itself off after 15 minutes without a job. It stops its runne
 so GitHub cannot assign a job to a host that is shutting down.
 
 If Azure has no Spot capacity, the start fails, the Job execution is marked `Failed`, and the next
-pass tries again. An evicted job is not resumed: rerun it from GitHub after checking its effects.
+pass tries again.
+
+An evicted job is not resumed. [`ci-rerun-stopped.yml`](../../.github/workflows/ci-rerun-stopped.yml) runs the
+failed jobs of a pull request check again, once, when `rerun-stopped.sh` finds that every one of them lost
+its runner. A run with any other failure stays red. Runs on main, builds, releases, and deployments are never
+run again automatically, because a passed CI run on main publishes a version: rerun those from GitHub
+after checking their effects.
 
 `workflow_paths` must list every workflow that has jobs for this pool. Waiting jobs of a workflow that
 is not listed don't start a demand VM. List the same workflows in `ci-runner-demand.yml`: their names
