@@ -192,6 +192,7 @@
     contains: ["포함하는 리소스", "속해 있는 곳"], attached_to: ["붙어 있는 대상", "여기에 붙은 리소스"], depends_on: ["필요로 하는 리소스", "이 리소스를 쓰는 곳"],
     emits_to: ["로그를 보내는 곳", "로그를 보내 오는 곳"], authorization_targets: ["권한 대상", "이 리소스에 준 권한"],
     change_targets_resource: ["변경한 대상", "변경 기록"], cost_observation_targets_resource: ["비용 대상", "비용 기록"],
+    action_run_targets_resource: ["대상 리소스", "FDAI 조치 기록"],
     resource_classified_as: ["리소스 분류", "이 분류의 리소스"], evidence_supports_hypothesis: ["뒷받침하는 원인 후보", "뒷받침하는 근거"],
     evidence_refutes_hypothesis: ["맞지 않는 원인 후보", "맞지 않는 근거"],
   };

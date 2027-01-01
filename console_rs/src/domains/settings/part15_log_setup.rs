@@ -49,6 +49,10 @@ const FLOW_RECORD_BYTES: u32 = 130;
 const MAX_MACHINES: usize = 60;
 const NETWORK_KIND: &str = "microsoft.network/virtualnetworks";
 const MAX_TARGETS: usize = 200;
+const ASKED_ACCESS_KEY: &str = "settings:access-asked";
+/// Written by Core in `azure_inventory_observer/lost_rights.rs`.
+const LOST_ACCESS_KEY: &str = "runtime:azure-inventory:own-rights:v1";
+const ASKED_ACCESS_KEPT_MS: u64 = 7 * 86_400_000;
 const MAX_ANSWER_BYTES: usize = 1024 * 1024;
 /// Core reads the workspaces of these settings.
 const WORKSPACE_SETTINGS: [&str; 4] = [
@@ -233,13 +237,94 @@ async fn last_record(state: &AppState, item: Item) -> Result<Value, String> {
 /// Permissions of the managed identities of FDAI that are missing or not needed. Without an inventory only
 /// the list of the installer is known.
 async fn access_plan(state: &AppState) -> Result<access::Access, String> {
-    Ok(compared_access(state).await?.0)
+    Ok(compared_access(state, &[]).await?.plan)
 }
 
-/// The same plan with the comparison and the names of the subscriptions it was made from.
-async fn compared_access(state: &AppState) -> Result<(access::Access, Value, Value), String> {
+/// The plan with what it was made from: the inventory, the comparison and the names of the subscriptions.
+struct Compared {
+    plan: access::Access,
+    snapshot: super::part8_deployment_identities::LiveRbacSnapshot,
+    design: Value,
+    names: Value,
+}
+
+/// Keeps what a question in the chat needed for a week, at most 50, each once.
+fn asked_access_sql(asked: &[Value], now_ms: u64) -> String {
+    let rows: serde_json::Map<String, Value> = asked
+        .iter()
+        .map(|one| {
+            let mut kept = json!({ "at_ms": now_ms });
+            for key in ["principal", "role", "scope"] {
+                kept[key] = one[key].clone();
+            }
+            (short_hash(&format!("{}|{}|{}", one["principal"], one["role"], one["scope"]).to_ascii_lowercase(), 24), kept)
+        })
+        .collect();
+    let rows = Value::Object(rows).to_string().replace('\'', "''");
+    format!(
+        "INSERT INTO state_kv (key, value, updated_at) VALUES ('{ASKED_ACCESS_KEY}', '{rows}'::jsonb, NOW()) \
+         ON CONFLICT (key) DO UPDATE SET updated_at = NOW(), value = (SELECT COALESCE(jsonb_object_agg(k, v), '{{}}'::jsonb) FROM ( \
+             SELECT k, v FROM jsonb_each(state_kv.value || EXCLUDED.value) AS e(k, v) \
+             WHERE (v->>'at_ms')::bigint > {} ORDER BY (v->>'at_ms')::bigint DESC LIMIT 50) AS recent) \
+         RETURNING 1",
+        now_ms.saturating_sub(ASKED_ACCESS_KEPT_MS)
+    )
+}
+
+/// What questions needed, and what the identities of FDAI lost in Azure, as Core noticed it.
+async fn asked_access(db: &crate::db::DbHandle) -> Vec<Value> {
+    let sql = format!(
+        "SELECT COALESCE(jsonb_agg(one), '[]'::jsonb)::text FROM ( \
+             SELECT v AS one FROM state_kv, jsonb_each(value) AS e(k, v) WHERE key = '{ASKED_ACCESS_KEY}' \
+             UNION ALL SELECT one FROM state_kv, jsonb_array_elements(value->'lost') AS l(one) WHERE key = '{LOST_ACCESS_KEY}') AS every"
+    );
+    let found = db.query_single_readonly(&sql).await.ok();
+    let value: Value = found.and_then(|f| serde_json::from_str(&crate::db::cell_str(f.rows.first()?, 0)).ok()).unwrap_or_default();
+    let since = now_ms().saturating_sub(ASKED_ACCESS_KEPT_MS);
+    value.as_array().into_iter().flatten().filter(|one| one["at_ms"].as_u64().is_some_and(|at| at > since)).cloned().collect()
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().and_then(|d| u64::try_from(d.as_millis()).ok()).unwrap_or(0)
+}
+
+/// The rights that Core was refused while it read for a question, as the chat shows them. They also join the list
+/// of missing permissions, so an Owner can give them later. A failure to keep them is no failure of the answer.
+pub(crate) async fn access_needs_for_chat(state: &AppState, mut refused: Vec<Value>) -> Vec<Value> {
+    if refused.iter().any(|one| one["scope"].as_str().is_some_and(|s| s.starts_with("workspace:"))) {
+        // The log service only names the ID that the workspace has there.
+        let known = resources(state, Item::Access).await.unwrap_or_default();
+        for one in &mut refused {
+            let Some(id) = one["scope"].as_str().and_then(|s| s.strip_prefix("workspace:")) else { continue };
+            one["scope"] = json!(known.iter().find(|w| w.customer_id.eq_ignore_ascii_case(id)).map(|w| w.id.as_str()));
+        }
+        refused.retain(|one| one["scope"].is_string());
+    }
+    let at = now_ms();
+    for one in &mut refused {
+        one["at_ms"] = json!(at);
+    }
+    // What only a person may read joins no list, because FDAI never gets that role.
+    let for_good: Vec<Value> = refused.iter().filter(|one| one["only_lent"] != true).cloned().collect();
+    if !for_good.is_empty() && state.db.settings_mutations_allowed() && state.db.save_counted(&asked_access_sql(&for_good, at)).await.is_err() {
+        eprintln!("chat evidence: a missing permission was not added to the list");
+    }
+    let Ok(found) = compared_access(state, &refused).await else { return Vec::new() };
+    let may_lend = !sign_in_app().is_null();
+    refused
+        .iter()
+        .filter_map(|one| {
+            let mut need = access::need_for_chat(one, &found.plan, &found.snapshot, &found.design, &found.names)?;
+            need["lendable"] = json!(may_lend && need["lendable"] == true && need["is_person"] != true);
+            Some(need)
+        })
+        .collect()
+}
+
+/// `refused` is what this question just needed, so the newest time counts.
+async fn compared_access(state: &AppState, refused: &[Value]) -> Result<Compared, String> {
     use super::part8_deployment_identities as identities;
-    let (snapshot, last) = tokio::join!(identities::fetch_live_rbac_snapshot(state), last_record(state, Item::Access));
+    let (snapshot, last, asked) = tokio::join!(identities::fetch_live_rbac_snapshot(state), last_record(state, Item::Access), asked_access(&state.db));
     let mut design = if snapshot.db_measured {
         let manifest = fdai_contracts::azure_identity_manifest::load_embedded_azure_identity_manifest()?;
         identities::build_deployment_identities_payload_filtered(&manifest, &snapshot, "live", None, None, None, None)
@@ -251,12 +336,14 @@ async fn compared_access(state: &AppState) -> Result<(access::Access, Value, Val
     }
     let steps = last?["steps"].as_object().cloned().unwrap_or_default();
     let names = crate::repos::overview::fetch_subscription_names(&state.db).await;
-    Ok((access::plan(&access::pending_setting(), &snapshot, &design, &steps).named(&names), design, names))
+    let mut plan = access::plan(&access::pending_setting(), &snapshot, &design, &steps);
+    access::add_asked(&mut plan, &snapshot, &design, &steps, &[refused, &asked].concat());
+    Ok(Compared { plan: plan.named(&names), snapshot, design, names })
 }
 
 /// The identities of FDAI for the chat, from the same comparison as the screen. `None` when it was not read.
 pub(crate) async fn own_identities_for_chat(state: &AppState) -> Option<Value> {
-    let (plan, design, names) = compared_access(state).await.ok()?;
+    let Compared { plan, design, names, .. } = compared_access(state, &[]).await.ok()?;
     let accounts: Vec<Value> = design["identities"].as_array().into_iter().flatten().filter_map(|e| access::account_for_chat(e, &names)).collect();
     Some(json!({
         "measured": !design.is_null(), "observed_at": design["evidence_freshness"]["last_synced_at_utc"],
@@ -948,6 +1035,42 @@ async fn send_with_cli_sign_in(url: &str, request: &AzureRequest) -> Result<(u16
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::repos::test_graph::TestGraph;
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_right_that_was_asked_for_is_kept_once_and_for_a_week() {
+        let graph = TestGraph::create("asked_access", &[], &[]).await;
+        graph.run("CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())").await;
+        let writer = graph.writable();
+        let day = 86_400_000_u64;
+        let ask = |scope: &str| json!({ "principal": "p", "role": "Reader", "scope": scope, "action": "o'x" });
+        let kept = async || {
+            let found = graph.db.query_single_readonly(&format!("SELECT value::text FROM state_kv WHERE key = '{ASKED_ACCESS_KEY}'")).await.unwrap();
+            let value: Value = serde_json::from_str(&crate::db::cell_str(&found.rows[0], 0)).unwrap();
+            let mut scopes: Vec<(String, u64)> = value.as_object().unwrap().values().map(|v| (v["scope"].as_str().unwrap().into(), v["at_ms"].as_u64().unwrap() / day)).collect();
+            scopes.sort();
+            scopes
+        };
+        assert_eq!(writer.save_counted(&asked_access_sql(&[ask("/a"), ask("/b")], 10 * day)).await, Ok(1));
+        assert_eq!(writer.save_counted(&asked_access_sql(&[ask("/A"), ask("/c")], 12 * day)).await, Ok(1));
+        assert_eq!(kept().await, [("/A".into(), 12), ("/b".into(), 10), ("/c".into(), 12)]);
+        assert_eq!(writer.save_counted(&asked_access_sql(&[ask("/d")], 18 * day)).await, Ok(1));
+        assert_eq!(kept().await, [("/A".into(), 12), ("/c".into(), 12), ("/d".into(), 18)]);
+
+        // Core tells what the identities of FDAI lost. Both are offered for a week.
+        let now = now_ms();
+        graph.run("DELETE FROM state_kv").await;
+        let lost = |scope: &str, at_ms: u64| json!({ "principal": "p", "role": "Reader", "scope": scope, "at_ms": at_ms, "told": "t" });
+        let record = json!({ "rights": {}, "lost": [lost("/new", now), lost("/old", now - 8 * day)] });
+        graph.run(&format!("INSERT INTO state_kv (key, value) VALUES ('{LOST_ACCESS_KEY}', '{record}'::jsonb)")).await;
+        let offered = async || asked_access(&graph.db).await.into_iter().map(|one| one["scope"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(offered().await, ["/new"]);
+        assert_eq!(writer.save_counted(&asked_access_sql(&[ask("/e")], now)).await, Ok(1));
+        assert_eq!(offered().await.len(), 2);
+        graph.remove().await;
+    }
+
 
     const WORKSPACE: &str = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/microsoft.operationalinsights/workspaces/log";
 

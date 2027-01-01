@@ -704,6 +704,8 @@
       bodyWrap.appendChild(barsWrap);
     } else if (surface.kind === "metric_line_chart") {
       appendMetricLines(bodyWrap, payload, title, t);
+    } else if (surface.kind === "connection_path") {
+      appendConnectionPath(bodyWrap, payload, t);
     } else if (surface.kind === "bitemporal_timeline") {
       appendChangeTimeline(bodyWrap, payload, t);
     } else if (surface.kind === "pantheon_tradeoff_matrix") {
@@ -787,7 +789,48 @@
         el("span", {}, `${line.label} · ${t("최근", "latest")} ${show(newest)} · ${t("최고", "peak")} ${show(Math.max(...values))}`),
       ]);
     });
-    bodyWrap.append(el("div", { className: "ed-agui-svg-wrap" }, svg), el("div", { className: "ed-agui-cidr-legend" }, legend));
+    bodyWrap.append(el("div", { className: "ed-agui-svg-wrap" }, svg), el("div", { className: "ed-agui-cidr-legend" }, legend), metricTable(lines, slots, show, t));
+  }
+
+  /* The same values as a table, newest first. It is built when it is opened. */
+  function metricTable(lines, slots, show, t) {
+    const box = el("details", { className: "ed-agui-values" }, el("summary", {}, t("표로 보기", "Show as a table")));
+    box.addEventListener("toggle", () => {
+      if (!box.open || box.querySelector("table")) return;
+      const cells = (tag, texts) => el("tr", {}, texts.map((text) => el(tag, {}, text)));
+      const values = lines.map((line) => new Map(line.points.map((p) => [p.at, p.value])));
+      box.appendChild(el("div", { className: "chat-md-table-wrap" }, el("table", { className: "chat-md-table" }, [
+        el("thead", {}, cells("th", [t("시각", "Time"), ...lines.map((line) => line.label)])),
+        el("tbody", {}, slots.slice().reverse().map((at) => cells("td", [at, ...values.map((own) => (own.has(at) ? show(own.get(at)) : "-"))]))),
+      ])));
+    });
+    return box;
+  }
+
+  /** One line from the source to the target. Each step says in words and with a sign whether it lets the traffic through. */
+  function appendConnectionPath(bodyWrap, payload, t) {
+    const words = { open: ["✓", t("통과", "Open")], blocked: ["✕", t("막힘", "Blocked")], unknown: ["?", t("확인 못 함", "Not known")] };
+    const end = (one, label) => el("li", { className: "ed-way-step is-end" }, [
+      el("span", { className: "ed-way-mark", "aria-hidden": "true" }),
+      el("div", { className: "ed-way-text" }, [el("span", {}, label), el("strong", { "data-i18n-skip": "" }, one?.name || "-"), one?.address ? el("span", {}, one.address) : null].filter(Boolean)),
+    ]);
+    let isCut = false;
+    const steps = (payload.steps || []).map((step) => {
+      const [mark, word] = words[step.is] || words.unknown;
+      const row = el("li", { className: `ed-way-step is-${step.is}${isCut ? " is-after" : ""}` }, [
+        el("span", { className: "ed-way-mark", "aria-hidden": "true" }, mark),
+        el("div", { className: "ed-way-text" }, [
+          el("strong", {}, t(step.label_ko, step.label_en)),
+          step.names ? el("span", { "data-i18n-skip": "" }, step.names) : null,
+        ].filter(Boolean)),
+        el("span", { className: "ed-way-word" }, word),
+      ]);
+      isCut = isCut || step.is === "blocked";
+      return row;
+    });
+    const last = end(payload.to, t("도착", "To"));
+    if (isCut) last.classList.add("is-after");
+    bodyWrap.append(el("ol", { className: "ed-way" }, [end(payload.from, t("출발", "From")), ...steps, last]));
   }
 
   /** Stacked columns per hour or day, then the created and deleted resources by name. */

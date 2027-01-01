@@ -47,8 +47,17 @@ pub async fn fetch_ontology_instances_states(db: &DbHandle) -> Value {
           ELSE (SELECT COALESCE(sum(cnt - 1), 0) FROM (SELECT count(*) AS cnt FROM ontology_link \
                   GROUP BY from_id, to_id, link_type HAVING count(*) > 1) dup) END";
 
-    let (types_res, totals_res) =
-        tokio::join!(db.query_single_readonly(&by_type_sql), db.query_single_readonly(totals_sql));
+    // The Core compares every stored object with its type once a day.
+    let check_sql = "SELECT value::text FROM state_kv WHERE key = 'ontology:object-check' LIMIT 1";
+    let (types_res, totals_res, check) = tokio::join!(
+        db.query_single_readonly(&by_type_sql),
+        db.query_single_readonly(totals_sql),
+        db.query_single_readonly(check_sql)
+    );
+    let object_check: Option<Value> = check
+        .ok()
+        .and_then(|found| found.rows.first().map(|row| cell_str(row, 0)))
+        .and_then(|text| serde_json::from_str(&text).ok());
     let (Ok(types), Ok(tot_q)) = (types_res, totals_res) else {
         return db.not_measured(
             "governance",
@@ -109,6 +118,8 @@ pub async fn fetch_ontology_instances_states(db: &DbHandle) -> Value {
         "azure_connectivity_pct": azure_connectivity_pct,
         "dangling_links": dangling_links,
         "duplicate_links": duplicate_links,
+        "object_check": object_check,
+        "type_usage": super::type_usage::all(),
         "integrity_verified": dangling_links == 0 && duplicate_links == 0,
         "temporal_causal_hot": super::temporal_causal_hot_summary::fetch_temporal_causal_hot_summary(db).await,
         "by_object_type": by_object_type

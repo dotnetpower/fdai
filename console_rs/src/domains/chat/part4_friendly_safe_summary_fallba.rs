@@ -1112,20 +1112,13 @@ pub(super) async fn relay_upstream_chat_stream_live(
 
     let http = shared_http_client();
     let body_bytes = Bytes::from(payload.to_string());
-    let resolved_auth = match &auth.authorization {
-        Some(a) => Some(a.clone()),
-        None => upstream.resolve_effective_auth(None).await,
-    };
     let mut builder = Request::builder()
         .method(Method::POST)
         .uri(uri)
         .header(header::ACCEPT, "text/event-stream, application/json")
         .header(header::CONTENT_TYPE, "application/json");
-    if let Some(auth_val) = &resolved_auth {
-        builder = builder.header(header::AUTHORIZATION, auth_val.as_str());
-    }
-    if let Some(session_val) = &auth.local_session {
-        builder = builder.header(LOCAL_SESSION_HEADER, session_val.as_str());
+    for (name, value) in auth.to_operator(upstream).await {
+        builder = builder.header(name, value);
     }
     let server_envelope = fdai_domain_core::llm_guardrails::resolve_ingress_budget_envelope(
         fdai_domain_core::llm_guardrails::LlmWorkloadProfile::InteractiveChat,

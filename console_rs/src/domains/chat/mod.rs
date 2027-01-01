@@ -107,7 +107,7 @@ use part1_answerverificationmetrics::{
     sanitize_memory_learning_text, secure_json_response, serialize_stored_session,
     shared_http_client, snapshot_answer_verification_metrics, try_acquire_chat_write_lease,
     validate_same_origin_write_request, AnswerVerificationMetrics, ChatMemoryStore,
-    ChatTurnTimings, ChatWriteLease, ContextQuery, ParsedStreamRequest, SafeAuthHeaders,
+    ChatTurnTimings, ChatWriteLease, ContextQuery, LentSignIn, ParsedStreamRequest, SafeAuthHeaders,
     SessionHistoryContext, SessionsQuery, SharedChatStore, StoredChatSession, StoredChatTurn,
     StreamLeaseGuard, UpstreamStreamResult, ACTIVE_CHAT_STREAMS, ACTIVE_CHAT_WRITES,
     ANSWER_VERIFICATION_METRICS, LOCAL_SESSION_HEADER, MAX_AUTH_HEADER_BYTES, MAX_CHAT_BODY_BYTES,
@@ -122,8 +122,8 @@ pub use part1_answerverificationmetrics::{panel_ids, router};
 mod part2_chat_stream;
 #[allow(unused_imports)]
 use part2_chat_stream::{
-    api_chat_messages, api_chat_stream, decode_percent_ascii_for_security,
-    extract_safe_auth_headers, extract_safe_header, is_zero_width_obfuscation,
+    answer_in_one_piece, api_chat_messages, api_chat_stream, Asker, decode_percent_ascii_for_security,
+    extract_safe_auth_headers, extract_safe_header, is_zero_width_obfuscation, AZURE_ONCE_HEADER,
     normalize_obfuscated_ascii, normalize_session_filter, sanitize_prompt_contract_markers,
     sanitize_request_id, NormalizedQuery,
 };
@@ -177,12 +177,16 @@ use part5_executed_query_buckets::{
     turn_verification,
 };
 mod ledger_census_context;
+mod regular_checks;
+mod turn_basis;
+pub use regular_checks::spawn_regular_checks;
 mod network_answer;
 mod number_review;
 mod plain_words;
 mod planned_evidence;
 mod planned_orders;
 pub(crate) use planned_orders::action_name;
+mod retention_orders;
 mod revision_orders;
 mod rule_orders;
 mod waf_orders;
@@ -190,7 +194,7 @@ mod ratings;
 mod turn_record;
 mod planned_surfaces;
 use planned_evidence::{
-    apply_plan_intent, apply_plan_to_bundle, is_about_file, needs_plan, plan_and_read, planned_payload, read_with_document, PriorTurns,
+    apply_plan_intent, apply_plan_to_bundle, is_about_file, needs_plan, plan_and_read, planned_payload, post_to_operator, read_with_document, PriorTurns,
     records_without_model, PlannedEvidence,
 };
 use planned_surfaces::{planned_insight, planned_surfaces};
@@ -230,6 +234,7 @@ mod outside_tools;
 mod investigations;
 mod change_judgment;
 mod asked_agents;
+mod asked_resources;
 mod chat_attachment_cli_summary;
 mod chat_attachment_document;
 mod chat_attachment_image;

@@ -2868,6 +2868,10 @@ a:hover > :is(code, .cs-inline-code, .chat-inline-code, .inline-code) {
 .agent-mention-row > strong, .agent-mention-role { flex: 0 0 auto; white-space: nowrap; }
 .agent-mention-role { color: var(--cs-text-soft); }
 .agent-mention-duty { min-width: 0; flex: 1 1 auto; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--cs-text-soft); }
+/* A resource name is what people tell apart, so it keeps its room before the group. */
+.agent-mention-row.is-resource > strong { flex: 0 1 auto; min-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.agent-mention-row.is-resource .agent-mention-role { display: none; }
+.agent-mention-row.is-resource .agent-ico { border-radius: 0; }
 .agent-ask-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .agent-ask-chip, .ed-asked { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--cs-text); }
 .agent-ask-chip { padding: 2px 4px 2px 8px; border: 1px solid var(--cs-hairline); border-radius: 999px; background: var(--cs-shade); }
@@ -10719,11 +10723,21 @@ details[open] > summary > .ed-chev {
 }
 
 .ed-order-row textarea { resize: vertical; line-height: 1.55; }
+/* The shared height of a field leaves no room for more, and the last line of the letters was cut. */
+.ed-order-row select { padding-block: 0; }
 .ed-order-row :is(input, select, textarea):focus-visible { outline: 2px solid var(--ed-accent); outline-offset: 1px; }
 .ed-order-row :disabled { opacity: 0.7; }
 .ed-order-status { flex: 1 1 200px; margin: 0; color: var(--ed-ink-2); font-size: 13px; line-height: 1.5; }
 .ed-order-status[data-tone="error"] { color: var(--cs-danger, #b42318); }
 .ed-order .ed-proposal-actions { margin-left: auto; }
+
+/* What could not be read without a role. */
+.ed-right-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ed-right { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding-top: 8px; border-top: 1px solid var(--ed-line); }
+.ed-right-words { display: grid; flex: 1 1 220px; gap: 2px; min-width: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.ed-right-words > strong { font-weight: 600; }
+.ed-right-words > span, .ed-right-state { color: var(--ed-ink-2); font-size: 12px; }
+.ed-rights .ed-proposal-actions { margin-left: auto; }
 
 /* Sources: footnote ledger with a verification badge. */
 .ed-src {
@@ -13219,6 +13233,22 @@ html[data-chat-visuals="off"] [data-agui-surface] {
   font-size: 12px;
   color: var(--ed-ink-2);
 }
+.ed-way { display: grid; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.ed-way-step { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 38px; padding: 4px 8px 4px 0; border-radius: 6px; }
+.ed-way-step + .ed-way-step::before { content: ""; position: absolute; left: 11px; top: calc(-50% + 12px); height: calc(100% - 24px); border-left: 2px solid var(--ed-line-strong); }
+.ed-way-step.is-after::before { border-left-style: dashed; }
+.ed-way-mark { display: grid; place-items: center; width: 24px; height: 24px; border: 1.5px solid var(--ed-line-strong); border-radius: 50%; background: var(--cs-card); color: var(--ed-ink-2); font-size: 12px; font-weight: 700; z-index: 1; }
+.ed-way-step.is-end .ed-way-mark { width: 12px; height: 12px; margin-left: 6px; background: var(--ed-ink-2); border-color: var(--ed-ink-2); }
+.ed-way-step.is-open .ed-way-mark { border-color: #2f7d57; color: #2f7d57; }
+.ed-way-step.is-blocked { background: color-mix(in srgb, #b4423b 9%, transparent); }
+.ed-way-step.is-blocked .ed-way-mark { border-color: #b4423b; background: #b4423b; color: #fff; }
+.ed-way-text { display: flex; flex-wrap: wrap; gap: 2px 8px; min-width: 0; color: var(--ed-ink-2); overflow-wrap: anywhere; }
+.ed-way-text > strong { color: var(--ed-ink); font-weight: 600; }
+.ed-way-word { color: var(--ed-ink-2); white-space: nowrap; }
+.ed-way-step.is-blocked .ed-way-word { color: var(--ed-ink); font-weight: 600; }
+.ed-agui-values { margin-top: 8px; font-size: 13px; }
+.ed-agui-values > summary { width: fit-content; color: var(--ed-ink-2); cursor: pointer; }
+.ed-agui-values > .chat-md-table-wrap { max-height: 260px; overflow: auto; }
 .ed-agui-legend-item {
   display: inline-flex;
   align-items: center;

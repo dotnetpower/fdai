@@ -1,12 +1,12 @@
 schema_version: 1.0.0
 name: remediate.set-retention-policy
-version: 1.0.0
+version: 1.1.0
 operation: update
 interfaces:
 - ControlPlane
 - IdempotentByKey
 - RequiresInventoryFresh
-rollback_contract: pr_revert
+rollback_contract: snapshot_restore
 irreversible: false
 default_mode: shadow
 promotion_gate:
@@ -26,16 +26,16 @@ stop_conditions:
 blast_radius:
   computation: static_enum
   static_bucket: resource
-description: Adjust retention on a log-workspace or blob soft-delete container down toward
-  the operator-supplied target (never below the compliance floor the rule declares). Rollback
-  via PR revert.
+description: Change how many days a Log Analytics workspace keeps its logs. A rule only shortens the
+  time down to the most that it accepts, and a person names the days. Azure waits 30 days before it
+  deletes what a shorter time no longer covers, so a rollback within that time loses nothing.
 category: remediation
 trigger_kind:
-  kind: rule_violation
-execution_path: pr_native
+  kind: both
+execution_path: direct_api
 ceiling_by_tier:
   t0:
-    max_autonomy: enforce_auto
+    max_autonomy: enforce_hil
     min_role: contributor
   t1:
     max_autonomy: shadow_only
@@ -43,9 +43,23 @@ ceiling_by_tier:
   t2:
     max_autonomy: shadow_only
     min_role: approver
+argument_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    retention_days:
+      type: integer
+      minimum: 30
+      maximum: 730
+      x-fdai-audit-safe: true
+    max_retention_days:
+      type: integer
+      minimum: 30
+      maximum: 730
+      x-fdai-audit-safe: true
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.set-retention-policy@1.0.0
-  content_hash: sha256:20ec084f04e5cc9da82a50b90fb823caf400c94ffee0eb767f1f5489e7e25d70
+  resolved_ref: action-type:remediate.set-retention-policy@1.1.0
+  content_hash: sha256:207b67642afba54408cfd2a5973aa0f1236aff5bc143ddda05f9cf28f6607faf
   license: MIT
-  retrieved_at: "2026-07-29T00:00:00Z"
+  retrieved_at: "2027-01-02T00:00:00Z"

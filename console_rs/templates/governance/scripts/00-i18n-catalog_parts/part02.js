@@ -210,7 +210,7 @@
     "적정 크기로 조정": "Right-size the resource",
     "구독 필수 태그 추가": "Add required subscription tags",
     "보안 센서 배포": "Deploy the security sensor",
-    "보존 기간 설정": "Set the retention period",
+    "로그 보관 기간 바꾸기": "Change how long logs are kept",
     "워크로드 긴급 패치": "Patch the workload urgently",
     "사용하지 않는 리소스 제거": "Remove the unused resource",
     "조건부 액세스로 위치 차단": "Block the location with Conditional Access",

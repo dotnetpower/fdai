@@ -1,10 +1,11 @@
 // Copyright (c) 2026 FDAI contributors
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Restarts an app in an AKS cluster and changes how many copies of it run. Nothing else in a cluster is
-//! read or written, and no secret ever is.
+//! Restarts an app in an AKS cluster, changes how many copies of it run, and returns it to an earlier
+//! version. Nothing else in a cluster is read or written, and no Kubernetes secret ever is.
 
 use super::{Azure, ProviderError, Seen, CALL_TIMEOUT, MAX_ANSWER_BYTES};
+use fdai_agents::app_version;
 use fdai_agents::change::Change;
 use fdai_agents::workload::{self, Workload, RESTART_NOTE};
 use fdai_http_runtime::aks_access::{access_of, why_closed, ACCESS_FILE, AUDIENCE, CLUSTER};
@@ -58,6 +59,17 @@ impl Cluster {
     }
 }
 
+impl Cluster {
+    /// The versions of the app that Kubernetes keeps.
+    async fn versions(&self, app: &Workload<'_>, shown: &Value) -> Result<Vec<Value>, ProviderError> {
+        let path = app_version::list_path(app.namespace, shown);
+        let list = self.call(Method::GET, &path, &Value::Null).await?;
+        let more = list["metadata"]["continue"].as_str().is_some_and(|next| !next.is_empty());
+        let all = list["items"].as_array().filter(|_| !more).cloned();
+        all.ok_or_else(|| unknown("cluster_versions_incomplete"))
+    }
+}
+
 /// The app that a change is about. [`super::Azure::read`] and `write` get the Azure path of it.
 fn app_at(scope: &str) -> Result<Workload<'_>, ProviderError> {
     Workload::of(scope).ok_or_else(|| ProviderError::Refused(String::from("no_app_of_a_cluster")))
@@ -98,6 +110,11 @@ impl Azure {
             let value = workload::restart_state(&shown, *since);
             return Ok(Seen::new(value, workload::has_rolled_out(&shown)));
         }
+        if let Change::AppVersion { to } = change {
+            let value = app_version::state(&shown, &cluster.versions(&app, &shown).await?, to);
+            let value = value.ok_or_else(|| unknown("cluster_answer_without_the_app"))?;
+            return Ok(Seen::new(value, workload::is_noticed(&shown)));
+        }
         let path = format!("/apis/autoscaling/v2/namespaces/{}/horizontalpodautoscalers", app.namespace);
         let scalers = cluster.call(Method::GET, &path, &Value::Null).await?;
         let more = scalers["metadata"]["continue"].as_str().is_some_and(|next| !next.is_empty());
@@ -109,6 +126,13 @@ impl Azure {
 
     pub(super) async fn write_app(&self, scope: &str, change: &Change, value: &Value) -> Result<(), ProviderError> {
         let app = app_at(scope)?;
+        if matches!(change, Change::AppVersion { .. }) {
+            let cluster = self.cluster(app.cluster).await?;
+            let shown = cluster.call(Method::GET, &app.path(), &Value::Null).await?;
+            let body = app_version::to_send(&shown, &cluster.versions(&app, &shown).await?, value);
+            let gone = || ProviderError::Refused(String::from("the_version_is_gone"));
+            return cluster.call(Method::PATCH, &app.path(), &body.ok_or_else(gone)?).await.map(|_| ());
+        }
         let body = match change {
             Change::Rollout { since } => json!({"spec": {"template": {"metadata": {"annotations": {
                 RESTART_NOTE: since.to_string(),

@@ -471,7 +471,8 @@
       const qs = new URLSearchParams(window.location.search).get("lang");
       if (qs === "en" || qs === "ko") return qs;
       try {
-        const stored = localStorage.getItem("fdai_v1_lang");
+        // The Console keeps the chosen language here. The second name is from earlier versions.
+        const stored = JSON.parse(localStorage.getItem("fdai-console-browser-prefs") || "{}").lang || localStorage.getItem("fdai_v1_lang");
         if (stored === "en" || stored === "ko") return stored;
       } catch (_) {}
       return (navigator.language || "ko").toLowerCase().startsWith("en") ? "en" : "ko";
@@ -866,17 +867,16 @@
       applyTheme(currentTheme);
     });
 
-    $("arLangKo").addEventListener("click", () => {
-      lang = "ko";
-      try { localStorage.setItem("fdai_v1_lang", "ko"); } catch (_) {}
+    function chooseLang(next) {
+      lang = next;
+      try {
+        const prefs = JSON.parse(localStorage.getItem("fdai-console-browser-prefs") || "{}");
+        localStorage.setItem("fdai-console-browser-prefs", JSON.stringify({ ...prefs, lang: next }));
+      } catch (_) {}
       render();
-    });
-
-    $("arLangEn").addEventListener("click", () => {
-      lang = "en";
-      try { localStorage.setItem("fdai_v1_lang", "en"); } catch (_) {}
-      render();
-    });
+    }
+    $("arLangKo").addEventListener("click", () => chooseLang("ko"));
+    $("arLangEn").addEventListener("click", () => chooseLang("en"));
 
     render();
   })();

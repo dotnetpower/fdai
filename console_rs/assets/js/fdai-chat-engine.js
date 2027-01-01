@@ -5,5 +5,6 @@
 /* @include: js/chat-engine/02-trajectory-and-telemetry.js */
 /* @include: js/chat-engine/03-support-and-insights.js */
 /* @include: js/chat-engine/03b-support-case-opening.js */
+/* @include: js/chat-engine/03c-missing-rights.js */
 /* @include: js/chat-engine/04-ag-ui-and-stream.js */
 /* @include: js/chat-engine/05-tail.js */

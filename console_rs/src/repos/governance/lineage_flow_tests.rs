@@ -7,6 +7,8 @@
 use super::lineage_flow::{snapshot, Ask};
 use super::lineage_records::{fetch_original, fetch_reads, fetch_trace};
 use super::relation_map::{fetch_changes, fetch_relations};
+use super::setting_history::fetch_setting_history;
+use crate::repos::operations::undeclared_argument;
 use crate::repos::test_graph::TestGraph;
 use crate::DbHandle;
 use serde_json::Value;
@@ -21,7 +23,7 @@ const TABLES: &str = "DROP TABLE ontology_finding; \
     CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
     CREATE TABLE inventory_observation_journal (watermark bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, \
       subject_kind text DEFAULT 'object', subject_ref text, subject_type text DEFAULT 'x', mutation_kind text DEFAULT 'upsert', \
-      source_identity text, properties jsonb DEFAULT '{}', content_digest text, idempotency_key text, \
+      source_identity text, properties jsonb DEFAULT '{}', properties_complete boolean DEFAULT false, content_digest text, idempotency_key text, \
       observed_at timestamptz DEFAULT now() - interval '1 hour', recorded_at timestamptz DEFAULT now() - interval '1 hour'); \
     CREATE INDEX ON inventory_observation_journal (subject_kind, subject_ref);";
 
@@ -235,4 +237,35 @@ async fn a_trace_and_the_original_records_come_from_the_stored_rows() {
     assert_eq!(logs["items"].as_array().map(Vec::len), Some(3));
     assert!(!logs.to_string().contains("hunter2"), "a password is masked");
     assert_eq!(original.expect("original")["original"]["properties"]["name"], "vm1");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn only_complete_reads_make_the_history_of_settings() {
+    let graph = filled("setting_history").await;
+    graph
+        .run(
+            "INSERT INTO inventory_observation_journal (subject_ref, source_identity, properties_complete, properties) VALUES \
+               ('scope-1/db1', 'list', true, '{\"properties\": {\"tls\": \"1.0\", \"mode\": \"a\"}}'), \
+               ('scope-1/db1', 'logs', false, '{\"properties\": {\"tls\": \"9.9\"}}'), \
+               ('scope-1/db1', 'list', true, '{\"properties\": {\"tls\": \"1.2\", \"mode\": \"a\"}}'); \
+             INSERT INTO state_kv (key, value) VALUES ('operator-projection:workflow:workflow.action-type-list', \
+               '{\"action_types\": [{\"name\": \"remediate.x\", \"argument_schema\": {\"type\": \"object\", \"additionalProperties\": false, \
+                 \"required\": [\"level\"], \"properties\": {\"level\": {\"type\": \"string\"}}}}]}')",
+        )
+        .await;
+    let history = fetch_setting_history(&graph.db, "scope-1/db1", 10).await;
+    let other = fetch_setting_history(&graph.db, "scope-1/vm1", 10).await;
+    let mut asked = Vec::new();
+    for parameters in [serde_json::json!({"level": "a"}), serde_json::json!({}), serde_json::json!({"level": "a", "more": 1})] {
+        asked.push(undeclared_argument(&graph.db, "remediate.x", &parameters).await);
+    }
+    graph.remove().await;
+
+    let history = history.expect("history");
+    assert_eq!(history["total"], 1, "{history}");
+    assert_eq!(history["items"][0]["values"], serde_json::json!([{"path": "properties.tls", "from": "1.0", "to": "1.2"}]));
+    assert_eq!(other.expect("other")["reads"], 0);
+    let said: Vec<Option<&str>> = asked.iter().map(Option::as_deref).collect();
+    assert_eq!(said, [None, Some("argument_missing:level"), Some("argument_unknown:more")]);
 }

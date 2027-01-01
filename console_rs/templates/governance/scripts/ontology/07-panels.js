@@ -22,7 +22,7 @@
       function openResource(n, trigger) {
         if (isRight(n)) return openRight(n.id, trigger);
         const identity = n.resource_type === "managed-identity";
-        const build = ([d, bad3, reads, rights]) => {
+        const build = ([d, bad3, reads, rights, past]) => {
           const { links, notes } = split(d), gov = d.governance_context || {}, rec = d.recorded_state || {}, r = { ...d.root, ...(d.nodes.find((x) => x.id === d.root.id) || {}) };
           const state = govStateKo(rec.operational?.value || r.operational_state);
           const seen = ago(rec.freshness_seconds);
@@ -52,6 +52,7 @@
               ...(gov.evaluated ? [{ title: T("규칙 점검", "Rule results"), facts: [[T("위반", "Violated"), cnt(bad)], [T("준수", "Met"), cnt(gov.compliant_count)], [T("판단 보류", "Undecided"), cnt(gov.abstained_count)]], list: [] }] : []),
               ...(bad3.items.length ? [{ title: T("위반이 나온 과정", "How the violations came about"), count: cnt(bad3.total), list: bad3.items.map((i) => ({ name: itemName(i), sub: `${grade(i.severity)} · ${actName(i.action)}`, onOpen: () => leaveDrawer(() => openFlow({ follow: i.id })) })) }] : []),
               ...rights,
+              ...settingHistory(past, n, trigger),
               ...(notes.length ? [{ title: T("변경 기록과 알림", "Changes and notices"), count: cnt(notes.length), list: notes.map((l) => l.node).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at))).map((x) => ({ name: recordName(x), sub: hTimestamp(x.updated_at), onOpen: (t) => openRecord(x, t instanceof Element ? t : trigger) })) }] : []),
               ...(d.applicable_actions?.length ? [{ title: T("할 수 있는 조치", "Possible actions"), text: T("여기서 실행되지는 않습니다. 안전장치 확인과 담당자 승인이 필요합니다.", "Nothing runs from here. Safeguards and an approval are needed."), list: d.applicable_actions.map((a) => ({ name: ACTION_NAMES[a.action_type] ? T(...ACTION_NAMES[a.action_type]) : hAction(a.action_type), sub: T(...window.fdaiChangeAbility(true, a.proof)) })) }] : []),
               ...(reads.items.length ? [{ title: T("읽은 기록", "Reads"), count: latestOf(reads), list: reads.items.map((x) => ({ name: hTimestamp(x.read_at), sub: readerName(x.source), onOpen: (t) => openRead(x, again(t, trigger)) })) }] : []),
@@ -63,11 +64,32 @@
         const read = () => Promise.all([
           get(`${API}/instances/explore?depth=1&limit=200&activity_limit=1&root=${enc(n.id)}`),
           askItems({ resource_id: n.id, limit: 100 }), ask("lineage/reads", { resource_id: n.id, limit: 30 }),
-          R().sections(n.id, { identity }),
+          R().sections(n.id, { identity }), ask("lineage/settings", { resource_id: n.id, limit: 30 }).catch(() => null),
         ]);
         const mark = ([d, bad]) => JSON.stringify([{ ...d.recorded_state, observed_at: "", freshness_seconds: 0 }, d.nodes, d.edges || d.links, bad.total]);
         let shown = "";
         openPanel({ ...base, checked: { label: T("마지막 확인", "Last read"), at: "" }, summary: T("연결과 상태를 불러오고 있습니다.", "Loading its links and state."), load: () => read().then((got) => { shown = mark(got); return build(got); }), again: () => read().then((got) => { if (mark(got) === shown) return null; shown = mark(got); return build(got); }), pending: [T("내용", "Content"), ...R().pending(identity)] }, trigger);
+      }
+
+      /* The settings before and after each change, as the collector read them. */
+      const settingName = (path) => path.replace(/^properties\./, "").replaceAll("].properties.", "] ").replaceAll("].", "] ");
+      const settingText = (v) => (v === null || v === undefined ? T("없음", "not set") : typeof v === "object" ? JSON.stringify(v) : String(v));
+      const settingRow = (v) => ({ name: settingName(v.path), sub: v.part ? (v.part === "added" ? T("추가됨", "Added") : T("삭제됨", "Removed")) : T(`이전 ${settingText(v.from)} · 이후 ${settingText(v.to)}`, `Before ${settingText(v.from)} · after ${settingText(v.to)}`) });
+      function settingHistory(past, n, trigger) {
+        const title = T("설정 변경 이력", "History of settings");
+        if (!past) return [{ title, text: T("이력을 불러오지 못했습니다. 새로고침해 보세요.", "The history could not be read. Try a refresh."), list: [] }];
+        if (!past.items.length) return past.kept_since ? [{ title, text: T(`${hTimestamp(past.kept_since)}부터 바뀐 설정이 없습니다.`, `No setting changed since ${hTimestamp(past.kept_since)}.`), list: [] }] : [];
+        return [{ title, count: latestOf(past), list: past.items.map((c) => ({
+          name: c.count > 1 ? T(`${settingName(c.values[0].path)} 외 ${N(c.count - 1)}개`, `${settingName(c.values[0].path)} and ${N(c.count - 1)} more`) : settingName(c.values[0].path),
+          sub: `${hTimestamp(c.seen_at)} · ${settingRow(c.values[0]).sub}`,
+          onOpen: (t) => openPanel({
+            id: `setting:${c.number}`, title: T(`설정 ${N(c.count)}개 변경`, `${N(c.count)} ${c.count === 1 ? "setting" : "settings"} changed`), meta: title,
+            summary: T(`${hTimestamp(c.seen_at)}에 읽은 값이 그 전과 다릅니다.`, `The values read on ${hTimestamp(c.seen_at)} differ from the ones before.`),
+            targets: [{ name: nameOf(n), type: n.resource_type, icon: safeAssetPath(iconOf(n)), sub: typeOf(n), ref: n.id }],
+            facts: [[T("읽은 때", "Read at"), hTimestamp(c.seen_at)], [T("바뀐 설정", "Changed settings"), N(c.count)]], next: null, refs: [[T("기록 번호", "Record number"), String(c.number)]],
+            sections: [{ title: T("이전 값과 이후 값", "Before and after"), count: c.values.length < c.count ? `${N(c.values.length)} / ${N(c.count)}` : N(c.count), list: c.values.map(settingRow) }],
+          }, again(t, trigger)),
+        })) }];
       }
 
       // The details of a right, with the violations of rules about it.
@@ -157,14 +179,30 @@
         cv.size(W, world.scrollHeight); fit(null, enter ? 0 : 85); enter?.({ deeper: false }); renderCrumbs();
       }
 
+      // Whether FDAI writes records of a concept at all: "graph", "own" (kept in a table of its own) or "none".
+      const usage = (id) => { const t = ox.states?.type_usage?.object_types || {}; return t.own_table?.[id] ? "own" : t.unused?.includes(id) ? "none" : "graph"; };
+      function conceptSummary(id, have) {
+        if (have) return T(`이 개념으로 정리한 기록이 ${N(have)}건 있습니다.`, `${N(have)} records are kept under this concept.`) + (usage(id) === "none" ? T(" 예전 버전이 남긴 기록이며, 지금은 새로 만들지 않습니다.", " An older version left them, and no new ones are made.") : "");
+        return { own: T("기록은 해당 화면에서 따로 관리합니다. 여기에는 정의만 있습니다.", "Its records are kept apart, on their own screen. Only the definition is here."), none: T("정의만 있고, 지금은 이 종류의 기록을 만들지 않습니다.", "Only the definition exists. FDAI makes no record of this kind now.") }[usage(id)] || T("정의만 있고 아직 쌓인 기록은 없습니다.", "It is defined, but has no record yet.");
+      }
+      const differing = (id) => { const hit = ox.states?.object_check?.objects?.find((o) => o.type === id); return hit ? [...hit.missing, ...hit.wrong_kind].join(", ") : ""; };
+      // The daily comparison of the stored records with the definition of their kind.
+      function definitionCheck(id) {
+        const check = ox.states?.object_check, hit = check?.objects?.find((o) => o.type === id);
+        if (!check || !amount(id)) return [];
+        if (!hit) return [[T("정의와 비교", "Compared with the definition"), T("모두 맞습니다", "All fit")]];
+        const old = Date.now() - Date.parse(hit.newest) > 2 * 864e5;
+        return [[T("정의와 비교", "Compared with the definition"), T(`${N(hit.objects)}건이 다릅니다`, `${N(hit.objects)} ${hit.objects === 1 ? "differs" : "differ"}`) + (old ? T(` (모두 ${hTimestamp(hit.newest)} 이전 기록)`, ` (all from before ${hTimestamp(hit.newest)})`) : "")]];
+      }
+
       function openConcept(id, trigger) {
         const n = ox.graph.nodes.find((x) => x.id === id) || {}, links = clinks(id), have = amount(id);
         openPanel({
           id: `kg:${id}`, title: cname(id), meta: cluster(id).label,
-          summary: have ? T(`이 개념으로 정리한 기록이 ${N(have)}건 있습니다.`, `${N(have)} records are kept under this concept.`) : T("정의만 있고 아직 쌓인 기록은 없습니다.", "It is defined, but has no record yet."),
-          facts: [[T("기록", "Records"), cnt(have)], [T("연결할 수 있는 개념", "Linked concepts"), N(new Set(links.map((e) => (e.source === id ? e.target : e.source))).size)], [T("속성", "Properties"), N(n.property_count)], [T("정의 버전", "Version"), n.version]],
+          summary: conceptSummary(id, have),
+          facts: [[T("기록", "Records"), !have && usage(id) === "own" ? T("따로 보관", "Kept apart") : cnt(have)], ...definitionCheck(id), [T("연결할 수 있는 개념", "Linked concepts"), N(new Set(links.map((e) => (e.source === id ? e.target : e.source))).size)], [T("속성", "Properties"), N(n.property_count)], [T("정의 버전", "Version"), n.version]],
           sections: [{ title: T("다른 개념과의 연결", "Links to other concepts"), count: N(links.length), list: links.map((e) => { const o = e.source === id ? e.target : e.source; return { name: cname(o), icon: iconForSchemaType(o), sub: `${e.source === id ? "→" : "←"} ${linkName(e.link_type)}`, onOpen: (t) => openConcept(o, t instanceof Element ? t : trigger) }; }) }],
-          next: have ? { text: T("이 개념으로 쌓인 기록을 볼 수 있습니다.", "You can go through its records."), links: [{ label: T(`기록 ${N(have)}건 모두 보기`, `Show all ${N(have)} records`), onClick: () => leaveDrawer(() => { ox.conceptMap = false; if (ox.concept !== id || ox.tab !== "concept") { ox.tab = "concept"; ox.concept = id; ox.open.clear(); ox.unfolded.clear(); ox.spot = null; ox.side = null; address(true); show().then(() => listRecords(id, have)); } else listRecords(id, have); }) }] } : null, refs: [[T("개념 ID", "Concept ID"), id], [T("이전 이름", "Former name"), formerNames(id).join(", ")], [T("정의 원문", "Definition"), n.description]],
+          next: have ? { text: T("이 개념으로 쌓인 기록을 볼 수 있습니다.", "You can go through its records."), links: [{ label: T(`기록 ${N(have)}건 모두 보기`, `Show all ${N(have)} records`), onClick: () => leaveDrawer(() => { ox.conceptMap = false; if (ox.concept !== id || ox.tab !== "concept") { ox.tab = "concept"; ox.concept = id; ox.open.clear(); ox.unfolded.clear(); ox.spot = null; ox.side = null; address(true); show().then(() => listRecords(id, have)); } else listRecords(id, have); }) }] } : null, refs: [[T("개념 ID", "Concept ID"), id], [T("이전 이름", "Former name"), formerNames(id).join(", ")], [T("정의 원문", "Definition"), n.description], [T("정의와 다른 속성", "Properties that differ"), differing(id)]],
           ...(have ? { pending: [T("최근 기록", "Latest records")], load: () => recordsOf(id, 0, 20).then(({ items }) => ({ sections: [{ title: T("최근 기록", "Latest records"), count: `${N(items.length)} / ${N(have)}`, list: items.map((x) => ({ name: nameOf(x), icon: iconPath(isRes(x) ? iconOf(x) : iconForSchemaType(id)), sub: hTimestamp(x.updated_at), onOpen: (t) => (isRes(x) ? openResource : openRecord)(x, t instanceof Element ? t : trigger) })) }] })) } : {}),
         }, trigger);
       }

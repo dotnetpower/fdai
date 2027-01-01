@@ -140,6 +140,11 @@ create a separate exact-plan `AccessGrantRequest`; a distinct protected deployer
   reviewed. Core rechecks the stored role and digest, records one receipt per request, and grants
   no IAM, deployment, or Azure authority.
 - **Current analyzer Findings and availability expectations**: the Operator serves Findings through a Reader-authorized, read-only projection, and expectations change only through the existing Owner-only, revision-checked, audited Runtime Settings path; reading a Finding, selecting a notification channel, or storing an expectation grants no execution, approval, or Incident authority. The Core `console-inbox` A2 channel stores only pre-redacted, bounded, no-authority alert records that Operator serves to Reader principals; reading one grants none of those authorities either.
+- **A person's Azure sign-in for one question**: when Azure refuses a read of a chat question, the person who asked
+  may lend their own delegated Azure Resource Manager token. The browser gets it with the Console's existing sign-in
+  app, and it travels in one header with that question. The Console accepts it only from the same account
+  that is signed in to the Console. Core repeats only the refused reads with it, keeps it in memory for that request,
+  and never stores, caches or logs it. It allows no change: changes keep their approval path and executor identity.
 - Autonomous deployments must respect platform policy (e.g. Azure Policy `deny`); provide a
   **policy-exemption workflow** (requestable, time-boxed, audited, owner-approved) rather than
   bypassing controls.

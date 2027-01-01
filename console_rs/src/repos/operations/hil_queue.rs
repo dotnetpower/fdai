@@ -235,6 +235,7 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
             let action = str_field(&parsed, &["action_type"]);
             json!({
                 "key": key,
+                "can_change": requested_actions::can_change(&action, &target_ref),
                 "proof": fdai_agents::proof::of(&action, target_ref.trim_start_matches("resource:")),
                 "freezes": frozen,
                 "during_freeze": parsed["during_freeze"],

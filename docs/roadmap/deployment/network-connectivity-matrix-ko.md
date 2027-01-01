@@ -1,8 +1,8 @@
 ---
 title: 네트워크 연결 매트릭스
 translation_of: network-connectivity-matrix.md
-translation_source_sha: 72bd6363be9b0947d1c4c8034c9e6ff1e6a13220
-translation_revised: 2026-12-31
+translation_source_sha: 910208154af77d3a4436d3b63a4d422f1754ce73
+translation_revised: 2027-01-02
 ---
 # 네트워크 연결 매트릭스
 
@@ -72,10 +72,11 @@ Apps 환경입니다. 출처 포트는 일시적인입니다. Rule은 대상, �
 | Container Apps 시크릿 해석기와 deploy 호스트 | `<vault>.vault.azure.net` | TCP 443 | Container Apps Key Vault 참조 및 Terraform 시크릿 쓰기 | 새 개정 번호가 시크릿을 확인하지 못하고 deploy 시크릿 생성 실패 |
 | Container Apps 이미지 pull | `<registry>.azurecr.io` 및 `<registry>.<region>.data.azurecr.io` | TCP 443 | 이미지 매니페스트 및 계층 download | 기존 개정 번호는 유지될 수 있지만 새 개정 번호는 image-pull 오류로 실패 |
 | 인벤토리 및 액션 어댑터 | `management.azure.com` 또는 승인된 Resource Manager 비공개 링크 | TCP 443 | Resource Graph, ARM 읽기, what-if 및 통제된 액션 | 인벤토리가 stale 상태가 되고 cloud 액션 차단 |
+| 코어, VM 부팅 기록 | `*.blob.storage.azure.net` | TCP 443 | 채팅이 Azure가 잠시 열어 준 주소에서 마지막 부팅 기록을 읽음 | 답에 부팅 기록을 읽지 못했다고 나옴. 다른 기능에는 영향 없음 |
 | 텔레메트리 내보내기 도구 | Azure Monitor 인제스트 호스트 또는 AMPLS(Azure Monitor Private Link 범위) | TCP 443 | 로그, 메트릭, 추적 및 Application Insights | 컨트롤 결정은 계속되지만 텔레메트리와 operational 근거 사용 불가 |
 | Operator 브라우저 | 콘솔 FQDN, Operator API FQDN 및 `login.microsoftonline.com` | TCP 443 | SPA 전달, 읽기 전용 근거 및 interactive Entra sign-in | 콘솔 또는 sign-in 사용 불가, headless 코어는 계속 동작 |
 | 선택적 전달 어댑터 | 구성된 Teams, Slack, Telegram(`api.telegram.org`), GitHub, 이메일, pager 또는 웹훅 FQDN | TCP 443 | 승인, 알림 및 교정 pull 요청 | 채널 큐 또는 장애 조치, 승인 요구사항은 우회하지 않음 |
-| 선택적 외부 도구 서버(MCP) | Owner가 연결한 서버. GitHub는 `api.githubcopilot.com` | TCP 443 | 연결을 확인할 때 도구 목록 읽기, 고른 도구로 채팅이 조회 | 기본값은 꺼짐. 확인 결과와 답변에 원인을 표시하며 다른 기능은 영향을 받지 않음 |
+| 선택적 외부 도구 서버(MCP) | Owner가 연결한 서버. GitHub는 `api.githubcopilot.com`, Microsoft Learn은 `learn.microsoft.com` | TCP 443 | 연결을 확인할 때 도구 목록 읽기, 고른 도구로 채팅이 조회 | 기본값은 꺼짐. 확인 결과와 답변에 원인을 표시하며 다른 기능은 영향을 받지 않음 |
 
 HTTP 유입을 사용하는 내부 Container Apps 환경에서는 승인된 클라이언트에서
 환경의 TCP 443 및 platform 내부 HTTPS 간선 포트 31443도 허용하세요. TCP

@@ -1256,6 +1256,30 @@
           "purpose_ko": "판단에 AI 모델 사용",
           "purpose_en": "Use the AI models for analysis",
           "abac_constrained": false
+        },
+        {
+          "role_name": "Azure Kubernetes Service Cluster User Role",
+          "scope_kind": "aks_cluster",
+          "optional_flag": "given_in_console",
+          "purpose_ko": "AKS 클러스터에 들어갈 주소 받기",
+          "purpose_en": "Get the address of an AKS cluster",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Azure Kubernetes Service RBAC Reader",
+          "scope_kind": "aks_cluster",
+          "optional_flag": "given_in_console",
+          "purpose_ko": "AKS 클러스터 안의 파드와 로그 읽기",
+          "purpose_en": "Read the pods and logs inside an AKS cluster",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Key Vault Reader",
+          "scope_kind": "key_vault",
+          "optional_flag": "given_in_console",
+          "purpose_ko": "Key Vault의 만료일 읽기 (값은 읽지 않음)",
+          "purpose_en": "Read the expiry dates in Key Vault, never the values",
+          "abac_constrained": false
         }
       ],
       "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],

@@ -3,6 +3,7 @@
 
   // The stored alerts behind the bell (GET /api/v1/notifications/inbox): open critical and high alerts by the
   // work that caused them, messages of the live checks that no alert stands for, and waiting approvals. The
+  // results of the person's own regular checks come with them. The
   // server keeps what this person has read. 09-extensions.js draws the bell, its preview and the window.
   function initInbox() {
     const URL_INBOX = "/api/v1/notifications/inbox";
@@ -66,6 +67,7 @@
         : row.by === "service" ? (row.account_named ? t(`서비스 계정 ${row.account}`, `Service account ${row.account}`)
           : t(`이름을 확인하지 못한 계정 (ID ${row.account})`, `Account without a known name (ID ${row.account})`)) : "";
       const n = Number(row.count);
+      if (row.kind === "check") return words(row.body);
       if (row.kind === "message" && row.items?.length) return words(row.items[0].body).split(" | ")[0];
       const count = row.kind === "approval" ? t(`요청 ${n}건`, `${n} request${n > 1 ? "s" : ""}`) : t(`알림 ${n}건`, `${n} alert${n > 1 ? "s" : ""}`);
       const fresh = row.unread > 0 && row.unread < n ? t(`새 알림 ${row.unread}건`, `${row.unread} new`) : "";
@@ -89,7 +91,9 @@
         badge: badgeOf(row.severity),
         summary: isOne ? words(first.body).split(" | ")[0] : t(`같은 점검이 알린 내용이 ${row.count}건 있습니다.`, `The same check reported ${row.count} findings.`),
         targets: places,
-        next: { text: next, links: [{ label: t("변경 이력 보기", "Open the changes"), href: "/operations/change-history" }] },
+        next: { text: next, links: [row.items.every((one) => one.fix === "access")
+          ? { label: t("부족한 권한 열기", "Open the missing permissions"), href: "/settings/iam?tab=identities" }
+          : { label: t("변경 이력 보기", "Open the changes"), href: "/operations/change-history" }] },
         facts: [[t("알린 시각", "Told at"), timeOf(row.told_at)], ...(isOne ? [[t("마지막 확인", "Last seen"), timeOf(first.last)]] : [])],
         sections: isOne
           ? [{ title: t("내용", "Details"), text: words(first.body).split(" | ").slice(1).join("\n") }]
@@ -105,7 +109,8 @@
     /** One line as a button. `done` closes the list it stands in. */
     function rowNode(row, done) {
       const isNew = row.unread > 0;
-      const mark = row.kind === "approval" ? parts().badge(t("승인", "Approval"), "human") : parts().severity(row.severity);
+      const mark = row.kind === "approval" ? parts().badge(t("승인", "Approval"), "human")
+        : row.kind === "check" ? parts().badge(t("점검", "Check"), "live") : parts().severity(row.severity);
       const title = node("span", "fdai-inbox-title", titleOf(row));
       const text = node("span", "fdai-notif-body", title, node("span", "fdai-notif-desc", lineOf(row)));
       const [place] = row.places || [];

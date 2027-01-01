@@ -240,10 +240,14 @@ A personal tab shows the chat page of the Console inside Teams, so tables and ch
   and `*.cloud.microsoft` in `frame-ancestors`. Every other page, and every other site, stays refused.
 - **Sign-in.** `/teams` opens before the sign-in and holds no data. It opens the normal Microsoft sign-in of the
   Console in a window, because that page can't open inside a frame. No new app registration, permission, or
-  consent is needed. Roles are checked as in the browser.
+  consent is needed. Roles are checked as in the browser. The account has to belong to the organization of the
+  Console, also when Teams uses an account of another one. An InPrivate window blocks the cookie of a page inside
+  another site, so the chat then opens in a window of its own.
+- **Language.** A language chosen in Teams comes first, then a Korean browser, then the language of Teams. One
+  button on the start page and above the chat changes it.
 - **Links.** A link to another Console page opens a new window. Approvals stay in the Console.
 - **App file.** The Console makes the app package with its own address. The app ID depends only on that address,
-  so a later upload updates the same app.
+  so a later upload updates the same app. The name and the description come in English and Korean.
 
 **Steps for an administrator:**
 
@@ -252,12 +256,16 @@ A personal tab shows the chat page of the Console inside Teams, so tables and ch
 3. To put FDAI in everyone's menu, add it to the pinned apps in **Setup policies**.
 
 **A Console with a private address.** The person has to be on the company network or VPN. Teams in a browser is
-a public page, and Edge and Chrome stop a public page from opening a private address in a frame. With Edge 146 or
-later, an administrator enables `LocalNetworkAccessPermissionsPolicyDefaultEnabled` and lists
+a public page, and Edge and Chrome can stop a public page from opening a private address in a frame. With Edge 146
+or later, an administrator then enables `LocalNetworkAccessPermissionsPolicyDefaultEnabled` and lists
 `https://teams.microsoft.com` and `https://teams.cloud.microsoft` in `LocalNetworkAccessAllowedForUrls`
-([Microsoft Edge guidance](https://learn.microsoft.com/deployedge/ms-edge-local-network-access)). Without them,
+([Microsoft Edge guidance](https://learn.microsoft.com/deployedge/ms-edge-local-network-access)). Until then,
 **Open in browser** above the tab opens the chat in a window. The Teams desktop app isn't expected to need the
-policies. FDAI hasn't been tested in a real Teams tenant yet, on a public or a private address.
+policies.
+
+**Tested on 2027-01-02:** Teams in Edge 159 with a Console on a private address behind a firewall. The app upload,
+the sign-in in the tab, and a question with its answer worked without the two policies, in an InPrivate window
+that was allowed to use the cookie of the Console. A normal window and the Teams desktop app are still untested.
 
 An installation made before this function gets the open `/teams` path with its next Console update.
 

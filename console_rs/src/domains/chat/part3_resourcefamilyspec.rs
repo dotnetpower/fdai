@@ -996,6 +996,8 @@ pub(super) fn parse_stream_request(val: &Value) -> ParsedStreamRequest {
         .filter(|c| (!c.is_control() || *c == '\n') && !is_zero_width_obfuscation(*c))
         .take(4096)
         .collect::<String>();
+    let asked_resources = super::asked_resources::parse(val);
+    let raw_prompt = super::asked_resources::plain(&raw_prompt, &asked_resources);
     let redacted_raw = sanitize_prompt_contract_markers(&redact_sensitive_text(&raw_prompt));
     let typo_norm = normalize_operator_prompt_typos(&redacted_raw);
     let prompt = sanitize_prompt_contract_markers(&typo_norm.normalized);
@@ -1121,8 +1123,10 @@ pub(super) fn parse_stream_request(val: &Value) -> ParsedStreamRequest {
         focus_context,
         prior_user_prompt: None,
         asked_agents: super::asked_agents::parse_asked_agents(val),
+        asked_resources,
         screen_text: super::screen_text::parse_screen_text(val),
         viewer: PrivateDataViewer::default(),
+        plan_again: None,
     }
 }
 

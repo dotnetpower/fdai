@@ -555,9 +555,13 @@ pub(crate) fn build_action_types(repo_root: &Path) -> (Value, usize) {
             "provider_types": targets,
             // Where somebody saw the change work on Azure.
             "proven_types": fdai_agents::proof::proven_types(&name),
+            // What happens to an action that this release cannot carry out.
+            "outlook": fdai_agents::outlook::of(&name),
             "rollback_contract": str_field(&doc, "rollback_contract"),
             // Thor and the isolated executor read their limits from these declarations.
             "stop_conditions": doc.get("stop_conditions").cloned().unwrap_or(Value::Null),
+            // What a request may carry. Thor and the console check it before anything runs.
+            "argument_schema": doc.get("argument_schema").cloned().unwrap_or(Value::Null),
             // The risk table asks whether the change touches data.
             "interfaces": doc.get("interfaces").cloned().unwrap_or(Value::Null),
             "blast_radius": doc.get("blast_radius").cloned().unwrap_or(Value::Null),
@@ -1102,8 +1106,15 @@ mod tests {
         let actions: BTreeMap<String, Value> = catalog["action_types"].as_array().expect("entries").iter()
             .map(|entry| {
                 let name = format!("{}@{}", str_field(entry, "name"), str_field(entry, "version"));
-                (name, json!({"support": entry["support"], "provider_types": entry["provider_types"],
-                    "proven_types": entry["proven_types"]}))
+                let mut support = json!({"support": entry["support"], "provider_types": entry["provider_types"],
+                    "proven_types": entry["proven_types"]});
+                let has_outlook = entry["outlook"]["plan"].is_string();
+                assert_eq!(has_outlook, entry["support"] == "not_executable", "{name}: crates/core/fdai-agents/src/action_outlook.json");
+                if has_outlook {
+                    support["plan"] = entry["outlook"]["plan"].clone();
+                    support["reason"] = entry["outlook"]["en"].clone();
+                }
+                (name, support)
             })
             .collect();
         let executable = actions.values().filter(|action| action["support"] == "executable").count();
@@ -1112,8 +1123,8 @@ mod tests {
             .collect();
         assert_eq!((executable, lost), (fdai_agents::change::EXECUTABLE_ACTIONS.len(), vec![]));
         let list = json!({
-            "schema_version": "2.1.0",
-            "description": "What the isolated executor of this source can change. Generated from crates/core/fdai-agents/src/change.rs. proven_types names the types on which the change was seen to work on Azure. It says nothing about a deployment.",
+            "schema_version": "2.2.0",
+            "description": "What the isolated executor of this source can change. Generated from crates/core/fdai-agents/src/change.rs. proven_types names the types on which the change was seen to work on Azure. plan and reason say what happens to an action that cannot be carried out. It says nothing about a deployment.",
             "catalog_root": "rule-catalog/action-types",
             "actions": actions,
         });
@@ -1138,6 +1149,37 @@ mod tests {
             let stop = stop.unwrap_or_else(|code| panic!("{action}: {code}"));
             assert_eq!(StopCondition::parse(&stop.to_value()), Ok(stop), "{action}");
             assert!(ImpactScope::from_catalog(entry).is_ok(), "{action}");
+        }
+    }
+
+    /// The declared arguments are what the executor reads, so a request with other ones is a mistake.
+    #[test]
+    fn every_value_that_a_change_needs_is_a_declared_argument() {
+        use fdai_agents::{arguments, change};
+        let root = resolve_repo_root();
+        let (catalog, _) = build_action_types(&root);
+        let entries = catalog["action_types"].as_array().expect("entries");
+        let schema_of = |action: &str| {
+            entries.iter().find(|entry| entry["name"] == action).map_or(&Value::Null, |entry| &entry["argument_schema"])
+        };
+        for action in change::EXECUTABLE_ACTIONS {
+            let schema = schema_of(action);
+            assert!(schema.is_object(), "{action} declares no arguments");
+            assert_eq!(arguments::unknown_keyword(schema), None, "{action}");
+            for kind in change::targets(action) {
+                let resource = format!("scope-1/resource-group/rg/providers/{kind}/x");
+                let example = change::example_parameters(action, &resource);
+                let missing = arguments::problem(schema, &example).filter(|code| !code.starts_with("argument_missing"));
+                assert_eq!(missing, None, "{action} on {kind}");
+            }
+        }
+        let (projection, _, _) = build_rule_list_projection(&root);
+        for rule in projection["rules"].as_array().expect("rules") {
+            let action = str_field(rule, "remediates");
+            if change::EXECUTABLE_ACTIONS.contains(&action.as_str()) {
+                let missing = arguments::problem(schema_of(&action), &rule["action_parameters"]);
+                assert_eq!(missing, None, "{} for {action}", str_field(rule, "id"));
+            }
         }
     }
 

@@ -647,3 +647,33 @@ async fn an_approver_cannot_change_the_operating_policy_and_an_owner_can() {
     }
     srv.abort();
 }
+
+/// A question that FDAI repeats has no person, so the purpose opens the chat and nothing else.
+#[test]
+fn a_repeated_question_opens_only_the_chat_and_only_with_the_service_token() {
+    std::env::set_var("FDAI_INTERNAL_SERVICE_TOKEN", "shared-internal-token-0123456789");
+    let headers = |pairs: &[(&'static str, &'static str)]| {
+        let mut map = axum::http::HeaderMap::new();
+        for (name, value) in pairs {
+            map.insert(*name, HeaderValue::from_static(value));
+        }
+        map
+    };
+    let token = ("x-fdai-internal-token", "shared-internal-token-0123456789");
+    let good = headers(&[token, crate::SCHEDULED_QUESTION]);
+    let reader = scheduled_question_reader("POST", "/chat/stream", &good).expect("reader");
+    assert_eq!(reader.principal.roles, std::collections::BTreeSet::from([crate::OperatorRole::Reader]));
+    assert!(reader.username.is_none());
+    for (method, path) in [("GET", "/chat/stream"), ("POST", "/chat/stream/x"), ("POST", "/approvals"), ("POST", "/internal/ping")] {
+        assert!(scheduled_question_reader(method, path, &good).is_none(), "{method} {path}");
+    }
+    for wrong in [
+        headers(&[token]),
+        headers(&[crate::SCHEDULED_QUESTION]),
+        headers(&[token, crate::SCHEDULED_REPORT]),
+        headers(&[("x-fdai-internal-token", "another-token-0123456789"), crate::SCHEDULED_QUESTION]),
+        headers(&[token, crate::SCHEDULED_QUESTION, ("authorization", "Bearer x")]),
+    ] {
+        assert!(scheduled_question_reader("POST", "/chat/stream", &wrong).is_none());
+    }
+}

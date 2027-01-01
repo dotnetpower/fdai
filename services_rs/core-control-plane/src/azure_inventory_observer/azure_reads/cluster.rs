@@ -258,7 +258,7 @@ fn bounded(rows: Vec<String>) -> Found {
         lines.push(row);
     }
     let notes = if lines.len() < total { vec![format!("only {} of {total} are shown, so give a namespace or a name", lines.len())] } else { Vec::new() };
-    Found { lines, total, notes }
+    Found { lines, total, notes, ..Found::default() }
 }
 
 async fn state(api: &ClusterApi, namespace: &str) -> Result<Found, String> {
@@ -386,7 +386,7 @@ async fn logs(api: &ClusterApi, read: &Value) -> Result<Found, String> {
         lines.push(line);
     }
     lines.reverse();
-    let mut found = Found { total: matching.len(), notes: Vec::new(), lines };
+    let mut found = Found { total: matching.len(), lines, ..Found::default() };
     if found.lines.len() < matching.len() {
         found.notes.push(format!("the newest {} of {} lines are shown", found.lines.len(), matching.len()));
     }
@@ -434,20 +434,29 @@ impl Reader<'_> {
             .fixed(&format!(
                 "resources | where id =~ '{id}' | project name, version = tostring(properties.currentKubernetesVersion), power = tostring(properties.powerState.code), \
                  provisioning = tostring(properties.provisioningState), entra = isnotnull(properties.aadProfile), private = tobool(properties.apiServerAccessProfile.enablePrivateCluster), \
-                 pools = properties.agentPoolProfiles"
+                 azure_rbac = tobool(properties.aadProfile.enableAzureRBAC), pools = properties.agentPoolProfiles"
             ))
             .await?;
         let Some(cluster) = known.first() else { return Err(format!("no observed AKS cluster has the name {target}")) };
         let pools: Vec<String> = each(cluster, "/pools").map(|p| format!("{} {}x{} {} {}", words_of(p, "/name"), number(p, "/count"), words_of(p, "/vmSize"), words_of(p, "/powerState/code"), words_of(p, "/provisioningState"))).collect();
         let headline = row_lines(&[json!({"cluster": cluster["name"], "kubernetes": cluster["version"], "power": cluster["power"], "provisioning": cluster["provisioning"], "node pools": pools.join(", ")})], 1500).0.concat();
         if cluster["power"].as_str().is_some_and(|power| power.eq_ignore_ascii_case("stopped")) {
-            return Ok(Found { lines: vec![headline, String::from("The cluster is stopped, so nothing runs in it and its inside can't be read.")], total: 1, notes: Vec::new() });
+            return Ok(Found { lines: vec![headline, String::from("The cluster is stopped, so nothing runs in it and its inside can't be read.")], total: 1, ..Found::default() });
         }
         if cluster["entra"] != true && cluster["entra"] != 1 {
             return Err(format!("{headline}. This cluster has no Entra sign-in, so FDAI does not enter it: its access file would hold administrator rights. Use query with this cluster as target"));
         }
         let api = open_cluster(self.base, self.token, &id).await.map_err(|why| format!("{headline}. {why}"))?;
-        let mut found = read_inside(&api, read).await.map_err(|why| {
+        let inside = read_inside(&api, read).await;
+        let refused = match &inside {
+            Ok(found) => found.lines.iter().chain(&found.notes).any(|line| line.contains(denied_reads::INSIDE_A_CLUSTER)),
+            Err(why) => why.contains(denied_reads::INSIDE_A_CLUSTER),
+        };
+        // Without Azure RBAC the cluster only knows its own roles, so a role of Azure would change nothing.
+        if refused && (cluster["azure_rbac"] == true || cluster["azure_rbac"] == 1) {
+            denied_reads::note_inside_a_cluster(&id, self.token);
+        }
+        let mut found = inside.map_err(|why| {
             let way = if why.contains("not reachable") || why.contains("in time") {
                 let closed = if cluster["private"] == true || cluster["private"] == 1 { "The cluster is private, so only its own network reaches it" } else { "Its interface may allow only some addresses" };
                 format!(". {closed}. Use query with this cluster as target")

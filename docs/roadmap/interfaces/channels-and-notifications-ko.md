@@ -1,8 +1,8 @@
 ---
 title: 채널과 알림(Channels and Notifications)
 translation_of: channels-and-notifications.md
-translation_source_sha: f4b385e52200fe4fa3a81c2658dd869beb0f6fd5
-translation_revised: 2026-12-31
+translation_source_sha: c2ffe67c995a3895a62ff7074c03a65737c55e81
+translation_revised: 2027-01-02
 ---
 
 # 채널과 알림(Channels and Notifications)
@@ -237,9 +237,13 @@ Owner는 Console의 설정 > 연동에서 Slack, Teams, Telegram 연결을 정�
   `*.teams.microsoft.com`, `*.cloud.microsoft`를 적습니다. 다른 화면과 다른 사이트는 계속 막혀 있습니다.
 - **로그인.** `/teams`는 로그인 전에 열리며 데이터를 담지 않습니다. Microsoft 로그인 화면은 프레임 안에서 열리지 않으므로
   Console의 평소 로그인을 새 창으로 엽니다. 새 앱 등록이나 권한, 동의는 필요 없습니다. 역할은 브라우저와 똑같이 확인합니다.
+  Teams에서 다른 조직의 계정을 쓰더라도 로그인 계정은 Console이 속한 조직의 것이어야 합니다. InPrivate 창은 다른 사이트 안에
+  열린 화면의 쿠키를 막으므로 이때는 채팅을 새 창에서 엽니다.
+- **언어.** Teams에서 고른 언어를 먼저 쓰고, 그다음 한국어 브라우저, Teams의 언어 순으로 정합니다. 시작 화면과 채팅 위의 버튼
+  하나로 바꿉니다.
 - **링크.** 다른 Console 화면으로 가는 링크는 새 창으로 엽니다. 승인은 계속 Console에서 합니다.
 - **앱 파일.** Console이 자기 주소를 넣은 앱 패키지를 만듭니다. 앱 ID는 주소로만 정해지므로 나중에 다시 올리면 같은 앱이
-  업데이트됩니다.
+  업데이트됩니다. 이름과 설명은 영어와 한국어로 들어 있습니다.
 
 **관리자가 할 단계입니다.**
 
@@ -248,12 +252,15 @@ Owner는 Console의 설정 > 연동에서 Slack, Teams, Telegram 연결을 정�
 3. 모두의 메뉴에 FDAI를 두려면 **설정 정책**의 고정된 앱에 추가합니다.
 
 **사설 주소를 쓰는 Console입니다.** 사용자는 사내망이나 VPN에 연결해야 합니다. 브라우저로 여는 Teams는 공개 페이지이고,
-Edge와 Chrome은 공개 페이지가 프레임 안에서 사설 주소를 여는 것을 막습니다. Edge 146 이상에서는 관리자가
+Edge와 Chrome은 공개 페이지가 프레임 안에서 사설 주소를 여는 것을 막을 수 있습니다. 이때 Edge 146 이상에서는 관리자가
 `LocalNetworkAccessPermissionsPolicyDefaultEnabled`를 켜고 `LocalNetworkAccessAllowedForUrls`에
 `https://teams.microsoft.com`과 `https://teams.cloud.microsoft`를
-넣습니다([Microsoft Edge 안내](https://learn.microsoft.com/deployedge/ms-edge-local-network-access)). 정책이 없으면 탭 위의
-**브라우저에서 열기**로 채팅을 새 창에서 엽니다. Teams 데스크톱 앱에는 이 정책이 필요하지 않을 것으로 봅니다. 공개 주소와 사설
-주소 모두 실제 Teams 테넌트에서는 아직 시험하지 않았습니다.
+넣습니다([Microsoft Edge 안내](https://learn.microsoft.com/deployedge/ms-edge-local-network-access)). 정책을 배포하기 전에는 탭 위의
+**브라우저에서 열기**로 채팅을 새 창에서 엽니다. Teams 데스크톱 앱에는 이 정책이 필요하지 않을 것으로 봅니다.
+
+**2027-01-02 시험 결과:** Edge 159의 Teams와, 방화벽 뒤의 사설 주소를 쓰는 Console로 시험했습니다. 앱 업로드, 탭 안에서의
+로그인, 질문과 답이 두 정책 없이 동작했습니다. Console의 쿠키를 허용한 InPrivate 창이었습니다. 일반 창과 Teams 데스크톱
+앱은 아직 시험하지 않았습니다.
 
 이 기능보다 먼저 설치한 Console은 다음 업데이트 때 `/teams` 경로가 열립니다.
 

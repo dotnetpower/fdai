@@ -12,7 +12,7 @@
   ],
   "properties": {
     "schema_version": {
-      "const": "2.1.0"
+      "const": "2.2.0"
     },
     "description": {
       "type": "string",
@@ -58,6 +58,37 @@
               "type": "string",
               "pattern": "^microsoft\\.[a-z0-9./]+$"
             }
+          },
+          "plan": {
+            "enum": [
+              "planned",
+              "elsewhere",
+              "by_hand",
+              "not_needed"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "if": {
+          "properties": {
+            "support": {
+              "const": "not_executable"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "plan",
+            "reason"
+          ]
+        },
+        "else": {
+          "properties": {
+            "plan": false,
+            "reason": false
           }
         }
       }

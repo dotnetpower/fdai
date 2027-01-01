@@ -54,6 +54,7 @@
                     <button type="button" class="chat-pill-icon-btn" id="chatAttachBtn" title="자료 첨부" aria-label="자료 첨부">${ICONS.clip}</button>
                     <button type="button" class="chat-pill-icon-btn" id="chatSlashTriggerBtn" title="빠른 명령어" aria-label="빠른 명령어">/</button>
                     <button type="button" class="chat-pill-icon-btn" data-agent-mention-for="chatInput" title="에이전트에게 질문" aria-label="에이전트에게 질문">@</button>
+                    <button type="button" class="chat-pill-icon-btn" data-agent-mention-for="chatInput" data-mark="#" title="리소스 고르기" aria-label="리소스 고르기">#</button>
                     <select class="chat-ghost-select" id="chatModeSelect" aria-label="답변 방식">
                       <option value="operator">단일 요약</option>
                       <option value="discussion">다중 관점 토론</option>
@@ -564,6 +565,7 @@
         focus_context: focusContext || undefined,
         screen_text: screenText || undefined,
         asked_agents: window.fdaiAgentMentions.inText(text),
+        asked_resources: window.fdaiAgentMentions.resourcesIn(text),
         mode: chatMode,
         tier: chatTier,
       }),

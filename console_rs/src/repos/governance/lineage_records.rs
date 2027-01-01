@@ -11,7 +11,7 @@ const MAX_TRACE_ROWS: usize = 500;
 const UTC: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'";
 
 /// Field names whose value is never shown.
-fn names_a_secret(key: &str) -> bool {
+pub(super) fn names_a_secret(key: &str) -> bool {
     let key: String = key.to_ascii_lowercase().chars().filter(char::is_ascii_alphanumeric).collect();
     ["password", "secret", "accountkey", "accesskey", "sharedkey", "primarykey", "secondarykey",
         "privatekey", "connectionstring", "sastoken", "accesstoken", "refreshtoken", "apikey"]
@@ -19,7 +19,7 @@ fn names_a_secret(key: &str) -> bool {
         .any(|word| key.ends_with(word))
 }
 
-fn masked(value: Value) -> Value {
+pub(super) fn masked(value: Value) -> Value {
     match value {
         Value::String(text) => Value::String(mask_sensitive_text(&text).0),
         Value::Array(list) => Value::Array(list.into_iter().map(masked).collect()),

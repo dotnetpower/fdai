@@ -36,6 +36,7 @@ pub use ledger_breakdowns::{
     ChatAttachment, ChatChangeCount, ChatClosedIncidents, ChatFindingResource,
     ChatFindingResources, ChatLedgerBreakdowns, ChatNamedRecentChange, ChatResourceCell,
 };
+pub(crate) mod regular_checks;
 mod ledger_census;
 use ledger_census::query_ledger_census;
 pub use ledger_census::{

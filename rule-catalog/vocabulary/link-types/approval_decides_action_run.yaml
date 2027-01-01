@@ -1,0 +1,17 @@
+schema_version: 1.0.0
+name: approval_decides_action_run
+version: 1.0.0
+from_type: Approval
+to_type: ActionRun
+cardinality: many_to_one
+forward_role: decides_run
+reverse_role: decided_by_approval
+semantic_traits:
+- authorization
+description: Governed action run that a person was asked about.
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: link-type:approval_decides_action_run@1.0.0
+  content_hash: sha256:bdc923812381f3ad18bd609e3e1c9eb15522e600d69988ad3ea950f0dda936b5
+  license: MIT
+  retrieved_at: '2027-01-02T00:00:00Z'

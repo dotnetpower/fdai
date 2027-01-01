@@ -68,10 +68,11 @@ protocol, and destination port.
 | Container Apps secret resolver and deploy host | `<vault>.vault.azure.net` | TCP 443 | Container Apps Key Vault references and Terraform secret writes | a new revision cannot resolve secrets; deploy secret creation fails |
 | Container Apps image pull | `<registry>.azurecr.io` and `<registry>.<region>.data.azurecr.io` | TCP 443 | image manifest and layer download | new revisions fail with image-pull errors even when an old revision remains healthy |
 | Inventory and action adapters | `management.azure.com` or an approved Resource Manager private link | TCP 443 | Resource Graph, ARM reads, what-if, and governed actions | inventory becomes stale and cloud actions are blocked |
+| Core, boot record of a VM | `*.blob.storage.azure.net` | TCP 443 | The chat reads the last boot record from a short-lived address that Azure returns | The answer says that the boot record could not be read. Nothing else depends on it |
 | Telemetry exporters | Azure Monitor ingestion hosts or Azure Monitor Private Link Scope (AMPLS) | TCP 443 | logs, metrics, traces, and Application Insights | control decisions continue, but telemetry and operational evidence become unavailable |
 | Operator browser | console FQDN, Operator API FQDN, and `login.microsoftonline.com` | TCP 443 | SPA delivery, read-only evidence, and interactive Entra sign-in | console or sign-in is unavailable; the headless core continues |
 | Optional delivery adapters | configured Teams, Slack, Telegram (`api.telegram.org`), GitHub, email, pager, or webhook FQDN | TCP 443 | approvals, notifications, and remediation pull requests | the channel queues or fails over; approval requirements are never bypassed |
-| Optional outside tool servers (MCP) | the server an Owner connects; GitHub is `api.githubcopilot.com` | TCP 443 | reading the list of tools during a connection check, and what the chat reads with the picked tools | off by default; the check and the answer name the cause and nothing else depends on it |
+| Optional outside tool servers (MCP) | the server an Owner connects; GitHub is `api.githubcopilot.com`, Microsoft Learn is `learn.microsoft.com` | TCP 443 | reading the list of tools during a connection check, and what the chat reads with the picked tools | off by default; the check and the answer name the cause and nothing else depends on it |
 
 For an internal Container Apps environment with HTTP ingress, also allow approved clients to the
 environment on TCP 443 and the platform's internal HTTPS edge port 31443. Allow the Azure Load

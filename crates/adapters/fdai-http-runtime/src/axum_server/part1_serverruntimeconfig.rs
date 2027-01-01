@@ -361,6 +361,35 @@ pub fn is_scheduled_report(headers: &HeaderMap) -> bool {
         && verify_internal_service_token(headers)
 }
 
+/// Header and value that the Console adds when it repeats a question for a person who set that up. The
+/// Console checks before each run that this person may still use FDAI.
+pub const SCHEDULED_QUESTION: (&str, &str) = ("x-fdai-purpose", "scheduled-question");
+
+/// What a repeated question may call. Each of them only lets a model read what the Console sends.
+const SCHEDULED_QUESTION_PATHS: [&str; 6] =
+    ["/chat/evidence-plan", "/chat/next-reads", "/chat/number-reading", "/chat/image-reading", "/chat/result-change", "/chat/stream"];
+
+/// The reader that stands for a repeated question. It proves no person, so it opens the chat paths above and
+/// nothing else, and only with the service token of this installation.
+pub(super) fn scheduled_question_reader(method: &str, path: &str, headers: &HeaderMap) -> Option<VerifiedOperatorIdentity> {
+    let is_one = method == "POST"
+        && SCHEDULED_QUESTION_PATHS.contains(&path)
+        && !headers.contains_key(header::AUTHORIZATION)
+        && headers.get(SCHEDULED_QUESTION.0).is_some_and(|v| v == SCHEDULED_QUESTION.1)
+        && verify_internal_service_token(headers);
+    is_one.then(|| VerifiedOperatorIdentity {
+        principal: crate::auth::OperatorPrincipal {
+            subject_id: String::from("service:scheduled-question"),
+            roles: std::collections::BTreeSet::from([OperatorRole::Reader]),
+            principal_kind: crate::auth::OperatorPrincipalKind::Workload,
+            groups: std::collections::BTreeSet::new(),
+        },
+        username: None,
+        authorized_party: None,
+        authenticated_via_credential: true,
+    })
+}
+
 fn verify_internal_service_token(headers: &HeaderMap) -> bool {
     ct_header_matches_env(headers, "FDAI_INTERNAL_SERVICE_TOKEN", "x-fdai-internal-token", 16)
         || ct_header_matches_env(headers, "FDAI_OPERATOR_CONTROL_TOKEN", "x-fdai-operator-token", 16)

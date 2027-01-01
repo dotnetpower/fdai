@@ -6,7 +6,7 @@
 use super::*;
 use crate::repos::chat::LookupResult;
 use fdai_domain_core::ag_ui_surface::{
-    build_change_timeline_surface, build_metric_line_chart_surface, MetricLine,
+    build_change_timeline_surface, build_connection_path_surface, build_metric_line_chart_surface, MetricLine,
 };
 
 const MAX_SURFACES: usize = 4;
@@ -22,27 +22,46 @@ fn metric_unit(metric: &str) -> (&'static str, f64) {
     }
 }
 
-fn metric_lines(result: &LookupResult, now_kst: &str) -> Vec<Value> {
+/// The unit as Azure names it.
+fn azure_unit(unit: &str) -> (&str, f64) {
+    match unit {
+        "Percent" => ("%", 1.0),
+        "MilliSeconds" => ("ms", 1.0),
+        "Seconds" => ("s", 1.0),
+        "BytesPerSecond" => ("MiB/s", 1.0 / 1_048_576.0),
+        "CountPerSecond" => ("/s", 1.0),
+        "Count" | "Unspecified" => ("", 1.0),
+        other => (other, 1.0),
+    }
+}
+
+/// `nth` tells the charts of several reads of one source apart.
+fn metric_lines(result: &LookupResult, nth: usize, now_kst: &str) -> Vec<Value> {
     let mut metrics: Vec<&str> = result.series.iter().map(|s| s.metric.as_str()).collect();
     metrics.dedup();
     metrics
         .iter()
         .enumerate()
         .filter_map(|(i, metric)| {
-            let (unit, scale) = metric_unit(metric);
-            let lines: Vec<MetricLine> = result
-                .series
+            let own: Vec<_> = result.series.iter().filter(|s| s.metric == **metric).collect();
+            let first = own.first()?;
+            let (unit, scale) = if first.unit.is_empty() { metric_unit(metric) } else { azure_unit(&first.unit) };
+            let (part_ko, part_en) = if first.of > own.len() {
+                (format!(" ({}개 중 상위 {}개)", first.of, own.len()), format!(" (top {} of {})", own.len(), first.of))
+            } else {
+                Default::default()
+            };
+            let lines: Vec<MetricLine> = own
                 .iter()
-                .filter(|s| s.metric == **metric)
                 .map(|s| MetricLine {
                     label: s.resource.clone(),
                     points: s.points.iter().map(|(at, v)| (at.clone(), v * scale)).collect(),
                 })
                 .collect();
             build_metric_line_chart_surface(
-                &format!("metric-line-{}-{i}", result.source),
-                &format!("{metric} 추이"),
-                &format!("{metric} over time"),
+                &format!("metric-line-{}-{nth}-{i}", result.source),
+                &format!("{metric} 추이{part_ko}"),
+                &format!("{metric} over time{part_en}"),
                 unit,
                 &lines,
                 now_kst,
@@ -108,13 +127,14 @@ pub(super) fn planned_surfaces(req: &ParsedStreamRequest, planned: &PlannedEvide
     let english = is_english_dominant_prompt(&req.raw_prompt);
     let now_kst = format_iso_utc_to_kst(&now_utc_iso());
     let mut out: Vec<Value> = Vec::new();
-    for result in &planned.results {
+    for (nth, result) in planned.results.iter().enumerate() {
         let at = if result.as_of().is_empty() {
             now_kst.clone()
         } else {
             format_iso_utc_to_kst(result.as_of())
         };
-        out.extend(metric_lines(result, &at));
+        out.extend(build_connection_path_surface(&format!("way-{nth}"), &result.way, &at).map(|s| s.to_json()));
+        out.extend(metric_lines(result, nth, &at));
         out.extend(
             build_topology_graph_surface(&format!("links-{}", result.source), &result.links, &at)
                 .map(|s| s.to_json()),
@@ -132,6 +152,19 @@ pub(super) fn planned_surfaces(req: &ParsedStreamRequest, planned: &PlannedEvide
         );
         out.extend(counts(result, english, &at));
     }
+    // The way of a connection comes first. Measured lines say more than a count, and the same metric read twice is drawn once.
+    out.sort_by_key(|surface| match surface["kind"].as_str() {
+        Some("connection_path") => 0,
+        Some("metric_line_chart") => 1,
+        _ => 2,
+    });
+    let mut drawn: Vec<(Value, Value)> = Vec::new();
+    out.retain(|surface| {
+        let what = (surface["title_ko"].clone(), surface["payload"]["lines"].as_array().into_iter().flatten().map(|l| l["label"].clone()).collect());
+        let new = surface["kind"] != "metric_line_chart" || !drawn.contains(&what);
+        drawn.push(what);
+        new
+    });
     out.truncate(MAX_SURFACES);
     for surface in &mut out {
         speak_one_language(surface, english);
@@ -166,7 +199,11 @@ pub(super) fn planned_insight(planned: &PlannedEvidence, v_status: &str, epistem
                 None => format!("{label}: 읽지 못했습니다"),
             }
         }).collect::<Vec<_>>(),
-        "next_checks": followups
+        "next_checks": followups,
+        "access_needs": planned.access.missing,
+        "read_as_person": planned.access.as_person,
+        "person_lacks": planned.access.person_lacks,
+        "lent_by_other": planned.access.lent_by_other
     })
 }
 
@@ -189,10 +226,12 @@ mod tests {
             notes: Vec::new(),
             gaps: Vec::new(),
             failed_reads: Vec::new(),
+            access: Default::default(),
             points: Vec::new(),
             sound_points: Vec::new(),
             screens: String::new(),
             scope: chat_scope::AppliedScope::default(),
+            asked_plan: None,
         }
     }
 
@@ -219,6 +258,7 @@ mod tests {
                 resource: String::from("vm-a"),
                 metric: String::from("percentage_cpu"),
                 points: vec![(String::from("12-26 10:00"), 10.0), (String::from("12-26 10:05"), 20.0)],
+                ..LookupSeries::default()
             }],
             ..LookupResult::default()
         };
@@ -226,6 +266,20 @@ mod tests {
         assert_eq!(drawn.len(), 1);
         assert_eq!(drawn[0]["kind"], "metric_line_chart");
         assert_eq!(drawn[0]["payload"]["lines"][0]["points"][1]["value"], 20.0);
+        // What was read live brings the unit of Azure, and the same metric is drawn once.
+        let live = |unit: &str, of: usize| LookupResult {
+            source: String::from("azure_live"),
+            total: Some(1),
+            series: vec![LookupSeries { resource: String::from("vm-a"), metric: String::from("Network In"), unit: unit.to_string(), of, points: vec![(String::from("a"), 1_048_576.0), (String::from("b"), 0.0)] }],
+            ..LookupResult::default()
+        };
+        let mut twice = planned(live("BytesPerSecond", 1));
+        twice.results.push(live("BytesPerSecond", 1));
+        twice.results.push(live("Percent", 9));
+        let drawn = planned_surfaces(&req, &twice);
+        assert_eq!(drawn.len(), 2);
+        assert_eq!((&drawn[0]["payload"]["unit"], &drawn[0]["payload"]["lines"][0]["points"][0]["value"]), (&json!("MiB/s"), &json!(1.0)));
+        assert_eq!(drawn[1]["title_ko"], "Network In 추이 (9개 중 상위 1개)");
         let failed = LookupResult { groups: vec![(String::from("a"), 1), (String::from("b"), 9)], ..LookupResult::default() };
         assert!(planned_surfaces(&req, &planned(failed)).is_empty());
     }

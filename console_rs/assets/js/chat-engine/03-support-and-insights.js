@@ -184,6 +184,7 @@
     "/api/v1/operations/incidents": (d) => (d.recorded ? buildDeepLink("incidents", (d.data && (d.data.id || d.data.incident_id)) || "") : ""),
     "/api/v1/evidence/reports/schedules": () => "/evidence/reports",
     "/api/v1/chat/reports": (d) => (d.saved ? "/evidence/reports" : ""),
+    "/api/v1/chat/checks": (d) => (d.item ? "/chat?view=checks" : ""),
     "/api/v1/chat/memory": (d) => (d.merged ? "#" : ""),
   };
 
@@ -191,6 +192,8 @@
     if (status === 401) return tUi("로그인이 만료되었습니다. 다시 로그인한 뒤 보내 주세요.", "Your sign-in expired. Sign in again and send it.");
     if (code === "memory_poisoning_blocked") return tUi("명령이나 비밀 값처럼 보이는 문장은 기억할 수 없습니다. 사실만 적어 주세요.", "A note cannot hold a command or a secret. Write only the fact.");
     if (code === "too_many_notes") return tUi("기억할 수 있는 수를 넘었습니다. 먼저 하나를 지워 주세요.", "There are too many notes. Delete one first.");
+    if (code === "too_many_checks") return tUi("정기 점검은 한 사람이 10개까지 만들 수 있습니다. 먼저 하나를 지워 주세요.", "One person can have up to 10 regular checks. Delete one first.");
+    if (code === "check_only_reads") return tUi("정기 점검은 조회만 할 수 있습니다. 바꾸는 요청은 반복할 수 없습니다.", "A regular check only reads. A request for a change cannot be repeated.");
     if (status === 403) return tUi("이 작업을 할 권한이 없습니다. 관리자에게 역할을 확인해 주세요.", "You do not have permission for this. Ask an administrator about your role.");
     if (code === "the_rule_would_open_remote_access_to_the_internet") return tUi("인터넷에 원격 접속 포트(22, 3389)를 여는 규칙은 만들 수 없습니다. 출발지를 좁혀 주세요.", "FDAI writes no rule that opens remote access (22, 3389) to the internet. Name a narrower source.");
     if (code === "rule_name_missing_or_invalid") return tUi("규칙 이름에는 영문, 숫자, 점, 밑줄, 붙임표만 쓸 수 있습니다.", "The name of a rule can hold letters, digits, dots, underscores and hyphens.");

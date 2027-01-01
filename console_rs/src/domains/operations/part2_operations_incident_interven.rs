@@ -451,8 +451,12 @@ pub(super) async fn api_operations_incident_hil_request(
         ops_repo::judged_parameters(&state.db, action_type, target_ref).await
     };
     // A value that no dry run could accept is refused while the person still has the form open.
-    if let Err(code) = fdai_agents::change::plan(action_type, target_ref, &parameters) {
-        if fdai_agents::change::chosen_by_person(action_type) {
+    if fdai_agents::change::chosen_by_person(action_type) {
+        let refused = match fdai_agents::change::plan(action_type, target_ref, &parameters) {
+            Err(code) => Some(code.to_string()),
+            Ok(_) => ops_repo::undeclared_argument(&state.db, action_type, &parameters).await,
+        };
+        if let Some(code) = refused {
             return json_no_store_response(
                 StatusCode::BAD_REQUEST,
                 json!({"domain": "operations", "panel": "incidents", "recorded": false, "fail_closed": true,

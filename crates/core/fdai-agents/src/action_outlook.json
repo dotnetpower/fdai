@@ -1,0 +1,289 @@
+[
+  {
+    "action": "governance.grant-exemption",
+    "plan": "elsewhere",
+    "screen": "/governance/rules",
+    "ko": "운영 규칙 화면에서 리소스별로 예외를 신청하고 끝낼 수 있습니다.",
+    "en": "Exemptions are requested and ended for each resource on the operating rules screen."
+  },
+  {
+    "action": "governance.override-ceiling",
+    "plan": "not_needed",
+    "ko": "변경은 한 건마다 사람이 승인하므로 승인 한도를 따로 바꿀 일이 없습니다.",
+    "en": "A person approves every single change, so there is no separate limit to change."
+  },
+  {
+    "action": "governance.override-promote-action-type",
+    "plan": "elsewhere",
+    "screen": "/governance/promotion-gates",
+    "ko": "이 화면의 '실제 변경 켜기'가 같은 일을 하고 누가 바꿨는지 남깁니다.",
+    "en": "Turning on real changes on this screen does the same and records who did it."
+  },
+  {
+    "action": "governance.promote-action-type",
+    "plan": "elsewhere",
+    "screen": "/governance/promotion-gates",
+    "ko": "이 화면의 '실제 변경 켜기'가 같은 일을 하고 누가 바꿨는지 남깁니다.",
+    "en": "Turning on real changes on this screen does the same and records who did it."
+  },
+  {
+    "action": "governance.promote-effect-model",
+    "plan": "planned",
+    "ko": "변경 효과를 예측하는 모델이 먼저 필요합니다.",
+    "en": "It first needs a model that predicts the effect of a change."
+  },
+  {
+    "action": "governance.promote-typed-selection-read",
+    "plan": "not_needed",
+    "ko": "조회 기능은 버전에 포함되어 배포되므로 따로 켤 것이 없습니다.",
+    "en": "Read functions come with each version, so there is nothing to turn on."
+  },
+  {
+    "action": "governance.reapply-rule-assignment",
+    "plan": "elsewhere",
+    "screen": "/governance/rules",
+    "ko": "예외 기간이 끝나면 규칙이 자동으로 다시 검사합니다.",
+    "en": "The rule checks the resource again by itself when an exemption ends."
+  },
+  {
+    "action": "governance.retire-rule",
+    "plan": "elsewhere",
+    "screen": "/governance/rules",
+    "ko": "운영 규칙 화면의 스위치로 규칙을 끄고 켭니다.",
+    "en": "Rules are turned off and on with the switch on the operating rules screen."
+  },
+  {
+    "action": "ops.apply-human-access",
+    "plan": "by_hand",
+    "screen": "/settings/iam",
+    "ko": "사람의 권한은 Microsoft Entra 그룹에서 관리자가 직접 줍니다. FDAI에는 그룹을 바꿀 권한을 주지 않습니다.",
+    "en": "An administrator gives people access in the Microsoft Entra groups. FDAI has no right to change groups."
+  },
+  {
+    "action": "ops.drain-connection",
+    "plan": "planned",
+    "ko": "부하 분산기의 서버 목록을 바꾸고 되돌리는 시험이 먼저 필요합니다.",
+    "en": "Changing the servers of a load balancer and putting them back has to be tested first."
+  },
+  {
+    "action": "ops.flush-cache",
+    "plan": "by_hand",
+    "ko": "지운 캐시는 되돌릴 수 없어 사람이 직접 합니다.",
+    "en": "A cleared cache cannot be brought back, so a person does it."
+  },
+  {
+    "action": "ops.publish-change-summary",
+    "plan": "elsewhere",
+    "screen": "/operations/change-history",
+    "ko": "변경 이력 화면에서 기간별로 바뀐 내용을 봅니다.",
+    "en": "The change history screen shows what changed in a period."
+  },
+  {
+    "action": "ops.restore-alert-configuration",
+    "plan": "planned",
+    "ko": "Azure 경고 설정을 바꾸는 기능과 함께 추가합니다.",
+    "en": "It comes together with changing the settings of Azure alerts."
+  },
+  {
+    "action": "ops.revoke-human-access",
+    "plan": "by_hand",
+    "screen": "/settings/iam",
+    "ko": "사람의 권한은 Microsoft Entra 그룹에서 관리자가 직접 뺍니다. FDAI에는 그룹을 바꿀 권한을 주지 않습니다.",
+    "en": "An administrator removes people in the Microsoft Entra groups. FDAI has no right to change groups."
+  },
+  {
+    "action": "ops.rotate-cert",
+    "plan": "planned",
+    "ko": "새 인증서를 발급하고 연결된 서비스를 차례로 바꾸는 절차가 먼저 필요합니다.",
+    "en": "It first needs a way to issue a new certificate and move every service to it in turn."
+  },
+  {
+    "action": "ops.set-alert-notification-window",
+    "plan": "elsewhere",
+    "screen": "/operations/alert-quality",
+    "ko": "경고 품질 화면에서 알림을 일정 기간 멈출 수 있습니다.",
+    "en": "Messages can be paused for a period on the alert quality screen."
+  },
+  {
+    "action": "ops.switch-t2-proposer-route",
+    "plan": "elsewhere",
+    "screen": "/settings/models",
+    "ko": "AI 모델 설정에서 분석 모델과 검증 모델을 바꿉니다.",
+    "en": "The analysis model and the checking model are changed in the AI model settings."
+  },
+  {
+    "action": "ops.tune-alert-evaluation",
+    "plan": "planned",
+    "ko": "경고 기준을 바꿔도 놓치는 장애가 없는지 먼저 확인할 수 있어야 합니다.",
+    "en": "It first needs a check that no incident is missed after the limit of an alert changes."
+  },
+  {
+    "action": "ops.update-alert-routing",
+    "plan": "by_hand",
+    "screen": "/settings/integrations",
+    "ko": "Azure 경고의 수신 대상은 Azure에서 직접 바꿉니다. FDAI가 보내는 알림의 받는 사람은 연동 설정에서 바꿉니다.",
+    "en": "The receivers of Azure alerts are changed in Azure. The receivers of messages from FDAI are changed in the integration settings."
+  },
+  {
+    "action": "remediate.apply-preflight-toggle",
+    "plan": "not_needed",
+    "ko": "FDAI는 배포 계획을 고치지 않고 Azure 설정을 승인 후 직접 바꿉니다.",
+    "en": "FDAI does not edit deployment plans. It changes the Azure settings itself after an approval."
+  },
+  {
+    "action": "remediate.azure-policy-managed",
+    "plan": "by_hand",
+    "screen": "/governance/rules",
+    "ko": "Azure Policy에서 가져온 규칙입니다. 규칙 상세의 안내에 따라 직접 고칩니다.",
+    "en": "These rules come from Azure Policy. A person fixes them with the guidance in the rule."
+  },
+  {
+    "action": "remediate.block-ca-named-location",
+    "plan": "planned",
+    "ko": "Microsoft Entra 조건부 액세스를 바꾸는 별도 권한이 필요합니다.",
+    "en": "It needs a separate right to change Microsoft Entra Conditional Access."
+  },
+  {
+    "action": "remediate.deploy-security-sensor",
+    "plan": "elsewhere",
+    "screen": "/governance/rules",
+    "ko": "운영 규칙 화면에서 필요한 Defender 요금제를 켤 수 있습니다.",
+    "en": "The Defender plans that are needed can be turned on from the operating rules screen."
+  },
+  {
+    "action": "remediate.emergency-patch-workload",
+    "plan": "by_hand",
+    "screen": "/governance/rules",
+    "ko": "패치 뒤의 동작은 서비스를 아는 사람이 확인해야 합니다. 취약점 상세에서 고치는 방법을 볼 수 있습니다.",
+    "en": "Somebody who knows the service has to check it after the patch. The vulnerability details say how to fix it."
+  },
+  {
+    "action": "remediate.enforce-ai-mcp-guardrail",
+    "plan": "planned",
+    "ko": "AI 콘텐츠 필터를 바꾸고 되돌리는 시험이 먼저 필요합니다.",
+    "en": "Changing an AI content filter and putting it back has to be tested first."
+  },
+  {
+    "action": "remediate.enforce-ca-mfa-policy",
+    "plan": "planned",
+    "ko": "Microsoft Entra 조건부 액세스를 바꾸는 별도 권한이 필요합니다.",
+    "en": "It needs a separate right to change Microsoft Entra Conditional Access."
+  },
+  {
+    "action": "remediate.enforce-edr-hardening-policy",
+    "plan": "planned",
+    "ko": "Microsoft Defender for Endpoint와 Intune에 연결하는 권한이 필요합니다.",
+    "en": "It needs the right to connect to Microsoft Defender for Endpoint and Intune."
+  },
+  {
+    "action": "remediate.kubernetes-network-policy",
+    "plan": "planned",
+    "ko": "클러스터 안의 통신 목록을 먼저 알아야 필요한 통신을 막지 않습니다.",
+    "en": "It first needs the list of connections in the cluster so that no needed one is blocked."
+  },
+  {
+    "action": "remediate.remove-rogue-app-credential",
+    "plan": "planned",
+    "ko": "Microsoft Entra 앱을 바꾸는 별도 권한이 필요하고, 지운 비밀 값은 되돌릴 수 없습니다.",
+    "en": "It needs a separate right to change Microsoft Entra apps, and a removed secret cannot be brought back."
+  },
+  {
+    "action": "remediate.revoke-entra-sessions",
+    "plan": "planned",
+    "ko": "사용자의 로그인을 끊는 Microsoft Entra 권한이 별도로 필요합니다.",
+    "en": "It needs a separate Microsoft Entra right to sign people out."
+  },
+  {
+    "action": "remediate.revoke-oauth-consent",
+    "plan": "planned",
+    "ko": "앱에 준 동의를 취소하는 Microsoft Entra 권한이 별도로 필요합니다.",
+    "en": "It needs a separate Microsoft Entra right to take back the consent given to an app."
+  },
+  {
+    "action": "remediate.rotate-secret",
+    "plan": "planned",
+    "ko": "비밀 값을 쓰는 서비스를 모두 찾아 차례로 바꾸는 절차가 먼저 필요합니다.",
+    "en": "It first needs a way to find every service that uses the secret and change them in turn."
+  },
+  {
+    "action": "remediate.subscription-tag-add",
+    "plan": "by_hand",
+    "ko": "구독 전체에 적용되어 시험 리소스에서 확인할 수 없으므로 사람이 직접 합니다. 리소스의 태그는 FDAI가 바꿀 수 있습니다.",
+    "en": "It applies to the whole subscription and cannot be tested on a test resource, so a person does it. FDAI can change the tags of a resource."
+  },
+  {
+    "action": "tool.block-cicd-deployment-and-rotate-token",
+    "plan": "by_hand",
+    "ko": "배포 도구는 FDAI가 바꾸지 않는 외부 서비스입니다.",
+    "en": "The deployment tool is an outside service that FDAI does not change."
+  },
+  {
+    "action": "tool.file-irp-followup",
+    "plan": "planned",
+    "ko": "업무 관리 도구와 연결해야 합니다.",
+    "en": "It needs a connection to a tool for work items."
+  },
+  {
+    "action": "tool.file-security-followup",
+    "plan": "planned",
+    "ko": "업무 관리 도구와 연결해야 합니다.",
+    "en": "It needs a connection to a tool for work items."
+  },
+  {
+    "action": "tool.generate-pdf",
+    "plan": "elsewhere",
+    "screen": "/evidence/reports",
+    "ko": "보고서 화면에서 PDF, Excel, PowerPoint로 만들 수 있습니다.",
+    "en": "Reports are made as PDF, Excel or PowerPoint on the reports screen."
+  },
+  {
+    "action": "tool.mde-isolate-machine",
+    "plan": "planned",
+    "ko": "Microsoft Defender for Endpoint에 연결하는 권한이 필요합니다.",
+    "en": "It needs the right to connect to Microsoft Defender for Endpoint."
+  },
+  {
+    "action": "tool.open-fix-pr",
+    "plan": "by_hand",
+    "screen": "/operations/code-security",
+    "ko": "코드 보안 화면이 고치는 방법을 보여 줍니다. 코드는 담당자가 직접 바꿉니다.",
+    "en": "The code security screen shows how to fix it. The owner changes the code."
+  },
+  {
+    "action": "tool.open-incident-ticket",
+    "plan": "planned",
+    "ko": "업무 관리 도구와 연결해야 합니다.",
+    "en": "It needs a connection to a tool for work items."
+  },
+  {
+    "action": "tool.purview-dlp-alert",
+    "plan": "planned",
+    "ko": "Microsoft Purview에 연결하는 권한이 필요합니다.",
+    "en": "It needs the right to connect to Microsoft Purview."
+  },
+  {
+    "action": "tool.request-release",
+    "plan": "by_hand",
+    "ko": "배포 도구는 FDAI가 바꾸지 않는 외부 서비스입니다.",
+    "en": "The deployment tool is an outside service that FDAI does not change."
+  },
+  {
+    "action": "tool.revoke-developer-deploy-token",
+    "plan": "by_hand",
+    "ko": "배포 도구는 FDAI가 바꾸지 않는 외부 서비스입니다.",
+    "en": "The deployment tool is an outside service that FDAI does not change."
+  },
+  {
+    "action": "tool.run-investigation",
+    "plan": "elsewhere",
+    "screen": "/evidence/rca",
+    "ko": "원인 분석 화면에서 결과를 보고, 채팅에서 더 조사할 수 있습니다.",
+    "en": "The cause analysis screen shows the result, and the chat can look further."
+  },
+  {
+    "action": "tool.sync-siem-incident",
+    "plan": "planned",
+    "ko": "Microsoft Sentinel 같은 보안 관제 도구에 쓰는 권한이 필요합니다.",
+    "en": "It needs the right to write to a security monitoring tool such as Microsoft Sentinel."
+  }
+]

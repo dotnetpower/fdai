@@ -115,11 +115,35 @@
         }
       }
 
+      /** What happens to an action that this version cannot perform. */
+      const OUTLOOKS = {
+        planned: () => tr("예정", "Planned"),
+        elsewhere: () => tr("다른 화면에서 처리", "Done on another screen"),
+        by_hand: () => tr("직접 처리", "Done by a person"),
+        not_needed: () => tr("필요 없음", "Not needed"),
+      };
+      const OUTLOOK_SCREENS = {
+        "/governance/rules": () => tr("운영 규칙 열기", "Open the operating rules"),
+        "/governance/promotion-gates": () => tr("자동화 적용 심사 열기", "Open the automation review"),
+        "/operations/alert-quality": () => tr("경고 품질 열기", "Open the alert quality"),
+        "/operations/change-history": () => tr("변경 이력 열기", "Open the change history"),
+        "/operations/code-security": () => tr("코드 보안 열기", "Open the code security"),
+        "/evidence/reports": () => tr("보고서 열기", "Open the reports"),
+        "/evidence/rca": () => tr("원인 분석 열기", "Open the cause analysis"),
+        "/settings/iam": () => tr("권한 설정 열기", "Open the access settings"),
+        "/settings/integrations": () => tr("연동 설정 열기", "Open the integration settings"),
+        "/settings/models": () => tr("AI 모델 설정 열기", "Open the AI model settings"),
+      };
+      const outlookText = (outlook) => (outlook ? tr(outlook.ko, outlook.en) : "");
+      const outlookLink = ({ outlook }) => {
+        const label = OUTLOOK_SCREENS[outlook?.screen];
+        return label && outlook.screen !== "/governance/promotion-gates" ? [{ panel: outlook.screen.split("/").pop(), label: label(), href: outlook.screen }] : [];
+      };
       const STATES = {
         on: () => ["live", tr("실제 변경", "Real changes")],
         ready: () => ["human", tr("켤 수 있음", "Ready to turn on")],
         watch: () => ["neutral", tr("관찰만", "Observe only")],
-        unsupported: () => ["neutral", tr("관찰만", "Observe only")],
+        unsupported: (row) => ["neutral", OUTLOOKS[row?.outlook?.plan]?.() || tr("관찰만", "Observe only")],
         unknown: () => ["neutral", tr("확인 못 함", "Not known")],
       };
       function missingText(action) {
@@ -669,22 +693,22 @@
         const stored = new Map((gates?.rows || []).filter((row) => row.action_type_name).map((row) => [String(row.action_type_name), row]));
         return [...new Set([...live.keys(), ...stored.keys()])].map((id) => {
           const action = live.get(id) || (controls ? null : storedAction(stored.get(id)));
-          return { id, action, name: nameOf(id), state: govActionState(action) };
+          return { id, action, name: nameOf(id), state: govActionState(action), outlook: stored.get(id)?.outlook || null };
         }).sort((a, b) => STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state)
           || (b.action?.decided || 0) - (a.action?.decided || 0) || a.name.localeCompare(b.name));
       }
-      const isIn = (row, key) => key === "all" || row.state === key || (key === "watch" && row.state === "unsupported");
+      const isIn = (row, key) => key === "all" || row.state === key || (key === "watch" && row.state === "unsupported" && !row.outlook);
       function shownRows(rows) {
         const query = $("govPromoSearch").value.trim().toLowerCase();
         return rows.filter((row) => isIn(row, filter) && `${row.name} ${row.id} ${row.action?.description || ""}`.toLowerCase().includes(query));
       }
 
-      function rowNode({ id, action, name, state }) {
+      function rowNode({ id, action, name, state, outlook }) {
         const share = action ? Math.min(100, (action.decided / Math.max(1, action.min_shadow_samples)) * 100) : 0;
         const fill = el("span", { cls: "gc-prog-fill" });
         fill.style.width = `${share.toFixed(1)}%`;
         const missing = action ? govActionMissing(action) : [];
-        const note = !action ? "" : state === "unsupported" ? tr("이 버전에서는 실행할 수 없음", "This version cannot perform it")
+        const note = !action ? "" : state === "unsupported" ? outlookText(outlook) || tr("이 버전에서는 실행할 수 없음", "This version cannot perform it")
           : !action.decided ? tr("검토한 제안 없음", "No proposal reviewed yet")
             : missing.includes("accuracy") ? tr(`동의 비율 ${percent(action.accuracy)}, ${percent(action.min_accuracy)} 이상 필요`, `${percent(action.accuracy)} agreement, at least ${percent(action.min_accuracy)} needed`)
               : tr(`동의 비율 ${percent(action.accuracy)}`, `${percent(action.accuracy)} agreement`);
@@ -694,17 +718,18 @@
         },
         el("img", { src: safeAssetPath(iconForResourceType(id)), width: "16", height: "16", alt: "" }),
         el("span", { cls: "gc-act-name" }, el("strong", { text: name }), note ? el("small", { text: note }) : null),
-        action ? el("span", { cls: "gc-prog" },
+        action && !outlook ? el("span", { cls: "gc-prog" },
           el("span", { text: tr(`제안 검토 ${num(action.decided)}/${num(action.min_shadow_samples)}건`, `${num(action.decided)} of ${num(action.min_shadow_samples)} proposals reviewed`) }),
           el("span", { cls: "gc-prog-bar" }, fill)) : el("span"),
-        mm.badge(...STATES[state]()));
+        mm.badge(...STATES[state]({ outlook })));
       }
 
       function renderRows() {
         const kit = window.FdaiParts;
         if (!kit) return;
         const rows = actionRows();
-        const labels = { all: tr("전체", "All"), on: tr("실제 변경", "Real changes"), ready: tr("켤 수 있음", "Ready to turn on"), watch: tr("관찰만", "Observe only") };
+        const labels = { all: tr("전체", "All"), on: tr("실제 변경", "Real changes"), ready: tr("켤 수 있음", "Ready to turn on"), watch: tr("관찰만", "Observe only"),
+          ...(rows.some((row) => row.outlook) ? { unsupported: tr("FDAI가 실행하지 않음", "Not performed by FDAI") } : {}) };
         const known = rows.length > 0 && rows.every((row) => row.action);
         const filters = $("govPromoFilters");
         const focusedFilter = filters.contains(document.activeElement);
@@ -755,24 +780,28 @@
         mode.id = id;
         return drawDetail(row, trigger);
       }
-      function drawDetail({ id, action, name, state }, trigger) {
+      function drawDetail({ id, action, name, state, outlook }, trigger) {
         const summary = {
           on: tr("사람이 승인하면 실제로 바꾸는 조치입니다.", "This action makes real changes once a person approves them."),
           ready: tr("지금은 관찰만 합니다. 필요한 조건을 모두 채워 실제 변경을 켤 수 있습니다.", "It only observes now. It meets the conditions, so real changes can be turned on."),
           watch: tr("지금은 관찰만 하고, 무엇을 바꿀지 제안만 남깁니다.", "It only observes now and records what it would change."),
-          unsupported: tr("지금은 관찰만 합니다. 이 버전에는 이 조치를 실행하는 기능이 없습니다.", "It only observes. This version cannot perform this action."),
+          unsupported: outlookText(outlook) || tr("지금은 관찰만 합니다. 이 버전에는 이 조치를 실행하는 기능이 없습니다.", "It only observes. This version cannot perform this action."),
           unknown: problem ? tr("현재 설정을 확인하지 못했습니다.", "Its current setting is not known.") : tr("현재 설정을 확인하고 있습니다.", "Checking its current setting."),
         };
         renderMode(action, state);
         const changes = (gates?.audit_history || []).filter((entry) => entry.target === id);
-        mode.drawn = detailSignature({ id, action, state });
-        const [tone, text] = [...STATES[state]()];
+        mode.drawn = detailSignature({ id, action, state, outlook });
+        const [tone, text] = [...STATES[state]({ outlook })];
+        // Nothing can be turned on for an action that this version cannot perform.
+        const plain = Boolean(outlook) && state === "unsupported";
+        mode.host.hidden = plain;
+        const none = gates ? tr("이 조치의 설정을 바꾼 기록이 없습니다.", "The setting of this action was never changed.") : tr("기록을 불러오지 못했습니다.", "The history is not available.");
         return drawer().open({
           id,
           title: name,
           badge: { text, tone },
           summary: [summary[state]],
-          facts: action ? [
+          facts: action ? [...(plain ? [] : [
             [tr("사람이 검토한 제안", "Proposals reviewed by a person"), tr(`${num(action.decided)}건 / 최소 ${num(action.min_shadow_samples)}건`, `${num(action.decided)} of at least ${num(action.min_shadow_samples)}`)],
             [tr("사람이 동의한 비율", "Agreement by people"), action.decided
               ? tr(`${percent(action.accuracy)} / 최소 ${percent(action.min_accuracy)}`, `${percent(action.accuracy)} of at least ${percent(action.min_accuracy)}`)
@@ -780,6 +809,7 @@
             [tr("첫 검토 후 지난 기간", "Time since the first review"), action.shadow_days == null
               ? tr(`아직 없음 / 최소 ${num(action.min_shadow_days)}일`, `None yet, at least ${num(action.min_shadow_days)} days`)
               : tr(`${num(action.shadow_days)}일 / 최소 ${num(action.min_shadow_days)}일`, `${num(action.shadow_days)} of at least ${num(action.min_shadow_days)} days`)],
+            ]),
             [tr("이 버전에서 실행", "Can this version perform it"), action.executable ? tr("가능", "Yes") : tr("불가", "No")],
             ...(action.changed_at ? [
               [tr("마지막 변경", "Last change"), `${who(action, "changed_by")}, ${hTimestamp(action.changed_at)}`],
@@ -787,21 +817,23 @@
             ] : []),
           ] : [],
           sections: [
-            { title: tr("실제 변경", "Real changes"), node: mode.host },
-            { title: tr("바뀐 기록", "Changes"), list: changes.map(historyItem), empty: gates ? tr("이 조치의 설정을 바꾼 기록이 없습니다.", "The setting of this action was never changed.") : tr("기록을 불러오지 못했습니다.", "The history is not available.") },
+            plain ? null : { title: tr("실제 변경", "Real changes"), node: mode.host },
+            { title: tr("바뀐 기록", "Changes"), text: plain && !changes.length ? none : "", list: changes.map(historyItem), node: plain ? mode.host : null, empty: none },
           ],
           next: {
             text: state === "ready" ? tr("제안이 맞았는지 확인한 뒤 실제 변경을 켤지 정하세요.", "Check that the proposals were right, then decide whether to turn on real changes.")
-              : state === "watch" ? tr("승인 요청에서 이 조치의 제안을 검토하면 켤 수 있는 조건이 채워집니다.", "Reviewing its proposals among the approval requests fills the conditions.") : tr("할 일은 없습니다.", "Nothing needs to be done."),
-            links: drawerLinks(
+              : state === "watch" ? tr("승인 요청에서 이 조치의 제안을 검토하면 켤 수 있는 조건이 채워집니다.", "Reviewing its proposals among the approval requests fills the conditions.")
+                : outlook?.plan === "by_hand" ? tr("필요하면 담당자가 직접 처리하세요.", "A person does this when it is needed.")
+                  : outlookLink({ outlook }).length ? tr("아래 화면에서 처리하세요.", "Do it on the screen below.") : tr("할 일은 없습니다.", "Nothing needs to be done."),
+            links: drawerLinks(...(outlook ? outlookLink({ outlook }) : [
               { panel: "hil-queue", label: tr("승인 요청 열기", "Open the approval requests"), href: "/operations/hil-queue" },
-              { panel: "workflow-builder", label: tr("자동화 편집기 열기", "Open the automation editor"), href: "/governance/workflow-builder" }),
+              { panel: "workflow-builder", label: tr("자동화 편집기 열기", "Open the automation editor"), href: "/governance/workflow-builder" }])),
           },
           refs: [[tr("조치 코드", "Action code"), id], [tr("원본 설명", "Original description"), action?.description || ""]],
           context: { source_domain: "governance", source_panel: PANEL, entity_kind: "capability", entity_id: id },
         }, trigger);
       }
-      const detailSignature = ({ id, action, state }) => JSON.stringify([mm.isEn(), id, action, state, problem, heldText(), (gates?.audit_history || []).filter((entry) => entry.target === id).length]);
+      const detailSignature = ({ id, action, state, outlook }) => JSON.stringify([mm.isEn(), id, action, state, outlook, problem, heldText(), (gates?.audit_history || []).filter((entry) => entry.target === id).length]);
       /** Draws the open drawer again when its action changed. A form that is being filled in stays. */
       function renderDetail() {
         if (!isDetailOpen() || mode.host.querySelector(FORM)) return;
@@ -977,7 +1009,7 @@
       });
       $("promoMore").addEventListener("click", (ev) => { if (ev.target.closest("button")) $("promoMore").open = false; });
       $("promoExportJsonlBtn").addEventListener("click", (ev) => {
-        govExportJsonlSafe(actionRows().map(({ id, name, state, action }) => ({ name, state, action_type: id, ...action })), "governance-action-controls.jsonl", ev.currentTarget);
+        govExportJsonlSafe(actionRows().map(({ id, name, state, action, outlook }) => ({ name, state, plan: outlook?.plan, plan_reason: outlookText(outlook) || undefined, action_type: id, ...action })), "governance-action-controls.jsonl", ev.currentTarget);
       });
       document.addEventListener("DOMContentLoaded", () => { if (activeGovernancePanelId() === PANEL) render(); });
       // Someone else may have stopped or allowed changes while this page was in the background.
@@ -993,7 +1025,7 @@
       return {
         /** Reads the state from Core. Every refresh of the panel calls it, also when the stored list is unchanged. */
         load: () => { loadAll(); },
-        setFilter: (key) => setFilter(["on", "ready", "watch"].includes(key) ? key : "all", false),
+        setFilter: (key) => setFilter(["on", "ready", "watch", "unsupported"].includes(key) ? key : "all", false),
         search(text) {
           $("govPromoSearch").value = text;
           renderRows();

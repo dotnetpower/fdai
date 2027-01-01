@@ -20,6 +20,21 @@ fn span_of(step: &str) -> String {
     }
 }
 
+const DRAWN_POINTS: usize = 300;
+const DRAWN_LINES: usize = 5;
+
+/// The first lines of each metric for a chart. `series` is sorted by metric and then by rank.
+pub(super) fn charts(series: &[Series], kind: &str) -> Vec<Value> {
+    let measured: Vec<&Series> = series.iter().filter(|one| one.points.len() > 1).collect();
+    let same = measured.chunk_by(|a, b| a.metric == b.metric);
+    same.flat_map(|lines| {
+        lines.iter().take(DRAWN_LINES).map(|one| json!({
+            "resource": one.resource, "metric": one.metric, "unit": one.unit, "of": lines.len(), "points": one.drawn(kind),
+        }))
+    })
+    .collect()
+}
+
 /// One metric of one resource over time.
 #[derive(Default)]
 pub(super) struct Series {
@@ -80,6 +95,20 @@ impl Series {
         }))
     }
 
+    /// The values for the chart under the answer, in Korean time. Many values are joined to few longer spans.
+    fn drawn(&self, kind: &str) -> Vec<(String, f64)> {
+        let joined = |some: &[(String, f64)]| {
+            let values = some.iter().map(|p| p.1);
+            match kind {
+                "Total" | "Count" => values.sum(),
+                "Maximum" => values.fold(f64::NEG_INFINITY, f64::max),
+                "Minimum" => values.fold(f64::INFINITY, f64::min),
+                _ => values.sum::<f64>() / some.len() as f64,
+            }
+        };
+        self.points.chunks(self.points.len().div_ceil(DRAWN_POINTS).max(1)).map(|some| (in_korea(&some[0].0), round(joined(some)))).collect()
+    }
+
     pub(super) fn line(&self, kind: &str, with_points: bool) -> String {
         let head = format!("{} | {} ({})", self.resource, self.metric, self.unit);
         let by_value = |a: &&(String, f64), b: &&(String, f64)| a.1.total_cmp(&b.1);
@@ -123,6 +152,19 @@ mod tests {
         assert!(line.contains("mean 20 | lowest 10 within the hour from 2026-12-28T01:00Z | highest 30 within the hour from 2026-12-28T02:00Z | latest 30"), "{line}");
         assert!(line.ends_with("12-28 10:00=10 12-28 11:00=30"), "{line}");
         assert!(Series::of("vm-b", &metric(json!([])), "Average", "PT1H").line("Average", true).contains("no value in this period"));
+    }
+
+    #[test]
+    fn a_chart_gets_few_points_and_the_first_lines() {
+        let one = |name: &str, count: u32| Series {
+            resource: name.to_string(), metric: String::from("Requests"), unit: String::from("Count"),
+            points: (0..count).map(|at| (format!("2026-12-28T{:02}:{:02}", at / 60, at % 60), 1.0)).collect(), ..Series::default()
+        };
+        let drawn = charts(&[one("a", 600), one("b", 2), one("c", 1), one("d", 2), one("e", 2), one("f", 2), one("g", 2)], "Total");
+        assert_eq!((drawn.len(), &drawn[0]["of"]), (5, &json!(6)), "one value is no line");
+        assert_eq!(drawn[0]["points"].as_array().map(Vec::len), Some(300));
+        assert_eq!(drawn[0]["points"][1], json!(["12-28 09:02", 2.0]), "a sum stays a sum");
+        assert_eq!(charts(&[one("a", 600)], "Average")[0]["points"][1][1], 1.0);
     }
 
     #[test]

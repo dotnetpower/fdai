@@ -1,9 +1,9 @@
 schema_version: 1.0.0
 name: ActionRun
-version: 1.0.0
+version: 1.1.0
 key: id
-description: Durable execution identity and terminal receipt for one governed ActionType
-  invocation.
+description: Durable identity and terminal receipt for one governed ActionType invocation, from
+  the request on.
 properties:
   id:
     type: string
@@ -42,13 +42,13 @@ lifecycle:
   owner: Thor
   creation:
   - code: governed_execution_attempt
-    when: An approved or automatic decision enters the executor.
+    when: A decision or a person asks for an action, also when it still waits for an approval.
     result: Create one idempotent action-run identity.
     source_refs:
     - docs/roadmap/decisioning/action-ontology.md
   closure:
   - code: terminal_execution_receipt
-    when: The executor records success, failure, or cancellation.
+    when: The run succeeds, fails, is refused, expires, or is replaced by another run.
     result: Close the run without rewriting its prior attempts.
     source_refs:
     - docs/roadmap/decisioning/action-ontology.md
@@ -56,8 +56,8 @@ lifecycle:
   - docs/roadmap/decisioning/action-ontology.md
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: object-type:ActionRun@1.0.0
-  content_hash: sha256:8b9bdc2f78c7a41e3752773d15544a908d7cd94c21e81ea2c5ea3640ec3deba5
+  resolved_ref: object-type:ActionRun@1.1.0
+  content_hash: sha256:2c97bbfe370449029a2a57db108e26d87d08898f842864365606a176ada0a917
   license: MIT
   retrieved_at: '2026-07-31T00:00:00Z'
 authority_class: pantheon_owned

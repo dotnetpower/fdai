@@ -243,7 +243,7 @@ pub fn source<'a>(revisions: &'a [Value], version: &str) -> Option<&'a Value> {
 
 /// A request that keeps every field it does not name, so a field that only the newer settings have is
 /// removed by name.
-fn replacing(old: &Value, new: &Value) -> Value {
+pub(crate) fn replacing(old: &Value, new: &Value) -> Value {
     let (Some(old), Some(new)) = (old.as_object(), new.as_object()) else {
         return new.clone();
     };

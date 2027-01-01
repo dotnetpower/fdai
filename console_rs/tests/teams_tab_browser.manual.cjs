@@ -39,8 +39,8 @@ addEventListener("message", (event) => {
 (async () => {
   // Chrome asks before a public page may show an address of this computer; the check is about FDAI's own rules.
   const browser = await chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests"] });
-  async function open(site, path, { theme = "default", locale = "ko-kr", session = "real", viewport = { width: 1100, height: 760 } } = {}) {
-    const context = await browser.newContext({ viewport, locale: "ko-KR" });
+  async function open(site, path, { theme = "default", locale = "ko-kr", browserLocale = "ko-KR", session = "real", viewport = { width: 1100, height: 760 } } = {}) {
+    const context = await browser.newContext({ viewport, locale: browserLocale });
     const state = { session };
     await context.route(/^https:/, async (route) => {
       const url = new URL(route.request().url());
@@ -106,7 +106,7 @@ addEventListener("message", (event) => {
     await other.close();
     console.log("ok  another site cannot show the chat, and Teams cannot show another page");
   }
-  for (const [name, options] of [["pc", { theme: "dark" }], ["phone-en", { locale: "en-us", viewport: { width: 390, height: 780 } }]]) {
+  for (const [name, options] of [["pc", { theme: "dark" }], ["phone-en", { locale: "en-us", browserLocale: "en-US", viewport: { width: 390, height: 780 } }]]) {
     const tab = await open(TEAMS, "/teams", options);
     await until(at(tab, "/chat"), "a signed-in person sees the chat");
     const frame = tab.frame();
@@ -159,6 +159,27 @@ addEventListener("message", (event) => {
     await until(() => new URL(opened.url()).pathname === "/chat", "the chat opens in a new window");
     await tab.close();
     console.log("ok  a browser that blocks the sign-in gets a new window");
+  }
+  {
+    // A Korean browser opens in Korean although Teams is in English, and a choice stays.
+    const tab = await open(TEAMS, "/teams", { locale: "en-us", session: "out" });
+    const lang = () => tab.frame().evaluate(() => document.documentElement.lang);
+    await until(async () => (await text(tab)).includes("FDAI 채팅"), "a Korean browser starts in Korean");
+    await tab.frame().getByRole("button", { name: "English" }).click();
+    await until(async () => (await text(tab)).includes("Sign in with your work account"), "the start page changes its language");
+    tab.state.session = "in";
+    await tab.page.reload();
+    await until(at(tab, "/chat"), "the chat opens");
+    const button = () => tab.frame().locator("#cdTeamsLanguage");
+    await until(async () => (await button().innerText()) === "한국어" && (await lang()) === "en", "the chat keeps the chosen language");
+    await button().click();
+    await until(async () => (await button().innerText()) === "English" && (await lang()) === "ko", "the chat changes its language");
+    assert.ok(!tab.frame().url().includes("lang="), "the address names no language any more");
+    await tab.page.reload();
+    await until(async () => at(tab, "/chat")() && (await button().innerText()) === "English", "the last choice stays");
+    assert.deepEqual(tab.errors, []);
+    await tab.close();
+    console.log("ok  the language follows the browser, changes by one click, and stays");
   }
   {
     const tab = await open(TEAMS, "/teams", { session: "no_role" });

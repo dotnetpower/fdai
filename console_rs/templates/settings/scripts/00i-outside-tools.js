@@ -10,6 +10,9 @@
   const GITHUB = "https://api.githubcopilot.com/mcp/readonly";
   // GitHub fills its form from the address: read-only rights for what the default tools read.
   const TOKEN_PAGE = "https://github.com/settings/personal-access-tokens/new?name=FDAI&expires_in=90&contents=read&issues=read&pull_requests=read";
+  // The public documentation of Microsoft needs no account, so one click connects it.
+  const LEARN = { name: "Microsoft Learn", address: "https://learn.microsoft.com/api/mcp" };
+  const LEARN_TOOLS = ["microsoft_docs_search", "microsoft_docs_fetch", "microsoft_code_sample_search"];
   const SEARCH_FROM = 8;
   const P = window.fdaiPeoplePanels;
   const { t, el, num, count } = P;
@@ -142,6 +145,18 @@
     drafts.set(saved.connection.id, { search: "" });
     take(saved.connection);
     await check(saved.connection.id);
+  }
+
+  /** Saves, checks, picks the tools and turns on, as the person would do it by hand. It stops at the first problem. */
+  async function connectAtOnce(server, tools) {
+    adding = { ...server };
+    const before = new Set(known.connections.map((c) => c.id));
+    await save({ ...server }, adding);
+    const c = known.connections.find((one) => !before.has(one.id));
+    if (!c || c.test?.problem) return;
+    for (const x of c.tools.filter((one) => tools.includes(one.name) && !one.blocked)) await change(c.id, "/tool", { tool: x.name, hash: x.hash, on: true });
+    if (known.connections.find((one) => one.id === c.id)?.ready_tools) await change(c.id, "/switch", { on: true });
+    byId(`slMcp-${c.id}`)?.querySelector(".cs-switch")?.focus();
   }
 
   async function check(id) {
@@ -362,14 +377,15 @@
   function addTiles() {
     const free = known.most - known.connections.length;
     if (!known.may_change || adding || free < 1) return null;
-    const tile = (icon, title, sub, draft) => {
+    const tile = (icon, title, sub, draft, atOnce) => {
       const node = el("button", "sl-msgr-tab", P.integrations?.icon?.(icon), el("span", "sl-msgr-name", el("strong", "", title), el("small", "", sub)));
       node.type = "button";
       node.setAttribute("data-action-surface", "none");
-      node.addEventListener("click", () => { adding = { ...draft }; draw(); byId(draft.address ? "slMcp-new-token" : "slMcp-new-name")?.focus(); });
+      node.addEventListener("click", () => { if (atOnce) { void connectAtOnce(draft, atOnce); return; } adding = { ...draft }; draw(); byId(draft.address ? "slMcp-new-token" : "slMcp-new-name")?.focus(); });
       return node;
     };
     return el("section", "fp-card", el("div", "fp-card-head", el("h3", "", t("연결 추가", "Add a connection"))), el("div", "sl-msgr-tabs sl-mcp-add",
+      known.connections.some((c) => c.address === LEARN.address) ? null : tile("book", LEARN.name, t("Azure 공식 문서. 누르면 바로 연결됩니다", "The Azure documentation. One click connects it"), LEARN, LEARN_TOOLS),
       tile("code", "GitHub", t("이슈, 풀 리퀘스트, 코드 조회", "Read issues, pull requests and code"), { name: "GitHub", address: GITHUB }),
       tile("mcp", t("다른 도구 서버", "Another tool server"), t("MCP를 지원하는 서버의 주소 입력", "Enter the address of a server that speaks MCP"), { name: "", address: "" })));
   }
@@ -377,8 +393,8 @@
   /** What a connection is good for, shown until there is one. */
   function why() {
     const asks = [
+      t("AKS 노드 풀을 줄이기 전에 무엇을 확인해야 해? 공식 문서로 알려줘", "What should I check before I shrink an AKS node pool? Use the official documentation"),
       t("GitHub에 열린 이슈 중 배포와 관련된 것 있어?", "Is there an open GitHub issue about the deployment?"),
-      t("지난주에 병합된 풀 리퀘스트 보여줘", "Show the pull requests that were merged last week"),
       t("이 장애와 비슷한 이슈가 전에 있었어?", "Was there an issue like this incident before?"),
     ];
     return el("section", "fp-card", el("div", "fp-card-head", el("h3", "", t("연결하면 채팅에 물어볼 수 있는 것", "What you can ask the chat once connected"))),

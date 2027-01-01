@@ -1082,6 +1082,45 @@ pub(super) struct ContextQuery {
 pub(super) struct SafeAuthHeaders {
     pub(super) authorization: Option<String>,
     pub(super) local_session: Option<String>,
+    /// The Azure sign-in that the person lent to this one question. It goes to Core and nowhere else.
+    pub(super) azure_once: Option<LentSignIn>,
+    /// The lent sign-in belongs to somebody else than the person who is signed in to the Console.
+    pub(super) lent_by_other: bool,
+    /// FDAI repeats the question of a person by itself, so nobody is signed in.
+    pub(super) repeated: bool,
+}
+
+impl SafeAuthHeaders {
+    /// What tells the operator service who asks. A question that FDAI repeats has no sign-in: it comes with
+    /// the service tokens of the installation and its purpose, which opens the chat and nothing else.
+    pub(super) async fn to_operator(&self, upstream: &crate::upstream::UpstreamClient) -> Vec<(&'static str, String)> {
+        let authorization = match &self.authorization {
+            Some(own) => Some(own.clone()),
+            None => upstream.resolve_effective_auth(None).await,
+        };
+        let mut headers: Vec<(&'static str, String)> = Vec::new();
+        if let Some(own) = authorization {
+            headers.push(("authorization", own));
+        } else if self.repeated {
+            let tokens = crate::domains::operations::mandatory_readiness_api::CoreServiceTokens::from_env();
+            let (purpose, question) = fdai_http_runtime::SCHEDULED_QUESTION;
+            headers.extend(tokens.headers().into_iter().filter(|(_, token)| !token.is_empty()).map(|(name, token)| (name, token.to_string())));
+            headers.push((purpose, question.to_string()));
+        }
+        if let Some(session) = &self.local_session {
+            headers.push((LOCAL_SESSION_HEADER, session.clone()));
+        }
+        headers
+    }
+}
+
+/// Never shown, also not in a debug line.
+pub(super) struct LentSignIn(pub(super) String);
+
+impl std::fmt::Debug for LentSignIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LentSignIn")
+    }
 }
 
 #[derive(Debug)]
@@ -1106,9 +1145,13 @@ pub(super) struct ParsedStreamRequest {
     pub(super) prior_user_prompt: Option<String>,
     /// FDAI agents that the operator named with `@`.
     pub(super) asked_agents: Vec<&'static str>,
+    /// ID and name of the resources that the operator picked with `#`.
+    pub(super) asked_resources: Vec<(String, String)>,
     /// What the operator had open when asking.
     pub(super) screen_text: super::screen_text::ScreenText,
     pub(super) viewer: PrivateDataViewer,
+    /// The plan of the last time, when FDAI asks a question again.
+    pub(super) plan_again: Option<Value>,
 }
 
 #[derive(Debug)]
@@ -1379,6 +1422,12 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v1/chat/stream", post(api_chat_stream))
         .route("/api/v1/chat/messages", post(api_chat_messages))
+        .route("/api/v1/chat/checks", get(super::regular_checks::api_checks).post(super::regular_checks::api_check_create))
+        .route(
+            "/api/v1/chat/checks/{id}",
+            axum::routing::patch(super::regular_checks::api_check_change).delete(super::regular_checks::api_check_delete),
+        )
+        .route("/api/v1/chat/checks/{id}/run", post(super::regular_checks::api_check_run))
         .route(
             "/api/v1/operations/background-tasks",
             post(super::investigations::api_investigation_start),

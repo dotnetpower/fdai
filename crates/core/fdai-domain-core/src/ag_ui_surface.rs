@@ -1181,6 +1181,55 @@ pub fn build_metric_line_chart_surface(
     })
 }
 
+/// The steps of one connection in order, with the step that blocks it. `way` comes from the read of Core.
+#[must_use]
+pub fn build_connection_path_surface(surface_id: &str, way: &Value, as_of_kst: &str) -> Option<AgUiSurface> {
+    let text = |value: &Value, most: usize| sanitize_text(value.as_str().unwrap_or(""), most);
+    let steps: Vec<Value> = way["steps"].as_array()?.iter().take(16).filter_map(|step| {
+        let of = text(&step["of"], 40);
+        let (ko, en) = match of.as_str() {
+            "power" => ("전원", "Power"),
+            "address" => ("주소", "Address"),
+            "address ranges" => ("주소 범위", "Address ranges"),
+            "public address" => ("공인 주소", "Public address"),
+            "rules on the way out" => ("나가는 규칙", "Rules on the way out"),
+            "rules on the way in" => ("들어오는 규칙", "Rules on the way in"),
+            "rules of the appliance" => ("방화벽 자체 규칙", "Rules of the firewall"),
+            "route" => ("경로", "Route"),
+            "peering" => ("네트워크 연결(피어링)", "Peering"),
+            "way into the service" => ("서비스 접근 설정", "Access to the service"),
+            "name" => ("DNS 이름", "DNS name"),
+            _ => return None,
+        };
+        let is = step["is"].as_str().filter(|is| ["open", "blocked"].contains(is)).unwrap_or("unknown");
+        Some(json!({"label_ko": ko, "label_en": en, "is": is, "names": text(&step["names"], 120)}))
+    }).collect();
+    let count = |is: &str| steps.iter().filter(|step| step["is"] == is).count();
+    if steps.is_empty() {
+        return None;
+    }
+    let (ko, en) = match (count("blocked"), count("unknown")) {
+        (0, 0) => (String::from("막힌 단계 없음"), String::from("No step blocks it")),
+        (0, n) => (format!("막힌 단계 없음, 확인하지 못한 단계 {n}개"), format!("No step blocks it, {n} not known")),
+        (n, _) => (format!("{n}개 단계에서 막힘"), format!("Blocked at {n} {}", if n == 1 { "step" } else { "steps" })),
+    };
+    let what = format!("{} {}", text(&way["protocol"], 8).to_uppercase(), way["port"].as_u64().unwrap_or(0));
+    let end = |one: &Value| json!({"name": text(&one["name"], 120), "address": text(&one["address"], 48)});
+    Some(AgUiSurface {
+        surface_id: sanitize_text(surface_id, 64),
+        kind: "connection_path",
+        title_ko: format!("연결 경로: {ko}"),
+        title_en: format!("Connection path: {en}"),
+        subtitle_ko: format!("{what} · 저장된 설정으로 계산, 시험 통신은 하지 않음"),
+        subtitle_en: format!("{what} · worked out from the settings, no test traffic was sent"),
+        epistemic_rank: 7,
+        as_of_kst: sanitize_text(as_of_kst, 40),
+        execution_authority: false,
+        actions: Vec::new(),
+        payload: json!({"from": end(&way["from"]), "to": end(&way["to"]), "steps": steps}),
+    })
+}
+
 /// Surface 5: recorded changes per hour or day. The bars hold every change of the period, and the
 /// events only name some of them.
 #[must_use]
@@ -1334,6 +1383,17 @@ mod tests {
         build_seven_safeguard_action_proposal, distill_norns_t0_rego_shadow_rule,
         run_causal_and_twin_analysis, run_real_pantheon_deliberation_with_scope,
     };
+
+    #[test]
+    fn a_connection_is_drawn_step_by_step() {
+        let way = json!({"from": {"name": "app", "address": "10.0.0.4"}, "to": {"name": "db"}, "port": 5432, "protocol": "tcp", "steps": [
+            {"of": "power", "is": "open", "names": "app"}, {"of": "rules on the way in", "is": "blocked", "names": "nsg-data · no-db"}, {"of": "something new", "is": "open"}, {"of": "route", "is": "?"}]});
+        let drawn = build_connection_path_surface("way-1", &way, "KST").unwrap().to_json();
+        assert_eq!((&drawn["title_ko"], &drawn["title_en"]), (&json!("연결 경로: 1개 단계에서 막힘"), &json!("Connection path: Blocked at 1 step")));
+        assert_eq!(drawn["payload"]["steps"].as_array().map(Vec::len), Some(3), "a step without a name in both languages is not drawn");
+        assert_eq!(drawn["payload"]["steps"][2]["is"], "unknown");
+        assert!(build_connection_path_surface("way-1", &Value::Null, "KST").is_none());
+    }
 
     #[test]
     fn ag_ui_surface_zero_dep_layout_and_invariants() {

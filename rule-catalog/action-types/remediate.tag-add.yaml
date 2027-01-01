@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: remediate.tag-add
-version: 1.1.0
+version: 1.2.0
 operation: tag
 interfaces:
 - ControlPlane
@@ -41,9 +41,26 @@ ceiling_by_tier:
   t2:
     max_autonomy: shadow_only
     min_role: approver
+argument_schema:
+  type: object
+  additionalProperties: false
+  required:
+  - tag_name
+  - tag_value
+  properties:
+    tag_name:
+      type: string
+      minLength: 1
+      maxLength: 128
+      x-fdai-audit-safe: true
+    tag_value:
+      type: string
+      minLength: 1
+      maxLength: 256
+      x-fdai-audit-safe: true
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.tag-add@1.1.0
-  content_hash: sha256:8e76a15f1a689dc67b4807b87f9ea8360417a20d8d8fff64abcb93f36d9a3112
+  resolved_ref: action-type:remediate.tag-add@1.2.0
+  content_hash: sha256:6a98759165d8d274f149881e165630fdb3155dfb9782ca9590ef95d5b4385c4d
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

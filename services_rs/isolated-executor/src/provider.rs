@@ -370,7 +370,7 @@ impl Azure {
                 }
                 Seen::new(restarted(&started, *since), all_run)
             }
-            Change::Rollout { .. } | Change::Copies { .. } => self.read_app(scope, change).await?,
+            Change::Rollout { .. } | Change::Copies { .. } | Change::AppVersion { .. } => self.read_app(scope, change).await?,
             Change::Reboot { machine: false } => {
                 let answer = self.get(&format!("{scope}?api-version={WEB_API}")).await?;
                 let state = answer.pointer("/properties/state").and_then(Value::as_str);
@@ -585,7 +585,7 @@ impl Azure {
                 }
                 return Ok(None);
             }
-            Change::Rollout { .. } | Change::Copies { .. } => {
+            Change::Rollout { .. } | Change::Copies { .. } | Change::AppVersion { .. } => {
                 return self.write_app(scope, change, value).await.map(|()| None)
             }
             Change::Reboot { machine } => {

@@ -34,3 +34,7 @@ test("the list has the agents of the server", () => {
   assert.equal(names.length, 15);
   for (const name of names) assert.deepEqual(inText(`@${name}`), [name]);
 });
+
+test("only a resource that was picked from the list is sent with its ID", () => {
+  assert.deepEqual(window.fdaiAgentMentions.resourcesIn("#vm-web-1 상태 #12"), []);
+});

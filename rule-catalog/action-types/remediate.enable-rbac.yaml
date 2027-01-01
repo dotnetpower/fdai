@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: remediate.enable-rbac
-version: 1.1.0
+version: 1.2.0
 operation: update
 interfaces:
 - ControlPlane
@@ -48,9 +48,13 @@ ceiling_by_tier:
   t2:
     max_autonomy: shadow_only
     min_role: approver
+argument_schema:
+  type: object
+  additionalProperties: false
+  properties: {}
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.enable-rbac@1.1.0
-  content_hash: sha256:8e50c3434717082cd622b13070d81d174a7c673e59306bab58d9cf9cb0da559d
+  resolved_ref: action-type:remediate.enable-rbac@1.2.0
+  content_hash: sha256:ccf965085b9fb80aaaa936d50f45090afae6ea9199d7e5da8caea19c7a78d59c
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

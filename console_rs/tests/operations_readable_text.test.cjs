@@ -43,7 +43,7 @@ test("an approval request shows what the agent saw and what the change does", ()
 });
 
 test("what chat wrote into a request is also English", () => {
-  const files = ["planned_orders.rs", "revision_orders.rs", "waf_orders.rs"]
+  const files = ["planned_orders.rs", "revision_orders.rs", "waf_orders.rs", "retention_orders.rs"]
     .map((name) => fs.readFileSync(path.join(__dirname, "../src/domains/chat", name), "utf8")).join("\n");
   // Every fixed text of the chat forms, read from the source, so that a new one cannot stay Korean.
   const texts = [...files.matchAll(/"(rollback_ref|stop_condition|blast_radius)": (.+),\n/g)]
@@ -79,6 +79,8 @@ test("the change of an app in a cluster reads as a sentence", () => {
   assert.equal(effect("the logs from not sent, audit off to sent to the workspace log-central, charged by amount, audit on"),
     "로그: 보내지 않음, 감사 꺼짐 → 작업 영역 log-central에 보냄(보낸 양만큼 요금 발생), 감사 켜짐");
   assert.equal(effect("the size of the app from 0.5 CPU and 1Gi to 0.25 CPU and 0.5Gi"), "앱 크기: CPU 0.5, 메모리 1Gi → CPU 0.25, 메모리 0.5Gi");
+  assert.equal(effect("the version of the app from web:1.3 to web:1.2"), "앱 이미지: web:1.3 → web:1.2");
+  assert.equal(effect("retentionInDays from 90 to 30"), "로그 보관 일수: 90 → 30");
   assert.equal(effect("the disk from 4 GB that no machine uses to deleted, with a snapshot of it kept"), "디스크: 쓰는 곳이 없는 4 GB → 삭제하고 스냅샷은 보관");
   assert.equal(effect("the security rule web from no such rule to Deny Inbound Tcp, source Internet, destination *, port 8080, priority 1000"),
     "보안 규칙 web: 없음 → 차단, 들어오는 연결, Tcp, 출발지 Internet, 목적지 *, 포트 8080, 우선순위 1000");

@@ -805,7 +805,7 @@
     "네트워크 접근 제한": "Restrict network access",
     "과한 권한 줄이기": "Reduce excess permissions",
     "역할 기반 접근 제어 켜기": "Turn on role-based access control",
-    "보관 기간 설정": "Set the retention period",
+    "로그 보관 기간 바꾸기": "Change how long logs are kept",
     "비밀 값 교체": "Replace the secret",
     "쓰지 않는 리소스 정리": "Clean up unused resources",
     "크기 조정": "Change the size",

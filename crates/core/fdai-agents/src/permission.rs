@@ -93,7 +93,7 @@ pub fn operations(change: &Change, resource: &str) -> Vec<String> {
             format!("{kind}/revisions/restart/action"),
         ],
         // The address of the cluster is a right of its own, and what happens inside is another.
-        Change::Rollout { .. } | Change::Copies { .. } => {
+        Change::Rollout { .. } | Change::Copies { .. } | Change::AppVersion { .. } => {
             let cluster = "microsoft.containerservice/managedclusters";
             let mut all = vec![
                 format!("{cluster}/read"),
@@ -102,6 +102,9 @@ pub fn operations(change: &Change, resource: &str) -> Vec<String> {
             ];
             if matches!(change, Change::Copies { .. }) {
                 all.push(format!("{cluster}/autoscaling/horizontalpodautoscalers/read"));
+            }
+            if matches!(change, Change::AppVersion { .. }) {
+                all.push(format!("{cluster}/apps/replicasets/read"));
             }
             all.push(format!("{cluster}/apps/deployments/write"));
             all
@@ -228,6 +231,7 @@ pub fn usual_role(operation: &str) -> &'static str {
         ("microsoft.sql/", "SQL DB Contributor"),
         ("microsoft.containerservice/managedclusters/apps/", AKS_APP_ROLE),
         ("microsoft.app/containerapps/", "Container Apps Contributor"),
+        ("microsoft.operationalinsights/", "Log Analytics Contributor"),
         ("microsoft.insights/diagnosticsettings/", "Log Analytics Contributor"),
         ("microsoft.authorization/roleassignments/", "User Access Administrator"),
     ];

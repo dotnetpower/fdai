@@ -49,6 +49,8 @@ pub(crate) use rules_cache::resolve_rule_display_meta_map;
 mod inventory_now;
 pub(crate) mod lineage_flow;
 pub(crate) mod lineage_records;
+pub(crate) mod setting_history;
+pub(crate) mod type_usage;
 pub(crate) mod relation_map;
 pub(crate) mod access_rights;
 mod ontology_graph;

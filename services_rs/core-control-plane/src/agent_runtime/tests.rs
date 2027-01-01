@@ -444,6 +444,7 @@ mod editions;
 mod integrity;
 mod presence;
 mod role_rights;
+mod run_records;
 mod log_destination;
 mod safeguards;
 

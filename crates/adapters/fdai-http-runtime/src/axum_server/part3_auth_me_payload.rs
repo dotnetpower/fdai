@@ -259,6 +259,7 @@ pub(super) fn try_serve_static_spa(
             | "/chat/evidence-plan"
             | "/chat/number-reading"
             | "/chat/next-reads"
+            | "/chat/result-change"
             | "/chat/image-reading"
             | "/ontology/instances/stream"
             | "/ontology/causal/intervene"
