@@ -1,7 +1,7 @@
 // Copyright (c) 2026 FDAI contributors
 // SPDX-License-Identifier: BUSL-1.1
 
-use super::super::install_roles::tests::{installation, INSTALLER, STRANGER, SUB};
+use super::super::install_roles::tests::{installation, AGENT_ID, INSTALLER, STRANGER, SUB};
 use super::*;
 use crate::mandatory_monitoring_observer::collectors::format_iso_utc;
 use fdai_http_runtime::serde_json::json;
@@ -167,4 +167,39 @@ fn a_reading_waits_for_its_update_and_not_for_long() {
     assert_eq!(found(&alone, LATER + 14), (0, 1));
     assert_eq!(found(&alone, LATER + 15), (0, 0));
     assert_eq!(found(&[Request { by: STRANGER, ..reading(LATER) }], LATER + 1), (0, 0), "nobody else's reading waits");
+}
+
+/// An update by the agent, as Azure recorded one: a reading, its job right after it, then the apps.
+fn by_agent(requests: &[Request]) -> Vec<Request> {
+    requests.iter().map(|one| Request { by: AGENT_ID, ip: THERE, ..one.clone() }).collect()
+}
+
+fn database_job(minute: i64) -> Request {
+    Request { path: own("Microsoft.App/jobs", UPDATE_JOBS[1]), ..job(minute) }
+}
+
+#[test]
+fn a_reading_of_the_update_agent_belongs_to_its_update() {
+    let core = || Request { path: own("Microsoft.App/containerApps", "fdai-ca-core"), ..reading(LATER) };
+    let update = by_agent(&[core(), database_job(LATER), write(LATER + 1)]);
+    assert_eq!(found(&update, LATER + 60), (1, 0));
+    assert_eq!(found(&update[..1], LATER + 1), (0, 1), "it waits for its job");
+    assert_eq!(found(&update[..1], LATER + 15), (0, 0), "and is told when no job comes");
+
+    let job = update[1].clone();
+    let read = |reading: Request, job: Request| found(&[reading, job], LATER + 60).0;
+    let good = update[0].clone();
+    for (what, reading, job) in [
+        ("another account beside the update", Request { by: STRANGER, ..good.clone() }, job.clone()),
+        ("an update by another account", Request { by: STRANGER, ..good.clone() }, Request { by: STRANGER, ..job.clone() }),
+        ("the job of the agent, the reading of the installer", Request { by: INSTALLER, ..good.clone() }, job.clone()),
+        ("another address", Request { ip: HERE, ..good.clone() }, job.clone()),
+        ("minutes before its job", Request { minute: LATER - 2, ..good.clone() }, job.clone()),
+        ("after its last step", Request { minute: LATER + 5, ..good.clone() }, job.clone()),
+        ("an app that is not of FDAI", Request { path: good.path.replace("rg-fdai", "rg-shop"), ..good.clone() }, job.clone()),
+        ("a job that was there", good.clone(), Request { is_new: false, ..job.clone() }),
+        ("a job that the agent never creates", good.clone(), Request { path: own("Microsoft.App/jobs", UPDATE_JOBS[0]), ..job }),
+    ] {
+        assert_eq!(read(reading, job), 0, "{what}");
+    }
 }

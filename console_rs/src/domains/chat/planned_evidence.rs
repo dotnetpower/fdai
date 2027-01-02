@@ -67,6 +67,8 @@ pub(super) struct PlannedEvidence {
     pub(super) access: AccessNeeds,
     /// What the answer has to say, worked out when the look ended.
     pub(super) points: Vec<String>,
+    /// The points were weighed over a whole look, so the answer need not think the verdict out again.
+    pub(super) verdict_known: bool,
     /// The points that pass the check of an answer. They stand in for it when the model writes none.
     pub(super) sound_points: Vec<String>,
     /// The causes that were weighed, each with its verdict and the reason.
@@ -178,6 +180,7 @@ async fn fetch_plan(
         failed_reads: Vec::new(),
         access: AccessNeeds::default(),
         points: Vec::new(),
+        verdict_known: false,
         sound_points: Vec::new(),
             causes: Vec::new(),
             lesson: Value::Null,
@@ -239,7 +242,8 @@ fn reads_nothing(plan: &EvidencePlan) -> bool {
 /// Whether Azure has to be read because the stored records cannot answer, which takes a minute or more.
 /// The first lookup carries the answer. The others only add to it.
 fn needs_a_look(planned: &PlannedEvidence) -> bool {
-    planned.plan.lookups.first().is_some_and(|main| planned.results.iter().any(|record| azure_investigation::leaves_open(main, record)))
+    planned.plan.lookups.iter().any(azure_investigation::lacks_its_metric)
+        || planned.plan.lookups.first().is_some_and(|main| planned.results.iter().any(|record| azure_investigation::leaves_open(main, record)))
 }
 
 /// Whether the plan expects that the stored records answer and Azure could know more than they do.
@@ -344,7 +348,11 @@ async fn records_lack_the_answer(state: &AppState, auth: &SafeAuthHeaders, req: 
     let ask = json!({ "gate": true, "question": &req.raw_prompt, "history": turns, "records": records, "now": now_utc_iso() });
     let reply = post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, GATE_DEADLINE).await?;
     azure_investigation::add_usage(&mut planned.usage, &reply["usage"]);
-    if reply["available"] == true { reply["holds"].as_bool().map(|holds| !holds) } else { None }
+    let holds = reply["holds"].as_bool().filter(|_| reply["available"] == true);
+    if holds.is_none() {
+        eprintln!("chat evidence: nobody could say whether the records answer the question");
+    }
+    holds.map(|holds| !holds)
 }
 
 /// Whether a later question of a conversation still needs the file that came with an earlier one. Without
@@ -892,6 +900,7 @@ impl PlannedEvidence {
             failed_reads: Vec::new(),
             access: AccessNeeds::default(),
             points: Vec::new(),
+            verdict_known: false,
             sound_points: Vec::new(),
             causes: Vec::new(),
             lesson: Value::Null,
@@ -1540,10 +1549,11 @@ fn records_as_answer(planned: &PlannedEvidence, english: bool, unanswered: Optio
     let dated = |line: &str| if english { iso_dates(line) } else { line.to_string() };
     if unanswered.is_some() && !planned.sound_points.is_empty() {
         // The results were weighed before the answer failed, so the verdict is not lost.
-        out = String::from(if english {
-            "The AI model did not write the whole answer. This is the verdict from the look into Azure, and below it the records.\n\n"
-        } else {
-            "AI 모델이 전체 답변을 쓰지 못했습니다. Azure를 확인해 얻은 판단을 먼저 보여 드리고, 그 아래에 조회한 기록을 붙입니다.\n\n"
+        out = String::from(match (english, planned.verdict_known) {
+            (true, true) => "The AI model did not write the whole answer. This is the verdict from the look into Azure, and below it the records.\n\n",
+            (false, true) => "AI 모델이 전체 답변을 쓰지 못했습니다. Azure를 확인해 얻은 판단을 먼저 보여 드리고, 그 아래에 조회한 기록을 붙입니다.\n\n",
+            (true, false) => "The connection to the AI model broke before the whole was weighed. This is what Azure has shown so far, and below it the records.\n\n",
+            (false, false) => "AI 모델 연결이 끊겨 종합 판단을 마치지 못했습니다. Azure에서 지금까지 확인한 내용을 먼저 보여 드리고, 그 아래에 조회한 기록을 붙입니다.\n\n",
         });
         planned.sound_points.iter().for_each(|point| out.push_str(&format!("- {}\n", dated(point))));
     }
@@ -1617,6 +1627,7 @@ mod tests {
             failed_reads: Vec::new(),
             access: AccessNeeds::default(),
             points: Vec::new(),
+            verdict_known: false,
             sound_points: Vec::new(),
             causes: Vec::new(),
             lesson: Value::Null,
@@ -1682,9 +1693,14 @@ mod tests {
         let (_, _, facts, _) = planned_payload(&parse_stream_request(&json!({"message": "왜 느려?"})), &found, &NO_TURNS, "");
         let said = ["`vm-hub-prod-east-appliance`가 꺼져 있습니다.", "`shop21-fdai-web-prd`가 느립니다."].map(String::from);
         found.sound_points = sound_lines(&facts, &said);
+        found.verdict_known = true;
         assert_eq!(found.sound_points, said[..1]);
         let answer = records_as_answer(&found, false, Some(MODEL_TOO_SLOW));
         assert!(answer.contains(&said[0]) && answer.contains("먼저 보여") && !answer.contains("결론 없이"), "{answer}");
+        // The connection broke before the weighing: what was settled by then is no verdict.
+        found.verdict_known = false;
+        let answer = records_as_answer(&found, false, Some(MODEL_UNREACHABLE));
+        assert!(answer.contains(&said[0]) && answer.contains("지금까지 확인한") && !answer.contains("얻은 판단"), "{answer}");
         // An answer that did not match the records says nothing about the verdict.
         assert!(!records_as_answer(&found, false, None).contains(&said[0]));
     }
@@ -1761,6 +1777,10 @@ mod tests {
         assert!(!needs_a_look(&planned), "an old record answers, and the log only adds to it");
         planned.plan.lookups.reverse();
         assert!(needs_a_look(&planned));
+        // Asked for the storage, the collected processor values are no answer.
+        let metric = |metrics: &[&str], unmatched: &[&str]| EvidenceLookup { metrics: metrics.iter().map(ToString::to_string).collect(), unmatched: unmatched.iter().map(ToString::to_string).collect(), names: vec!["psql-app".into()], ..lookup("metric") };
+        assert!(azure_investigation::lacks_its_metric(&metric(&[], &["storage"])));
+        assert!(!azure_investigation::lacks_its_metric(&metric(&["cpu_percent"], &["storage"])) && !azure_investigation::lacks_its_metric(&metric(&[], &["period soon"])));
     }
 
     #[test]

@@ -14,6 +14,10 @@
 //! An update begins when the account of the installer creates one of the two jobs of an update as a new job,
 //! and ends with its last step. The reading comes some minutes before the job, so it waits a quarter of an
 //! hour for the job before it is told. After an installation or an update, every reading is told as always.
+//!
+//! The update agent does the same with its own account. The installer named the object ID of that account, so
+//! another account with such a name proves nothing. The agent creates only the job for the database, and reads
+//! the settings right before it.
 
 use super::install_roles::{Done, InstallRecord, Installation, Own, Place};
 use std::collections::BTreeMap;
@@ -44,6 +48,8 @@ pub(crate) const AFTER_DATABASE_MS: i64 = 30 * MINUTE_MS;
 pub(crate) const LONGEST_UPDATE_MS: i64 = 180 * MINUTE_MS;
 /// An update copies the images between its first reading and its first job.
 const BEFORE_JOB_MS: i64 = 10 * MINUTE_MS;
+/// The agent copies nothing between its reading and its job.
+const AGENT_BEFORE_JOB_MS: i64 = MINUTE_MS;
 /// Two steps of an update follow each other this closely.
 const NEXT_STEP_MS: i64 = 5 * MINUTE_MS;
 const CLOCK_MS: i64 = 15_000;
@@ -66,9 +72,10 @@ pub(super) fn is_around(operation: &str) -> bool {
     AROUND.contains(&operation)
 }
 
-/// One update of FDAI: from which address, and between which times.
+/// One update of FDAI: by which account, from which address, and between which times.
 struct Update<'a> {
     first: &'a str,
+    by: &'a str,
     ip: &'a str,
     span_ms: std::ops::RangeInclusive<i64>,
 }
@@ -102,15 +109,20 @@ impl Installation {
         if !self.is_place(Place::Own("microsoft.app/containerapps", ""), &one.path) {
             return (own, open);
         }
-        let updates = self.updates(records);
+        let mut updates = self.updates(records, &self.installer, &UPDATE_JOBS, BEFORE_JOB_MS);
+        let agent = self.update_agent();
+        if let Some(agent) = agent {
+            updates.extend(self.updates(records, agent, &UPDATE_JOBS[1..], AGENT_BEFORE_JOB_MS));
+        }
         for all in requests(records, of) {
             let of_status = |status: &str| all.iter().copied().find(|at| records[*at].status == status);
             let (Some(asked), Some(end)) = (of_status("started").map(|at| records[at]), of_status("succeeded")) else { continue };
-            if asked.ip.is_empty() || !all.iter().all(|at| records[*at].by == self.installer && records[*at].ip == asked.ip) {
+            let is_ours = asked.by == self.installer || Some(asked.by.as_str()) == agent;
+            if asked.ip.is_empty() || !is_ours || !all.iter().all(|at| records[*at].by == asked.by && records[*at].ip == asked.ip) {
                 continue;
             }
             let mut act = Done::new(Own::Act("app-secrets"), records, &all, end);
-            if let Some(update) = updates.iter().find(|update| update.ip == asked.ip && update.span_ms.contains(&asked.at_ms)) {
+            if let Some(update) = updates.iter().find(|update| update.by == asked.by && update.ip == asked.ip && update.span_ms.contains(&asked.at_ms)) {
                 act.update = Some(update.first.to_string());
                 own.push(act);
             } else if self.setup_ms().contains(&asked.at_ms) && self.just_wrote(records, asked) {
@@ -133,13 +145,14 @@ impl Installation {
         })
     }
 
-    fn updates<'a>(&self, records: &[&'a InstallRecord]) -> Vec<Update<'a>> {
-        let is_job = |path: &str| UPDATE_JOBS.iter().any(|name| path == format!("{}/providers/microsoft.app/jobs/{name}", self.group));
+    /// The updates that the account `by` did with one of `jobs`, each from `before_ms` ahead of its first job.
+    fn updates<'a>(&self, records: &[&'a InstallRecord], by: &str, jobs: &[&str], before_ms: i64) -> Vec<Update<'a>> {
+        let is_job = |path: &str| jobs.iter().any(|name| path == format!("{}/providers/microsoft.app/jobs/{name}", self.group));
         let is_app = |path: &str| self.is_place(Place::Own("microsoft.app/containerapps", ""), path);
         let mut steps: Vec<&InstallRecord> = records
             .iter()
             .copied()
-            .filter(|record| record.status == "started" && record.by == self.installer && !record.ip.is_empty())
+            .filter(|record| record.status == "started" && record.by == by && !record.ip.is_empty())
             // An update needs an FDAI that runs already.
             .filter(|record| record.at_ms > self.database_since_ms)
             .filter(|record| if record.operation == APP_WRITE { is_app(&record.path) } else { is_around(&record.operation) && is_job(&record.path) })
@@ -161,7 +174,7 @@ impl Installation {
                     end = step.at_ms;
                 }
             }
-            found.push(Update { first: &first.correlation, ip: &first.ip, span_ms: first.at_ms - BEFORE_JOB_MS..=end + CLOCK_MS });
+            found.push(Update { first: &first.correlation, by: &first.by, ip: &first.ip, span_ms: first.at_ms - before_ms..=end + CLOCK_MS });
         }
         found
     }

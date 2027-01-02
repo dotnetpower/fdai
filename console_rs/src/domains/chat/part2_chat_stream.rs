@@ -534,6 +534,7 @@ pub(super) async fn api_chat_stream(
                 "attachments": req.attachments,
                 "read_only": true,
                 "long_answer": planned.as_ref().is_some_and(|p| p.plan.live),
+                "verdict_known": planned.as_ref().is_some_and(|p| p.verdict_known && !p.points.is_empty()),
                 "stream_repair": true
             });
             if let (Some(obj), Some(vc)) = (body.as_object_mut(), verification_context) {

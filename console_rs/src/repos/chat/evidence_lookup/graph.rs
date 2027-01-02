@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, VecDeque};
 
 /// A network path of a machine is: machine, interface, subnet, network. More steps add only noise.
 const IMPACT_HOPS: usize = 4;
+const NEIGHBOURS: usize = 30;
 const PATH_HOPS: usize = 8;
+const RIGHT: &str = "authorization.role-assignment";
 
 /// One link read as "`user` stops working when `used` fails".
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,7 +210,14 @@ pub(super) async fn relations(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
         (true, "A failure of it can affect (steps away, and through what)"),
         (false, "It needs these (their failure can affect it)"),
     ] {
-        let rows = reach(&links, &start, affected, IMPACT_HOPS);
+        // A role assignment is a right of an identity or on a resource. It uses nothing.
+        let (rights, rows): (Vec<Reached>, Vec<Reached>) = reach(&links, &start, affected, IMPACT_HOPS).into_iter().partition(|r| kind_of(&r.id) == RIGHT);
+        if affected && !rights.is_empty() {
+            result.lines.push(format!("Role assignments that are linked to it: {}. They are rights, not resources that use it: never count or list them as users of it.", rights.len()));
+        }
+        if affected && rows.is_empty() && found.iter().all(|t| kind_of(&t.id) == "managed-identity") {
+            result.lines.push(String::from("No observed resource uses this identity. Say so first."));
+        }
         let mut by_kind: BTreeMap<&str, usize> = BTreeMap::new();
         for r in &rows {
             *by_kind.entry(kind_of(&r.id)).or_default() += 1;
@@ -252,6 +261,16 @@ pub(super) async fn relations(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
         result.total = Some(result.total.unwrap_or(0) + i64::try_from(rows.len()).unwrap_or(0));
         result.listed += rows.len().min(60);
     }
+    for (place, beside) in neighbours(&links, &start, &|id: &str| kind_of(id).to_string()) {
+        let listed: Vec<String> = beside.iter().take(NEIGHBOURS).map(|id| name(&mut result, id)).collect();
+        result.lines.push(format!(
+            "{} {}: {}{}{}",
+            if kind_of(&place) == "network.subnet" { "Others in the same subnet" } else { "Others in the same network, in another subnet of" },
+            short_target(&place), beside.len(),
+            if listed.is_empty() { String::new() } else { format!(": {}", listed.join(", ")) },
+            match beside.len() - listed.len() { 0 => String::new(), n => format!(" and {n} more") }
+        ));
+    }
     result.lines.push(String::from(
         "These are recorded configuration links. They show what can be affected, not that something was affected. Applications that call each other without a recorded link are missing here: say so.",
     ));
@@ -260,6 +279,29 @@ pub(super) async fn relations(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
         result.resource_ids.push(t.id.clone());
     }
     result
+}
+
+/// What stands beside the asked resource in its subnet and in the other subnets of the same network, without
+/// its own parts. Peered networks are others.
+fn neighbours(links: &[Link], start: &[String], kind_of: &dyn Fn(&str) -> String) -> Vec<(String, Vec<String>)> {
+    let inside: Vec<Link> = links.iter().filter(|l| l.kind != "peered_with").cloned().collect();
+    let mut own: BTreeSet<String> = start.iter().cloned().collect();
+    own.extend(reach(&inside, start, true, IMPACT_HOPS).into_iter().map(|r| r.id));
+    let used = reach(&inside, start, false, 3);
+    own.extend(used.iter().map(|r| r.id.clone()));
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for place in ["network.subnet", "network.vnet"] {
+        for at in used.iter().filter(|r| kind_of(&r.id) == place) {
+            let beside: Vec<String> = reach(&inside, std::slice::from_ref(&at.id), true, IMPACT_HOPS)
+                .into_iter()
+                .map(|r| r.id)
+                .filter(|id| !own.contains(id) && !matches!(kind_of(id).as_str(), "network.interface" | "network.subnet" | "network.private-dns-zone-link" | RIGHT))
+                .filter(|id| !out.iter().any(|(_, known)| known.contains(id)))
+                .collect();
+            out.push((at.id.clone(), beside));
+        }
+    }
+    out
 }
 
 /// The pairs to connect: two names, or one name and every resource of the asked types.
@@ -327,6 +369,40 @@ mod tests {
         let hit = reach(&estate(), &[String::from("disk")], true, IMPACT_HOPS);
         assert!(hit.iter().any(|r| r.id == "vm"));
         assert!(!hit.iter().any(|r| r.id.starts_with("vnet")));
+    }
+
+    #[test]
+    fn neighbours_share_the_subnet_or_the_network_and_are_no_part_of_the_resource() {
+        let mut links = estate();
+        for (a, k, b) in [("vm-2", "attached_to", "nic-2"), ("nic-2", "attached_to", "vnet/subnet"), ("vnet", "contains", "vnet/second"), ("endpoint", "attached_to", "vnet/second"), ("vnet", "peered_with", "vnet-far"), ("vnet-far", "contains", "vnet-far/subnet"), ("vm-far", "attached_to", "vnet-far/subnet")] {
+            links.extend(dependencies(a, k, b));
+        }
+        let kind = |id: &str| String::from(match id {
+            "vnet" | "vnet-far" => "network.vnet",
+            id if id.contains('/') => "network.subnet",
+            id if id.contains("nic") => "network.interface",
+            _ => "compute.vm",
+        });
+        let of = |list: &[&str]| list.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        assert_eq!(neighbours(&links, &of(&["vm"]), &kind), [(String::from("vnet/subnet"), of(&["vm-2"])), (String::from("vnet"), of(&["endpoint"]))]);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn rights_are_no_users_and_neighbours_are_named() {
+        let graph = crate::repos::test_graph::TestGraph::create(
+            "chat_neighbours",
+            &["id-a managed-identity", "id-b managed-identity", "right-a authorization.role-assignment", "app compute.container-app", "vm-a compute.vm", "nic-a network.interface", "vm-b compute.vm", "nic-b network.interface", "snet network.subnet", "vnet network.vnet"],
+            &["right-a attached_to id-a", "app depends_on id-b", "vm-a attached_to nic-a", "nic-a attached_to snet", "vm-b attached_to nic-b", "nic-b attached_to snet", "vnet contains snet"],
+        )
+        .await;
+        let of = |name: &str| EvidenceLookup { source: String::from("relation"), names: vec![name.to_string()], ..EvidenceLookup::default() };
+        let unused = relations(&graph.db, &of("id-a")).await.lines.join("\n");
+        assert!(unused.contains("No observed resource uses this identity") && unused.contains("Role assignments that are linked to it: 1") && !unused.contains("- right-a"), "{unused}");
+        let used = relations(&graph.db, &of("id-b")).await.lines.join("\n");
+        assert!(used.contains("can affect (steps away, and through what): 1") && !used.contains("No observed resource"), "{used}");
+        let machine = relations(&graph.db, &of("vm-a")).await.lines.join("\n");
+        assert!(machine.contains("Others in the same subnet") && machine.contains("vm-b [compute.vm]"), "{machine}");
     }
 
     #[test]
