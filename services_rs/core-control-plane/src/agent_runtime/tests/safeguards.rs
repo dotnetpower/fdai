@@ -769,6 +769,134 @@ agent_tests! {
         assert_eq!(lab.executor.called("/rollback"), 1);
     }
 
+    a_request_that_was_turned_away_keeps_its_action_on(lab) {
+        lab.enforced(ACTION).await;
+        lab.undo_was_seen(ACTION, "vm-1").await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        *lab.executor.dry_run.lock().expect("dry run") = Some(dry_run(&json!({
+            "logical_target": "vm-1", "affected_resources": 1,
+            "parameters": {"tag_value": "unassigned"}}), None));
+        // A provider that turns the request away changes nothing, so the action stays on.
+        lab.answer(403, json!({"error": "provider_refused", "message": "AuthorizationFailed"}));
+        lab.decide_all("approve").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "failed");
+        assert_eq!(lab.db.scalar(&format!("SELECT value->>'mode' \
+            FROM state_kv WHERE key = '{}'", agents::forseti::mode_key(ACTION))).await, "enforce");
+    }
+
+    a_change_that_goes_wrong_returns_its_action_to_shadow_mode_once(lab) {
+        let action = |controls: Value| controls["actions"].as_array().and_then(|rows| {
+            rows.iter().find(|row| row["action_type"] == ACTION).cloned()
+        }).expect("the action type is listed");
+        let early = json!({"action_type": ACTION, "mode": "enforce", "actor": "owner", "override": true});
+        lab.runtime.set_action_mode(&early).await.expect("turned on early");
+        *lab.executor.dry_run.lock().expect("dry run") = Some(dry_run(&json!({
+            "logical_target": "vm-2", "affected_resources": 1,
+            "parameters": {"tag_value": "unassigned"}}), None));
+        lab.undo_was_seen(ACTION, "vm-2").await;
+        lab.finding("vm-2", "medium").await;
+        lab.settle().await;
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "stopped_by": "provider_api_error_streak: 3 failed calls in a row"}));
+        lab.decide_all("approve").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-2").await, "rolled_back", "the undo goes on in shadow mode");
+        let row = action(lab.runtime.controls().await.expect("controls"));
+        assert_eq!((&row["mode"], &row["overridden"], &row["changed_by"]),
+            (&json!("shadow"), &json!(false), &json!("FDAI")));
+        assert_eq!((&row["returned"]["cause"], &row["returned"]["resource_ref"]),
+            (&json!("got_worse"), &json!("vm-2")));
+        let back = "payload->>'action_kind' = 'governance.action_mode_returned'";
+        assert_eq!(lab.count(topic::POLICY, back).await, 1);
+        assert_eq!(lab.db.scalar("SELECT actor || (entry->>'cause') FROM audit_log \
+            WHERE action_kind = 'governance.action_mode_returned'").await, "Mimirgot_worse");
+        let told = "payload->>'resource_ref' = 'vm-2'";
+        assert_eq!(lab.count(topic::ISSUE, told).await, 1, "one message about the whole case");
+        assert_eq!(lab.count(topic::ISSUE, &format!("{told} AND payload->>'title' = \
+            'A change did not work and was rolled back, and its action only observes again'")).await, 1);
+
+        // The owner decides again. What is still said about the same change does not undo that.
+        let stored = lab.runtime.set_action_mode(&early).await.expect("turned on again");
+        assert_eq!(stored["after_return"]["cause"], "got_worse");
+        let mut late = lab.run("vm-2").await;
+        late["state"] = json!("rollback_failed");
+        lab.publish(NewEvent::new(topic::ACTION_RUN, "late", "late", late)).await;
+        lab.settle().await;
+        let row = action(lab.runtime.controls().await.expect("controls"));
+        assert_eq!((&row["mode"], &row["returned"]), (&json!("enforce"), &Value::Null));
+        assert_eq!(lab.count(topic::POLICY, back).await, 1);
+    }
+
+    no_change_of_the_same_action_starts_before_a_change_that_went_wrong_is_handled(lab) {
+        // Like settle(), but the work of Mimir may fail.
+        async fn go_on(lab: &Lab, rounds: usize) {
+            for _ in 0..rounds {
+                lab.db.query("UPDATE agent_event_delivery SET next_attempt_at = now() \
+                    WHERE state = 'pending'").await;
+                while lab.runtime.run_next().await.expect("event") {}
+                lab.tick_all().await;
+            }
+        }
+        let simulate = |target: &str| *lab.executor.dry_run.lock().expect("dry run") = Some(dry_run(&json!({
+            "logical_target": target, "affected_resources": 1,
+            "parameters": {"tag_value": "unassigned"}}), None));
+        let mode = format!("SELECT value->>'mode' FROM state_kv WHERE key = '{}'",
+            agents::forseti::mode_key(ACTION));
+        lab.enforced(ACTION).await;
+        for resource in ["vm-1", "vm-2"] {
+            simulate(resource);
+            lab.undo_was_seen(ACTION, resource).await;
+            lab.finding(resource, "medium").await;
+            lab.settle().await;
+        }
+        let second = lab.run("vm-2").await["run_id"].as_str().expect("run").to_string();
+        let state = format!("SELECT value->>'state' || ' ' || COALESCE(value->>'hold_reason', '') \
+            FROM agent_state WHERE agent = 'Thor' AND key = 'run:{second}'");
+        let approve = |resource: &str| format!("INSERT INTO state_kv (key, value, updated_at) \
+            SELECT 'console_v1:operations:hil_decision:' || (value->>'approval_id'), \
+              '{{\"decision\": \"approve\", \"reason\": \"checked\", \"actor\": \"person-1\"}}', now() \
+            FROM state_kv WHERE key LIKE 'hil_park:%' AND value->>'status' = 'pending' \
+              AND value::text LIKE '%{resource}%'");
+
+        lab.db.query("CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS \
+            $$ BEGIN RAISE EXCEPTION 'Mimir cannot write'; END $$").await;
+        lab.db.query("CREATE TRIGGER refuse BEFORE INSERT ON agent_state FOR EACH ROW \
+            WHEN (NEW.key LIKE 'returned:%') EXECUTE FUNCTION refuse()").await;
+        simulate("vm-1");
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "stopped_by": "provider_api_error_streak: 3 failed calls in a row"}));
+        lab.db.query(&approve("vm-1")).await;
+        go_on(&lab, 4).await;
+        assert_eq!(lab.executor.called("/execute"), 1);
+        let failing = "SELECT string_agg(DISTINCT state, ',') FROM agent_event_delivery \
+            WHERE agent = 'Mimir' AND last_error IS NOT NULL";
+        assert_eq!(lab.db.scalar(failing).await, "pending");
+
+        // The second change was approved too. It waits while Mimir tries again, and after that.
+        simulate("vm-2");
+        lab.db.query(&approve("vm-2")).await;
+        go_on(&lab, 2).await;
+        assert_eq!(lab.db.scalar(failing).await, "pending");
+        let waits = "held a_change_that_went_wrong_is_not_handled_yet";
+        assert_eq!(lab.db.scalar(&state).await, waits);
+        go_on(&lab, 40).await;
+        assert_eq!(lab.db.scalar(failing).await, "dead");
+        assert_eq!(lab.db.scalar(&state).await, waits);
+        assert_eq!(lab.db.scalar(&mode).await, "enforce", "nobody returned the action yet");
+        assert_eq!(lab.executor.called("/execute"), 1);
+
+        // An operator sends the event again. The action returns, and the waiting change ends.
+        lab.db.query("DROP TRIGGER refuse ON agent_state").await;
+        let mut client = PgWireClient::connect(&lab.db.cfg).await.expect("connect");
+        assert!(store::redrive(&mut client, None).await.expect("redrive") > 0);
+        go_on(&lab, 40).await;
+        assert_eq!(lab.db.scalar(&mode).await, "shadow");
+        assert!(lab.db.scalar(&state).await.starts_with("superseded"));
+        assert_eq!(lab.executor.called("/execute"), 1);
+    }
+
     a_drill_ends_at_once_when_it_reaches_a_dependent_resource(lab) {
         let app = format!("{GROUP}/microsoft.web/sites/app-1");
         lab.vm(SCALE_SET, "", json!({})).await;

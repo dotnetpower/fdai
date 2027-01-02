@@ -31,6 +31,7 @@ document version may be cited in a conversation.
 | Document text in the Console chat | implemented | `console_rs/src/domains/chat/chat_attachment_document.rs` | `.pdf`, `.docx`, `.pptx`, `.txt`, and `.md` files. The file isn't stored. Scans aren't read. |
 | Logs, settings, and code in the Console chat | implemented | `console_rs/src/domains/chat/chat_attachment_log.rs`; `console_rs/src/domains/chat/planned_evidence.rs` | Files such as `.log`, `.yaml`, `.tf`, `.conf`, `.sql`, and `.py`. The file isn't stored. A log in `.json` or `.jsonl` is still read as a table. |
 | Table rows for the model | implemented | `console_rs/src/domains/chat/chat_attachment_table.rs` | Off until an administrator sets `FDAI_CHAT_TABLE_ROWS_TO_MODEL`. |
+| Calculations by a written program | implemented | `console_rs/src/domains/chat/calculation_space.rs`; `crates/adapters/fdai-calculation/src/lib.rs` | For a table only with the same setting. Checked with a fake model; no real model has written a program yet. |
 | Images in the Console chat | implemented | `console_rs/src/domains/chat/chat_attachment_image.rs`; `crates/adapters/fdai-http-runtime/src/axum_server/image_reading_route.rs` | Off until an administrator sets `FDAI_CHAT_IMAGES_TO_MODEL`. PNG, JPEG, GIF, and WebP up to 8 MB. |
 | Results shared between Consoles | implemented | `console_rs/src/repos/chat/shared_state.rs` | Encrypted, for a short time. |
 | Text recognition in documents | implemented | `crates/adapters/fdai-http-runtime/src/hybrid_ocr.rs`; `services_rs/document-processing-worker/` | Used for uploaded documents, not for chat attachments. |
@@ -66,6 +67,10 @@ needs the file. No agent can use the file.
   unless `FDAI_CHAT_TABLE_ROWS_TO_MODEL` is on. Then the rows go to the answer model like the lines of a log.
   For a sum, an average, a rank, or a comparison, a model chooses only the calculation, and the program carries it
   out over all rows, so the figures don't depend on the rows that the model sees. A date in a workbook is read as a date.
+  For more than that, such as a forecast or a cleaned table as a file, a model writes a short program. A separate
+  process without network, files, or environment runs it over all rows, with at most 10 seconds and 1 GB. A program
+  with a figure that stands neither in the question nor in the inputs is refused. The result table, with the same
+  replaced addresses, is saved with the conversation up to 120,000 characters, so that its file is there later.
   Each e-mail and IP address is replaced by a number that stays the same in the whole file, and columns with
   secret names are left out. Names, phone numbers, and other content are not masked. Sign-in and audit logs
   stay a summary in any case.

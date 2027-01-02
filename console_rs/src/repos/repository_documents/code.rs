@@ -16,6 +16,8 @@ use super::reader::{escaped, Reader, Stop};
 use super::{load, place_of, Place, Service};
 use crate::db::DbHandle;
 
+#[path = "guide.rs"]
+pub mod guide;
 #[path = "runs.rs"]
 mod runs;
 

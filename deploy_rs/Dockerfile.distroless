@@ -39,6 +39,7 @@ COPY crates/ports/fdai-ports/Cargo.toml crates/ports/fdai-ports/Cargo.toml
 COPY crates/adapters/fdai-adapter-postgres/Cargo.toml crates/adapters/fdai-adapter-postgres/Cargo.toml
 COPY crates/adapters/fdai-adapter-kafka/Cargo.toml crates/adapters/fdai-adapter-kafka/Cargo.toml
 COPY crates/adapters/fdai-adapter-cloud/Cargo.toml crates/adapters/fdai-adapter-cloud/Cargo.toml
+COPY crates/adapters/fdai-calculation/Cargo.toml crates/adapters/fdai-calculation/Cargo.toml
 COPY crates/adapters/fdai-pdf-extract/Cargo.toml crates/adapters/fdai-pdf-extract/Cargo.toml
 COPY crates/adapters/fdai-table-vision/Cargo.toml crates/adapters/fdai-table-vision/Cargo.toml
 COPY crates/adapters/fdai-xlsx-export/Cargo.toml crates/adapters/fdai-xlsx-export/Cargo.toml

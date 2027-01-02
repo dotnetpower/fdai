@@ -27,6 +27,9 @@ pub(super) fn gate_row(evidence: &Evidence) -> Value {
     json!({
         "action_type_name": evidence.action_type,
         "current_mode": evidence.mode(),
+        "overridden": evidence.overridden,
+        "at_change": evidence.at_change,
+        "returned": evidence.returned,
         "ready": evidence.is_ready(),
         "executable": evidence.is_executable(),
         "outlook": fdai_agents::outlook::of(&evidence.action_type),
@@ -76,8 +79,13 @@ pub fn gate_totals_text(gates: &Value, en: bool) -> String {
 
 pub fn gate_state_text(row: &Value, en: bool) -> &'static str {
     match (is_enforced(row), row["ready"] == true, en) {
+        (true, _, true) if row["overridden"] == true => "Real changes (turned on early)",
+        (true, _, false) if row["overridden"] == true => "실제 변경(미리 켬)",
         (true, _, true) => "Real changes",
         (true, _, false) => "실제 변경",
+        // FDAI took it back after a change went wrong, which a reader must not miss.
+        (_, _, true) if row["returned"].is_object() => "Observe only (returned after a change went wrong)",
+        (_, _, false) if row["returned"].is_object() => "관찰만(변경이 잘못되어 되돌림)",
         (_, true, true) => "Ready to turn on",
         (_, true, false) => "켤 수 있음",
         (_, _, true) => "Observe only",
@@ -148,6 +156,18 @@ mod tests {
             evidence("ops.scale-in", 3, 3, Some(2), false),
         ]);
         assert_eq!(gate_totals_text(&gates, false), "실제 변경 1 · 켤 수 있음 1 · 관찰만 1");
+    }
+
+    #[test]
+    fn a_report_marks_what_an_owner_turned_on_early() {
+        let mut row = evidence("ops.start-vm", 3, 3, Some(2), true);
+        assert_eq!(gate_state_text(&row, false), "실제 변경");
+        row["overridden"] = json!(true);
+        assert_eq!(gate_state_text(&row, false), "실제 변경(미리 켬)");
+        assert_eq!(gate_state_text(&row, true), "Real changes (turned on early)");
+        let mut back = evidence("ops.start-vm", 40, 40, Some(30), false);
+        back["returned"] = json!({"cause": "failed"});
+        assert_eq!(gate_state_text(&back, false), "관찰만(변경이 잘못되어 되돌림)");
     }
 
     #[test]

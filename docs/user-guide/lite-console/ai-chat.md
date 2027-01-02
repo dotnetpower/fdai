@@ -125,6 +125,20 @@ are thrown out. For a **VPN or ExpressRoute connection**, it says which tunnel o
 example because the shared key differs. The reason of a VPN failure is in the logs of the gateway, so its diagnostic setting
 must send `TunnelDiagnosticLog` and `IKEDiagnosticLog` to Log Analytics. FDAI never reads the shared key.
 
+## Calculate and get a file
+
+Ask for a forecast, a conversion, a split of an address range, or a sorted or cleaned table, for example *Forecast next
+month from the daily cost of the last 30 days and give me a CSV file*. FDAI writes a small program for the question and
+runs it over everything it read. The program runs in a closed space without a network, and it cannot change anything.
+
+The tables are below the answer. **Download CSV** saves one of them, and **Show the program** shows how the figures were
+made. A table holds up to 2,000 rows, or fewer when they are long, and its heading says so when rows are missing. The
+tables are saved with the chat and are also part of the Word, PowerPoint, and PDF files.
+
+For a file that you attach, an administrator must first turn on **Send rows of an attached table to the AI model** in the
+settings. E-mail and IP addresses in the result stay replaced by numbers. When the figures for a calculation are missing,
+FDAI says so and does not estimate them.
+
 ## See what a change did
 
 After a change that you asked for in the chat and that was approved and made, FDAI compares the minutes before and after
@@ -158,11 +172,33 @@ Select **More** below an answer.
   once, and the link to the entry appears. You can also write "create a GitHub issue from this". An Owner first picks a
   tool for writing under [Settings](settings.md#connect-outside-tools), or opens the repository under **Code repositories**
   and selects **Let people post issues**. For Azure DevOps this makes a work item. The saved token then needs the right
-  to write issues or work items.
+  to write issues or work items. What you posted is listed under **Posted entries**, above the list of conversations.
 - **Azure support request** fills in a request to Microsoft. With **Attach the findings as a PDF**, the question, the
   answer, its tables and charts, and the sources go with it, and secret values are hidden. When Azure does not take the
   file, the request is still made, and you can add the PDF in the Azure portal yourself.
 - **Save as report** keeps the answer under **Saved reports** in the chat list.
+
+### See whether a posted entry was handled
+
+Select **Posted entries** above the list of conversations. It shows the issues, tickets and work items that you posted from
+an answer, with their state. FDAI asks the services again when you open the list, and **Check again now** asks for all of
+them. You can also ask the chat "What is the status of the ticket I created last time?".
+
+You see your own 50 newest entries. An entry leaves the list after 180 days. Nothing changes at the service.
+
+When it says **Not known**, the reason stands below the entry. For entries posted with an outside tool, an Owner also picks
+the tool for reading under [Settings](settings.md#connect-outside-tools): `getJiraIssue` for Jira and `issue_read` for
+GitHub. Entries at a connected code repository need nothing more.
+
+### Draft a guide from a repository
+
+When an Owner has let the chat read the code of a repository, FDAI can read its files and draft a guide to the service.
+Open the repository under **Code repositories** and select **Draft a guide**. You need at least the operator role.
+
+The draft says what the service does, its parts, how to run and deploy it, the Azure resources it uses, the names of the
+settings it needs, and its health addresses. It holds only what the files say, without an AI model, and never the value of
+a setting. What the repository does not say is left as a list for you to fill in. Nothing is stored until you save it, and
+then the chat reads the document.
 
 ### Keep a report up to date
 

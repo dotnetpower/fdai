@@ -389,6 +389,9 @@ async fn plan_and_read_all(
     if let Some(asked) = outside_writes::asked(state, req, history).await {
         return Some(asked);
     }
+    if let Some(asked) = outside_entries::asked(state, req).await {
+        return Some(asked);
+    }
     let catalog = evidence_plan_catalog(&state.db).await?;
     let picked = asked_resources::known(state, &req.asked_resources, &catalog).await;
     let (turns, screen) = (recent_turns(history), screen_of(req) + &asked_resources::for_plan(&picked));
@@ -584,6 +587,13 @@ async fn plan_and_read_all(
         planned.plan.live = records_lack_the_answer(state, auth, req, &turns, &mut planned).await.unwrap_or(left_open);
     }
     planned.results.extend(req.screen_text.record(&planned.plan));
+    let may_calculate = firewall_order.is_none() && matches!(planned.plan.intent.as_str(), "answer" | "chat" | "clarify") && calculation_space::is_meant(&req.raw_prompt);
+    // What was read, or the question by itself, can hold every figure already.
+    let mut is_calculated = may_calculate && calculation_space::add(state, auth, req, &turns, None, &mut planned, progress).await;
+    if is_calculated {
+        (planned.plan.live, planned.plan.intent) = (false, String::from("answer"));
+        planned.plan.clarify.clear();
+    }
     if planned.plan.live {
         look_with_first_words(state, auth, req, history, &turns, &mut planned, progress).await;
         planned.gaps.iter_mut().chain(&mut planned.failed_reads).chain(&mut planned.points).for_each(|line| *line = clean_line(line));
@@ -593,7 +603,10 @@ async fn plan_and_read_all(
             outside_read = outside.read(state, auth, req, history, &mut planned, progress).await;
         }
     }
-    if !outside_read && !req.agreed_calls.is_empty() && !outside.is_empty() {
+    if may_calculate && !is_calculated && planned.plan.live {
+        is_calculated = calculation_space::add(state, auth, req, &turns, None, &mut planned, progress).await;
+    }
+    if !is_calculated && !outside_read && !req.agreed_calls.is_empty() && !outside.is_empty() {
         planned.results.iter_mut().for_each(make_safe);
         outside.read(state, auth, req, history, &mut planned, progress).await;
     }
@@ -652,10 +665,14 @@ pub(super) async fn read_with_document(
     planned.results.retain(|r| r.total != Some(0));
     let turns = recent_turns(history);
     let mut planned = with_document(planned, &attached.filename, document, &req.raw_prompt);
-    let tables = each_file(&attached.filename, document).into_iter().map(|(name, file)| calculated(state, auth, name, file, &req.raw_prompt, &turns));
-    for (record, usage) in futures_util::future::join_all(tables).await.into_iter().flatten() {
-        planned.results.insert(0, record);
-        azure_investigation::add_usage(&mut planned.usage, &usage);
+    let files = each_file(&attached.filename, document);
+    let has_table = files.iter().any(|(_, file)| !file.table.rows.is_empty());
+    if !(has_table && calculation_space::is_meant(&req.raw_prompt) && calculation_space::add(state, auth, req, &turns, Some(&files), &mut planned, progress).await) {
+        let tables = files.into_iter().map(|(name, file)| calculated(state, auth, name, file, &req.raw_prompt, &turns));
+        for (record, usage) in futures_util::future::join_all(tables).await.into_iter().flatten() {
+            planned.results.insert(0, record);
+            azure_investigation::add_usage(&mut planned.usage, &usage);
+        }
     }
     planned.results.iter_mut().for_each(make_safe);
     if records_lack_the_answer(state, auth, req, &turns, &mut planned).await == Some(true) {
@@ -1231,8 +1248,10 @@ pub(super) fn source_label(source: &str) -> &'static str {
         "job" => "정기 작업",
         "document" => "올린 문서",
         "attachment" => "첨부 문서",
+        calculation_space::SOURCE => "계산",
         "note" => "저장된 운영 메모",
         procedures::SOURCE => "팀 절차",
+        outside_entries::SOURCE => "올린 글",
         "setting" => "관제 설정",
         "on_call" => "당번표",
         "own_identity" => "FDAI 관리 ID",
@@ -1271,8 +1290,10 @@ pub(super) fn source_label_en(source: &str) -> &'static str {
         "job" => "Regular jobs",
         "document" => "Uploaded documents",
         "attachment" => "Attached document",
+        calculation_space::SOURCE => "Calculation",
         "note" => "Saved notes",
         procedures::SOURCE => "Team procedure",
+        outside_entries::SOURCE => "Posted entries",
         "setting" => "Monitoring settings",
         "on_call" => "On-call schedule",
         "own_identity" => "Identities of FDAI",
@@ -1313,7 +1334,7 @@ fn counted_label(result: &LookupResult, english: bool) -> String {
         (None, false) if result.before_records => format!("{label} 시작 전"),
         (None, true) if result.name_not_found => format!("{label}: name not found"),
         (None, false) if result.name_not_found => format!("{label} 이름 찾지 못함"),
-        _ if [status_overview::SOURCE, on_call_record::SOURCE, procedures::SOURCE].contains(&result.source.as_str()) => label,
+        _ if [status_overview::SOURCE, on_call_record::SOURCE, procedures::SOURCE, outside_entries::SOURCE].contains(&result.source.as_str()) => label,
         // The records of a cost are services, so their number is no amount.
         (Some(total), true) if result.source == "cost" => format!("{label}: {total} services"),
         (Some(total), false) if result.source == "cost" => format!("{label}: 서비스 {total}개"),
@@ -1339,6 +1360,7 @@ fn source_screen(source: &str) -> (&'static str, &'static str) {
         "job" => ("scheduler-runs", "/operations/scheduler-runs"),
         "note" => ("settings-memory", "/settings/memory"),
         procedures::SOURCE => ("chat", "/chat?view=procedures"),
+        outside_entries::SOURCE => ("chat", "/chat?view=entries"),
         "setting" => ("rules", "/governance/rules?tab=watch"),
         "own_identity" => ("settings-iam", "/settings/iam?tab=identities"),
         "on_call" => ("alert-quality", "/operations/alert-quality?list=oncall"),

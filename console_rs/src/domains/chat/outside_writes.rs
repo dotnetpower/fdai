@@ -67,7 +67,7 @@ impl Place {
             Way::Repository(target) => {
                 let html = arguments.get("description").and_then(Value::as_str).map(super::answer_delivery::markdown_as_html).unwrap_or_default();
                 return match target.make(&arguments, &html).await {
-                    Made::Done(link) => Outcome::Posted { link, words: String::new() },
+                    Made::Done(link) => Outcome::Posted { link, words: String::new(), key: None },
                     Made::Refused(words) => Outcome::Refused(plain_words(&words, 300)),
                     Made::NotSent(code) => Outcome::NotSent(code.to_string()),
                     Made::Unknown => Outcome::Unknown,
@@ -455,7 +455,8 @@ fn link_of(reply: &Reply) -> Option<String> {
 /// How a call ended.
 #[derive(Debug, PartialEq)]
 enum Outcome {
-    Posted { link: Option<String>, words: String },
+    /// `key` is how the service calls the new entry, when it said so beside the link.
+    Posted { link: Option<String>, words: String, key: Option<String> },
     /// The service did not take it, in its own words.
     Refused(String),
     NotSent(String),
@@ -477,7 +478,7 @@ fn outcome_of(answer: Result<(Listing, Vec<Result<Reply, Problem>>), Problem>) -
             Some(Ok(reply)) => {
                 let link = link_of(&reply);
                 let words = if link.is_some() { String::new() } else { plain_words(&reply.text, 300) };
-                Outcome::Posted { link, words }
+                Outcome::Posted { link, words, key: super::outside_entries::key_in(&reply) }
             }
             Some(Err(problem)) if ["timeout", "cut_off", "server_failed", "answer_too_large", "not_a_tool_server", "redirected"].contains(&problem.code.as_str()) => Outcome::Unknown,
             Some(Err(problem)) => Outcome::NotSent(problem.code),
@@ -549,6 +550,7 @@ pub(super) async fn api_outside_write(State(state): State<AppState>, Extension(s
     if state.db.execute_audited_kv_mutation(&key, &record("sending", None).to_string(), &person, "chat_outside_write_sending", &format!("{id}-sending")).await.is_err() {
         return refusal(StatusCode::SERVICE_UNAVAILABLE, "not_recorded");
     }
+    let sent = arguments.clone();
     let outcome = place.send(arguments).await;
     let (word, link) = match &outcome {
         Outcome::Posted { link, .. } => ("posted", link.as_deref()),
@@ -562,7 +564,11 @@ pub(super) async fn api_outside_write(State(state): State<AppState>, Extension(s
         eprintln!("[fdai-console] the outcome of a post to another service is missing in the audit log: {}", reason.escape_debug());
     }
     match outcome {
-        Outcome::Posted { link, words } => {
+        Outcome::Posted { link, words, key } => {
+            let owner = crate::access_gate::private_data_viewer(&state, &headers).await.owner_id().to_string();
+            let entry = super::outside_entries::new_entry((id, &owner), (slot, &place.address, &place.name, name), &title, &sent, link, key);
+            let link = entry.link.clone();
+            super::outside_entries::keep(&state, &entry).await;
             keep_in_conversation(&state, &store, &headers, text("session_id"), text("lang") == "en", &place.name, &title, link.as_deref()).await;
             secure_json_response(StatusCode::OK, json!({ "posted": true, "name": place.name, "link": link, "words": words }))
         }

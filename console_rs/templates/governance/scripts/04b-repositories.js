@@ -9,6 +9,8 @@
       gitlab: { name: "GitLab", sources: "gitlab_sources", example: "group/project" },
       "azure-devops": { name: "Azure DevOps", sources: "azure_devops_sources", example: "organization/project/repository" },
     };
+    /* The draft on its way to the document editor. It stays in this browser tab until it is saved or closed. */
+    const DOC_DRAFT = "fdai-document-draft";
     const repoProblem = (code) => knowTx(...(REPO_PROBLEMS[code] || ["저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "Not saved. Try again in a moment."]));
 
     /** The repositories of one service, or null while they are not known. */
@@ -67,9 +69,20 @@
         tools.replaceChildren(yes, parts.button({ label: knowTx("취소", "Cancel"), onClick: showTools }));
         yes.focus();
       };
+      const draftGuide = async () => {
+        said.textContent = knowTx("저장소의 파일을 읽고 있습니다. 큰 저장소는 1분쯤 걸립니다.", "Reading the files of the repository. A large one takes about a minute.");
+        draft.disabled = true;
+        try {
+          const made = await repositoryRequest(`/${encodeURIComponent(r.id)}/guide`, "POST", { lang: knowTx("ko", "en") });
+          sessionStorage.setItem(DOC_DRAFT, JSON.stringify({ title: made.title, markdown: made.markdown }));
+          location.href = selBuildUrl("documents", "", { doc_mode: "new", doc_draft: "1" });
+        } catch (err) { said.textContent = err.message; draft.disabled = false; }
+      };
+      const draft = parts.button({ label: knowTx("안내 문서 초안 만들기", "Draft a guide"), onClick: draftGuide });
       function showTools() {
         said.textContent = "";
         tools.replaceChildren(
+          draft,
           parts.button({ label: knowTx("지금 다시 읽기", "Read again now"), onClick: act(`/${encodeURIComponent(r.id)}/read`, "POST", again) }),
           parts.button({ label: r.withCode ? knowTx("코드 읽기 끄기", "Stop reading the code") : knowTx("코드 읽기 켜기", "Let the chat read the code"), onClick: act(`/${encodeURIComponent(r.id)}/code`, "POST", () => { again(); window.fdaiToast?.(r.withCode ? knowTx("코드 읽기를 껐습니다.", "The chat no longer reads the code.") : knowTx("AI 채팅이 이 저장소의 코드를 읽을 수 있습니다.", "The AI chat can read the code of this repository.")); }, { allowed: !r.withCode }) }),
           parts.button({ label: r.withIssues ? knowTx(`${entry[0]} 올리기 끄기`, `Stop posting ${entry[1]}`) : knowTx(`${entry[0]} 올리기 켜기`, `Let people post ${entry[1]}`), onClick: act(`/${encodeURIComponent(r.id)}/issues`, "POST", () => { again(); window.fdaiToast?.(r.withIssues ? knowTx(`${entry[0]} 올리기를 껐습니다.`, `Nobody can post ${entry[1]} from here now.`) : knowTx("AI 채팅 답변 아래의 '외부 서비스에 올리기'에서 이 저장소를 고를 수 있습니다.", "This repository can now be chosen under \"Post to another service\" below an answer of the AI chat.")); }, { allowed: !r.withIssues }) }),

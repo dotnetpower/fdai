@@ -1342,6 +1342,25 @@ pub fn build_cause_candidates_surface(surface_id: &str, causes: &[Value], as_of_
     })
 }
 
+/// The tables that a calculation gave back, with the program behind them.
+#[must_use]
+pub fn build_calculation_surface(surface_id: &str, sheet: &Value, as_of_kst: &str) -> Option<AgUiSurface> {
+    let program = sheet["program"].as_str().filter(|text| !text.is_empty())?;
+    Some(AgUiSurface {
+        surface_id: sanitize_text(surface_id, 64),
+        kind: "calculation",
+        title_ko: String::from("계산 결과"),
+        title_en: String::from("Calculation"),
+        subtitle_ko: String::from("네트워크가 없는 닫힌 공간에서 계산했습니다"),
+        subtitle_en: String::from("Calculated in a closed space without a network"),
+        epistemic_rank: 2,
+        as_of_kst: sanitize_text(as_of_kst, 40),
+        execution_authority: false,
+        actions: Vec::new(),
+        payload: json!({"tables": sheet["tables"], "program": program}),
+    })
+}
+
 /// What a look taught about the environment. The person decides whether it is kept as a note.
 #[must_use]
 pub fn build_lesson_surface(surface_id: &str, lesson: &Value, as_of_kst: &str) -> Option<AgUiSurface> {

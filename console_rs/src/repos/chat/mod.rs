@@ -38,6 +38,7 @@ pub use ledger_breakdowns::{
 };
 pub(crate) mod regular_checks;
 pub(crate) mod saved_queries;
+pub(crate) mod outside_entries;
 pub(crate) mod procedures;
 pub(crate) mod usage;
 pub(crate) mod after_changes;

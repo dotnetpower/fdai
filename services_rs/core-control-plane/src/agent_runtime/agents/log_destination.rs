@@ -40,7 +40,7 @@ pub(super) async fn follow(tx: &mut AgentTx<'_>) -> Result<(), String> {
     let changed = found.as_deref() != known[WORKSPACE].as_str();
     tx.set_state(KEY, &json!({"at_s": tx.now_s, WORKSPACE: found})).await?;
     if changed {
-        judge_again(tx.client, ENABLE, None, &format!("logs-{}", tx.now_s)).await?;
+        judge_again(tx.client, ENABLE, None, "", &format!("logs-{}", tx.now_s)).await?;
     }
     Ok(())
 }

@@ -1382,6 +1382,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/chat/sessions/{id}/turns/{turn}/file", get(super::answer_delivery::api_answer_file))
         .route("/api/v1/chat/sessions/{id}/turns/{turn}/outside-forms", get(super::outside_writes::api_outside_forms))
         .route("/api/v1/chat/outside-writes", post(super::outside_writes::api_outside_write))
+        .route("/api/v1/chat/outside-entries", get(super::outside_entries::api_entries))
+        .route("/api/v1/chat/outside-entries/read", post(super::outside_entries::api_entries_read))
         .route("/api/v1/chat/sessions/{id}/turns/{turn}/send", post(super::answer_delivery::api_answer_send))
         .route(
             "/api/v1/chat/distill-rule",

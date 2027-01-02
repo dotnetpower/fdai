@@ -142,7 +142,7 @@ impl<'a> AgentTx<'a> {
     }
 }
 
-fn parse_json(raw: &str) -> Result<Value, String> {
+pub(crate) fn parse_json(raw: &str) -> Result<Value, String> {
     serde_json::from_str(raw).map_err(|_| String::from("stored_json_invalid"))
 }
 

@@ -67,6 +67,7 @@
                 <button type="button" class="rc-open" id="cdProceduresBtn" data-action-surface="none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 4h7M6.5 8h7M6.5 12h7M2.5 4l.8.8L4.8 3M2.5 8l.8.8L4.8 7M2.5 12l.8.8 1.5-1.8"/></svg><span>팀 절차</span><small></small></button>
                 <button type="button" class="rc-open" id="cdQueriesBtn" data-action-surface="none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.5h8v11l-4-2.5-4 2.5z"/></svg><span>저장한 쿼리</span><small></small></button>
                 <button type="button" class="rc-open" id="cdReportsBtn" data-action-surface="none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 1.5h5.5L12.5 4.5v10H4zM9.5 1.5v3h3M6.5 8h4M6.5 11h4"/></svg><span>저장한 보고서</span><small></small></button>
+                <button type="button" class="rc-open" id="cdEntriesBtn" data-action-surface="none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10.5v-8M5 5.5l3-3 3 3M2.5 10v3.5h11V10"/></svg><span>올린 글</span><small></small></button>
                 <button type="button" class="rc-open" id="cdUsageBtn" data-action-surface="none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V3.5M11.5 11V6"/></svg><span>사용량과 점수</span><small></small></button>
                 <div class="cd-rail-controls">
                   <input type="search" class="cs-input cd-rail-search" id="cdSessionSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="대화 검색 (⌘K)" aria-label="대화 검색">
@@ -154,6 +155,20 @@
                     <p class="rc-lead">저장한 답변을 새로 고치면 같은 질문으로 같은 기록을 다시 조회합니다. 바로 전 내용도 함께 남습니다.</p>
                     <p class="rc-note" id="cdReportsNote" role="status" hidden></p>
                     <div class="rc-list" id="cdReportsList"></div>
+                  </div>
+                </section>
+                <section class="rc-view" id="cdEntries" data-parts aria-labelledby="cdEntriesTitle" hidden>
+                  <div class="rc-body">
+                    <header class="rc-title">
+                      <h1 id="cdEntriesTitle" tabindex="-1">올린 글</h1>
+                      <span class="rc-actions">
+                        <button type="button" class="cs-btn" id="cdEntriesRead" data-action-surface="none" hidden>지금 다시 확인</button>
+                        <button type="button" class="cs-btn" id="cdEntriesBack" data-action-surface="none">대화로 돌아가기</button>
+                      </span>
+                    </header>
+                    <p class="rc-lead">답변에서 GitHub, Azure DevOps, Jira 같은 서비스에 올린 글과 지금 처리 상태입니다. 내가 올린 글만 보입니다.</p>
+                    <p class="rc-note" id="cdEntriesNote" role="status" hidden></p>
+                    <div class="rc-list" id="cdEntriesList"></div>
                   </div>
                 </section>
                 <section class="rc-view" id="cdUsage" data-parts aria-labelledby="cdUsageTitle" hidden>
@@ -564,6 +579,7 @@
 /* @include: chat/scripts/03-refresh-health-and-context.js */
 /* @include: chat/scripts/04-regular-checks.js */
 /* @include: chat/scripts/05-saved-queries.js */
+/* @include: chat/scripts/05b-posted-entries.js */
 /* @include: chat/scripts/06-usage.js */
 /* @include: chat/scripts/07-procedures.js */
 /* @include: chat/scripts/08-saved-reports.js */

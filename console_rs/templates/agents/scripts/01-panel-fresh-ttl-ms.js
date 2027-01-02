@@ -232,7 +232,7 @@
         authority: "규칙 카탈로그 관리 전담 · 정책 우회 불가",
         separation: "규칙 근거만 제공하며 직접 상태 변경 수행 불가",
         owns: ["Rule", "Policy", "PolicyActivationRequest", "RuleGenerationBuildRequest", "RuleGenerationBuildResult"],
-        subscribes: ["object.rule-candidate", "object.issue", "object.rule-generation-build-request", "object.retrieval-validation", "object.approval"],
+        subscribes: ["object.rule-candidate", "object.issue", "object.rule-generation-build-request", "object.retrieval-validation", "object.approval", "object.action-run"],
         publishes: ["object.rule", "object.policy", "object.policy-activation-request", "object.rule-generation-build-request", "object.rule-generation-build-result"],
         llm: "AI 미사용 (규칙 기반 관리)", hardDep: "일반",
         primary: "미측정", backup: "", sla: "—", proposal: false

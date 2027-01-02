@@ -4,6 +4,7 @@
 //! Saga writes every decision and action to the audit chain, and opens issues for people.
 
 use super::*;
+use fdai_agents::promotion::went_wrong;
 use fdai_agents::spec::topic;
 use fdai_http_runtime::serde_json::json;
 
@@ -255,6 +256,25 @@ async fn end_false_report(tx: &mut AgentTx<'_>, seq: i64) -> Result<(), String> 
 fn problem(event: &AgentEvent) -> Option<(&'static str, &'static str)> {
     if event.topic == topic::RECOVERY_EFFECT_OBSERVATION && event.text("outcome") == "undo_not_observed" {
         return Some(("The inventory does not show that a change was undone", "high"));
+    }
+    // Mimir returned the action to shadow mode. People get one message about the whole case.
+    if event.topic == topic::ACTION_RUN && went_wrong(&event.payload).is_some() {
+        let told = match event.text("state") {
+            "failed" => Some(("An approved change failed, and its action only observes again", "high")),
+            "rolled_back" => {
+                Some(("A change did not work and was rolled back, and its action only observes again", "high"))
+            }
+            "rollback_failed" => {
+                Some(("A failed change was not rolled back, and its action only observes again", "critical"))
+            }
+            "unverified" => {
+                Some(("A resource got worse after a change, and its action only observes again", "high"))
+            }
+            _ => None,
+        };
+        if told.is_some() {
+            return told;
+        }
     }
     match (event.topic.as_str(), event.text("state")) {
         (topic::ACTION_RUN, "rollback_failed") => Some(("A failed change was not rolled back", "critical")),

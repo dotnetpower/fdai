@@ -140,9 +140,9 @@
         return label && outlook.screen !== "/governance/promotion-gates" ? [{ panel: outlook.screen.split("/").pop(), label: label(), href: outlook.screen }] : [];
       };
       const STATES = {
-        on: () => ["live", tr("실제 변경", "Real changes")],
+        on: (row) => (row?.action?.overridden ? ["human", tr("실제 변경(미리 켬)", "Real changes (turned on early)")] : ["live", tr("실제 변경", "Real changes")]),
         ready: () => ["human", tr("켤 수 있음", "Ready to turn on")],
-        watch: () => ["neutral", tr("관찰만", "Observe only")],
+        watch: (row) => (row?.action?.returned ? ["human", tr("관찰만(자동으로 되돌림)", "Observe only (returned)")] : ["neutral", tr("관찰만", "Observe only")]),
         unsupported: (row) => ["neutral", OUTLOOKS[row?.outlook?.plan]?.() || tr("관찰만", "Observe only")],
         unknown: () => ["neutral", tr("확인 못 함", "Not known")],
       };
@@ -154,6 +154,37 @@
           days: tr(`관찰 ${num(action.min_shadow_days - (action.shadow_days || 0))}일 더 필요`, `${num(action.min_shadow_days - (action.shadow_days || 0))} more days of observation needed`),
         };
         return govActionMissing(action).map((key) => texts[key]).join(", ");
+      }
+      /** What people have reviewed so far, next to what is needed. */
+      function evidenceText(action, seen = action) {
+        const agreed = seen.decided ? tr(`동의 비율 ${percent(seen.accuracy)}(최소 ${percent(action.min_accuracy)})`, `${percent(seen.accuracy)} agreement (at least ${percent(action.min_accuracy)})`) : "";
+        return [
+          tr(`검토한 제안 ${num(seen.decided)}건(최소 ${num(action.min_shadow_samples)}건)`, `${num(seen.decided)} proposals reviewed (at least ${num(action.min_shadow_samples)})`),
+          agreed,
+          tr(`관찰 ${num(seen.shadow_days)}일(최소 ${num(action.min_shadow_days)}일)`, `${num(seen.shadow_days)} days observed (at least ${num(action.min_shadow_days)})`),
+        ].filter(Boolean).join(", ");
+      }
+      const RETURN_CAUSES = {
+        got_worse: () => tr("변경한 뒤 리소스 상태가 나빠졌습니다.", "The resource got worse after the change."),
+        no_effect: () => tr("변경한 결과가 리소스에서 확인되지 않았습니다.", "The result of the change was not seen on the resource."),
+        failed: () => tr("변경이 실패했습니다.", "The change failed."),
+        not_undone: () => tr("변경을 이전 상태로 되돌리지 못했습니다.", "The change could not be undone."),
+      };
+      const causeText = (cause) => RETURN_CAUSES[cause]?.() || "";
+      /** The change after which FDAI returned an action to observe only, or "". */
+      function returnedText({ returned }) {
+        if (!returned) return "";
+        const resource = String(returned.resource_ref || "").split("/").pop();
+        return [causeText(returned.cause), resource ? tr(`대상: ${resource}`, `Resource: ${resource}`) : ""].filter(Boolean).join(" ");
+      }
+      /** What the owner must know before this action changes resources again. */
+      function warnings(action) {
+        const refused = action.decided - action.agreed;
+        const often = action.decided >= action.min_shadow_samples && action.accuracy < action.min_accuracy;
+        return [
+          action.returned ? tr(`이 조치의 변경이 잘못되어 ${window.fdaiTime.short(action.changed_at)}에 FDAI가 관찰 전용으로 되돌렸습니다. ${returnedText(action)}`, `A change of this action went wrong, so FDAI returned it to observe only at ${window.fdaiTime.short(action.changed_at)}. ${returnedText(action)}`) : "",
+          often ? tr(`사람들이 이 조치의 제안에 기준보다 자주 동의하지 않았습니다. 검토한 ${num(action.decided)}건 중 ${num(refused)}건을 거절했습니다.`, `People refused the proposals of this action more often than the limit allows: ${num(refused)} of ${num(action.decided)}.`) : "",
+        ].filter(Boolean);
       }
       /** Why a real change cannot run now even when this action is turned on. */
       function heldText() {
@@ -215,19 +246,19 @@
         if (focused) $(focused)?.focus({ preventScroll: true });
       }
       /**
-       * Says what will happen, asks for the reason, and sends only when the person confirms here.
+       * Says what will happen, offers a field for the reason, and sends only when the person confirms here.
        * `back` names the element that gets the focus again after the form; `locked` is a control
        * that must not change while the form is open. `fields` are more inputs above the reason, as
        * `{label, hint, node, check, hidden}`, where `check` returns what is wrong with the value.
        * `body` may be a function that reads them, and `forget` runs when they are no longer needed.
        */
-      function ask(host, { lines, confirm, danger, path, body, message, done, back, locked, fields = [], length = [1, 1000], forget }) {
+      function ask(host, { lines, confirm, danger, path, body, message, done, back, locked, fields = [], length = [0, 1000], forget }) {
         closeForm();
         message.textContent = "";
         const id = `actForm${(formCount += 1)}`;
         const error = el("p", { cls: "act-error", role: "alert", id: `${id}Error` });
         const [least, most] = length;
-        const reason = el("textarea", { cls: "cs-input", id: `${id}Reason`, rows: "2", maxlength: String(most), required: true, "aria-describedby": `${id}Effect ${id}Error` });
+        const reason = el("textarea", { cls: "cs-input", id: `${id}Reason`, rows: "2", maxlength: String(most), required: least > 0, "aria-describedby": `${id}Effect ${id}Error` });
         const rows = fields.map((field, index) => {
           const { node, label, hint } = field;
           node.id = `${id}Field${index}`;
@@ -242,8 +273,8 @@
         const isComplete = (text) => {
           const checks = fields.map(({ node, error: place, check, row }) => [node, place, (!row.hidden && check?.(node.value.trim())) || ""]);
           const isLong = [...text].length >= least;
-          checks.push([reason, error, isLong ? "" : least > 1
-            ? tr(`이유를 ${least}자 이상 입력하세요.`, `Enter a reason with at least ${least} characters.`) : tr("이유를 입력하세요.", "Enter a reason.")]);
+          checks.push([reason, error, isLong ? ""
+            : tr(`이유를 ${least}자 이상 입력하세요.`, `Enter a reason with at least ${least} characters.`)]);
           checks.forEach(([node, place, wrong]) => {
             node.setAttribute("aria-invalid", String(Boolean(wrong)));
             place.textContent = wrong;
@@ -293,9 +324,9 @@
         },
         el("div", { cls: "mm-stack", id: `${id}Effect` }, lines.map((line) => para(line))),
         rows,
-        el("label", { for: `${id}Reason`, text: least > 1
-          ? tr(`이유 (${least}~${most}자, 기록에 남습니다)`, `Reason (${least} to ${most} characters, kept in the record)`)
-          : tr("이유 (기록에 남습니다)", "Reason (kept in the record)") }),
+        el("label", { for: `${id}Reason`, text: !least
+          ? tr("이유 (선택, 적으면 기록에 남습니다)", "Reason (optional, kept in the record)")
+          : tr(`이유 (${least}~${most}자, 기록에 남습니다)`, `Reason (${least} to ${most} characters, kept in the record)`) }),
         reason, error,
         el("div", { cls: "mm-row" }, send, cancel));
         cancel.addEventListener("click", () => {
@@ -682,7 +713,7 @@
       function storedAction(row) {
         if (!["enforce", "shadow"].includes(row.current_mode)) return null;
         return {
-          action_type: row.action_type_name, description: "", mode: row.current_mode, executable: row.executable === true, ready: row.ready === true,
+          action_type: row.action_type_name, description: "", mode: row.current_mode, executable: row.executable === true, ready: row.ready === true, overridden: row.overridden === true, at_change: row.at_change || null, returned: row.returned || null,
           decided: Number(row.sample_count) || 0, agreed: Number(row.agreed_count) || 0, accuracy: Number(row.accuracy) || 0, shadow_days: row.shadow_days ?? null,
           min_shadow_samples: Number(row.min_shadow_samples) || 0, min_accuracy: Number(row.min_accuracy) || 0, min_shadow_days: Number(row.min_shadow_days) || 0,
         };
@@ -708,7 +739,7 @@
         const fill = el("span", { cls: "gc-prog-fill" });
         fill.style.width = `${share.toFixed(1)}%`;
         const missing = action ? govActionMissing(action) : [];
-        const note = !action ? "" : state === "unsupported" ? outlookText(outlook) || tr("이 버전에서는 실행할 수 없음", "This version cannot perform it")
+        const note = !action ? "" : action.returned && causeText(action.returned.cause) ? causeText(action.returned.cause) : state === "unsupported" ? outlookText(outlook) || tr("이 버전에서는 실행할 수 없음", "This version cannot perform it")
           : !action.decided ? tr("검토한 제안 없음", "No proposal reviewed yet")
             : missing.includes("accuracy") ? tr(`동의 비율 ${percent(action.accuracy)}, ${percent(action.min_accuracy)} 이상 필요`, `${percent(action.accuracy)} agreement, at least ${percent(action.min_accuracy)} needed`)
               : tr(`동의 비율 ${percent(action.accuracy)}`, `${percent(action.accuracy)} agreement`);
@@ -721,7 +752,7 @@
         action && !outlook ? el("span", { cls: "gc-prog" },
           el("span", { text: tr(`제안 검토 ${num(action.decided)}/${num(action.min_shadow_samples)}건`, `${num(action.decided)} of ${num(action.min_shadow_samples)} proposals reviewed`) }),
           el("span", { cls: "gc-prog-bar" }, fill)) : el("span"),
-        mm.badge(...STATES[state]({ outlook })));
+        mm.badge(...STATES[state]({ outlook, action })));
       }
 
       function renderRows() {
@@ -782,16 +813,18 @@
       }
       function drawDetail({ id, action, name, state, outlook }, trigger) {
         const summary = {
-          on: tr("사람이 승인하면 실제로 바꾸는 조치입니다.", "This action makes real changes once a person approves them."),
-          ready: tr("지금은 관찰만 합니다. 필요한 조건을 모두 채워 실제 변경을 켤 수 있습니다.", "It only observes now. It meets the conditions, so real changes can be turned on."),
-          watch: tr("지금은 관찰만 하고, 무엇을 바꿀지 제안만 남깁니다.", "It only observes now and records what it would change."),
+          on: action?.overridden
+            ? tr("사람이 승인하면 실제로 바꾸는 조치입니다. 필요한 조건이 차기 전에 소유자가 미리 켰습니다.", "This action makes real changes once a person approves them. An owner turned it on before the conditions were met.")
+            : tr("사람이 승인하면 실제로 바꾸는 조치입니다.", "This action makes real changes once a person approves them."),
+          ready: action?.returned ? tr("실제 변경이 잘못되어 FDAI가 관찰 전용으로 되돌렸습니다. 필요한 조건은 채워져 있어 소유자가 다시 켤 수 있습니다.", "A real change went wrong, so FDAI returned it to observe only. It meets the conditions, so an owner can turn it on again.") : tr("지금은 관찰만 합니다. 필요한 조건을 모두 채워 실제 변경을 켤 수 있습니다.", "It only observes now. It meets the conditions, so real changes can be turned on."),
+          watch: action?.returned ? tr("실제 변경이 잘못되어 FDAI가 관찰 전용으로 되돌렸습니다. 지금은 제안만 남깁니다.", "A real change went wrong, so FDAI returned it to observe only. Now it only records proposals.") : tr("지금은 관찰만 하고, 무엇을 바꿀지 제안만 남깁니다.", "It only observes now and records what it would change."),
           unsupported: outlookText(outlook) || tr("지금은 관찰만 합니다. 이 버전에는 이 조치를 실행하는 기능이 없습니다.", "It only observes. This version cannot perform this action."),
           unknown: problem ? tr("현재 설정을 확인하지 못했습니다.", "Its current setting is not known.") : tr("현재 설정을 확인하고 있습니다.", "Checking its current setting."),
         };
         renderMode(action, state);
         const changes = (gates?.audit_history || []).filter((entry) => entry.target === id);
         mode.drawn = detailSignature({ id, action, state, outlook });
-        const [tone, text] = [...STATES[state]({ outlook })];
+        const [tone, text] = [...STATES[state]({ outlook, action })];
         // Nothing can be turned on for an action that this version cannot perform.
         const plain = Boolean(outlook) && state === "unsupported";
         mode.host.hidden = plain;
@@ -811,7 +844,11 @@
               : tr(`${num(action.shadow_days)}일 / 최소 ${num(action.min_shadow_days)}일`, `${num(action.shadow_days)} of at least ${num(action.min_shadow_days)} days`)],
             ]),
             [tr("이 버전에서 실행", "Can this version perform it"), action.executable ? tr("가능", "Yes") : tr("불가", "No")],
-            ...(action.changed_at ? [
+            ...(action.overridden && action.at_change ? [[tr("미리 켤 때의 기록", "Record when it was turned on early"), evidenceText(action, action.at_change)]] : []),
+            ...(action.returned ? [
+              [tr("되돌린 까닭", "Why it was returned"), returnedText(action)],
+              [tr("되돌린 시각", "Returned at"), hTimestamp(action.changed_at)],
+            ] : action.changed_at ? [
               [tr("마지막 변경", "Last change"), `${who(action, "changed_by")}, ${hTimestamp(action.changed_at)}`],
               [tr("변경 이유", "Reason"), action.reason, tr("이유를 남기지 않았습니다", "No reason was given")],
             ] : []),
@@ -821,11 +858,13 @@
             { title: tr("바뀐 기록", "Changes"), text: plain && !changes.length ? none : "", list: changes.map(historyItem), node: plain ? mode.host : null, empty: none },
           ],
           next: {
-            text: state === "ready" ? tr("제안이 맞았는지 확인한 뒤 실제 변경을 켤지 정하세요.", "Check that the proposals were right, then decide whether to turn on real changes.")
+            text: action?.returned ? tr("운영 이력에서 잘못된 변경을 확인하고 원인을 고친 뒤 다시 켤지 정하세요.", "Look at the change that went wrong in the audit log, fix the cause, and then decide whether to turn it on again.")
+              : state === "ready" ? tr("제안이 맞았는지 확인한 뒤 실제 변경을 켤지 정하세요.", "Check that the proposals were right, then decide whether to turn on real changes.")
               : state === "watch" ? tr("승인 요청에서 이 조치의 제안을 검토하면 켤 수 있는 조건이 채워집니다.", "Reviewing its proposals among the approval requests fills the conditions.")
                 : outlook?.plan === "by_hand" ? tr("필요하면 담당자가 직접 처리하세요.", "A person does this when it is needed.")
                   : outlookLink({ outlook }).length ? tr("아래 화면에서 처리하세요.", "Do it on the screen below.") : tr("할 일은 없습니다.", "Nothing needs to be done."),
             links: drawerLinks(...(outlook ? outlookLink({ outlook }) : [
+              ...(action?.returned ? [{ panel: "audit", label: tr("운영 이력 열기", "Open the audit log"), href: "/evidence/audit" }] : []),
               { panel: "hil-queue", label: tr("승인 요청 열기", "Open the approval requests"), href: "/operations/hil-queue" },
               { panel: "workflow-builder", label: tr("자동화 편집기 열기", "Open the automation editor"), href: "/governance/workflow-builder" }])),
           },
@@ -857,7 +896,8 @@
         put(note,
           para(tr("켜도 변경 한 건마다 사람이 승인해야 실행됩니다.", "Even when it is on, a person must approve every single change.")),
           held ? para(held) : null,
-          isOn && missingText(action) ? para(tr(`지금은 켜는 조건에 맞지 않습니다: ${missingText(action)}`, `It no longer meets the conditions: ${missingText(action)}`)) : null);
+          isOn && action.overridden && missingText(action) ? para(tr(`아직 채워지지 않은 조건: ${missingText(action)}`, `Conditions that are still missing: ${missingText(action)}`))
+            : isOn && missingText(action) ? para(tr(`지금은 켜는 조건에 맞지 않습니다: ${missingText(action)}`, `It no longer meets the conditions: ${missingText(action)}`)) : null);
         const shared = { path: "/action-mode", message: mode.message, back: "promoModeBtn" };
         const name = nameOf(action.action_type);
         const form = isOn ? {
@@ -870,17 +910,39 @@
           ...shared,
           body: { action_type: action.action_type, mode: "enforce" },
           confirm: tr("실제 변경 켜기", "Turn on real changes"),
-          lines: [tr(`사람이 승인하면 '${name}' 조치가 실제 Azure 리소스를 바꿉니다. 변경 한 건마다 승인이 필요합니다.`, `Once a person approves, "${name}" changes real Azure resources. Every single change needs approval.`)],
+          lines: [...warnings(action), tr(`사람이 승인하면 '${name}' 조치가 실제 Azure 리소스를 바꿉니다. 변경 한 건마다 승인이 필요합니다.`, `Once a person approves, "${name}" changes real Azure resources. Every single change needs approval.`)],
           done: tr("실제 변경을 켰습니다.", "Real changes are on."),
         };
         const locked = !isOn && state !== "ready";
+        const early = {
+          ...shared,
+          back: "promoModeBtn",
+          danger: true,
+          body: { action_type: action.action_type, mode: "enforce", override: true },
+          confirm: tr("조건이 차기 전에 켜기", "Turn on before the conditions are met"),
+          lines: [
+            ...warnings(action),
+            tr(`지금까지의 기록: ${evidenceText(action)}`, `So far: ${evidenceText(action)}`),
+            tr(`건너뛰는 조건: ${missingText(action)}`, `Skipped conditions: ${missingText(action)}`),
+            tr(`사람이 승인하면 '${name}' 조치가 실제 Azure 리소스를 바꿉니다. 변경마다 받는 승인, 되돌리기 시험과 나머지 안전장치는 그대로입니다.`, `Once a person approves, "${name}" changes real Azure resources. The approval of each change, the tested undo and the other safeguards stay as they are.`),
+            tr("누가 언제 켰는지 기록에 남고, 여기에서 언제든 관찰 전용으로 되돌릴 수 있습니다.", "The record keeps who turned it on and when, and you can return it to observe only here at any time."),
+          ],
+          done: tr("조건이 차기 전에 실제 변경을 켰습니다.", "Real changes were turned on before the conditions were met."),
+        };
+        const canBeEarly = locked && action.executable;
         put(host,
-          el("button", {
-            type: "button", id: "promoModeBtn", cls: `cs-btn${isOn ? "" : " cs-btn-accent"}`, disabled: locked,
-            "aria-describedby": locked ? "promoModeWhy" : null, "data-action-surface": "none",
-            text: form.confirm, on: { click: () => ask(host, form) },
-          }),
-          locked ? el("p", { cls: "mm-muted act-why", id: "promoModeWhy", text: tr(`아직 켤 수 없습니다: ${why}`, `Cannot be turned on yet: ${why}`) }) : null);
+          el("div", { cls: "mm-row" },
+            el("button", {
+              type: "button", id: "promoModeBtn", cls: `cs-btn${isOn ? "" : " cs-btn-accent"}`, disabled: locked,
+              "aria-describedby": locked ? "promoModeWhy" : null, "data-action-surface": "none",
+              text: form.confirm, on: { click: () => ask(host, form) },
+            }),
+            canBeEarly ? el("button", {
+              type: "button", id: "promoEarlyBtn", cls: "cs-btn", "data-action-surface": "none",
+              text: early.confirm, on: { click: () => ask(host, early) },
+            }) : null),
+          locked ? el("p", { cls: "mm-muted act-why", id: "promoModeWhy", text: tr(`아직 켤 수 없습니다: ${why}`, `Cannot be turned on yet: ${why}`) }) : null,
+          canBeEarly ? el("p", { cls: "mm-muted", text: tr("소유자는 조건이 차기 전에도 켤 수 있습니다.", "An owner can turn it on before the conditions are met.") }) : null);
       }
 
       function historyParts(entry) {
@@ -889,10 +951,14 @@
           ? (entry.action_kind.startsWith("governance.python_") ? pythonTaskName(entry.target) : nameOf(entry.target)) : "";
         return { what, target, time: window.fdaiTime.short(entry.created_at) || entry.time || "" };
       }
+      const RETURNED = "governance.action_mode_returned";
+      /** FDAI itself returned an action, so no person stands behind that entry. */
+      const actorOf = (entry) => (entry.action_kind === RETURNED ? "FDAI" : who(entry));
+      const detailOf = (entry) => (entry.action_kind === RETURNED ? causeText(entry.detail) : entry.detail);
       const historyId = (entry) => `change-${entry.created_at}-${entry.action_kind}`;
       function historyItem(entry) {
         const { what, time } = historyParts(entry);
-        return { name: what, sub: [who(entry), time, entry.detail].filter(Boolean).join(" · "), onOpen: (node) => openChange(entry, node) };
+        return { name: what, sub: [actorOf(entry), time, detailOf(entry)].filter(Boolean).join(" · "), onOpen: (node) => openChange(entry, node) };
       }
       function openChange(entry, trigger) {
         const { what, target, time } = historyParts(entry);
@@ -901,12 +967,12 @@
           id: historyId(entry),
           title: what,
           meta: time,
-          summary: [target ? tr(`${who(entry)} 님이 '${target}' 설정을 바꿨습니다.`, `${who(entry)} changed "${target}".`) : tr(`${who(entry)} 님이 바꿨습니다.`, `Changed by ${who(entry)}.`)],
+          summary: [entry.action_kind === RETURNED ? tr(`변경이 잘못되어 FDAI가 '${target}' 조치를 관찰 전용으로 되돌렸습니다.`, `A change went wrong, so FDAI returned "${target}" to observe only.`) : target ? tr(`${who(entry)} 님이 '${target}' 설정을 바꿨습니다.`, `${who(entry)} changed "${target}".`) : tr(`${who(entry)} 님이 바꿨습니다.`, `Changed by ${who(entry)}.`)],
           targets: target ? [{ name: target, onOpen: isAction ? (node) => openAction(entry.target, node) : undefined }] : [],
           facts: [
-            [tr("바꾼 사람", "Changed by"), who(entry)],
+            [entry.action_kind === RETURNED ? tr("바꾼 주체", "Changed by") : tr("바꾼 사람", "Changed by"), actorOf(entry)],
             [tr("바꾼 시각", "Changed at"), time],
-            [tr("이유", "Reason"), entry.detail, tr("이유를 남기지 않았습니다", "No reason was given")],
+            [tr("이유", "Reason"), detailOf(entry), tr("이유를 남기지 않았습니다", "No reason was given")],
           ],
           next: { text: tr("할 일은 없습니다.", "Nothing needs to be done."), links: drawerLinks({ panel: "audit", label: tr("운영 이력 열기", "Open the audit log"), href: "/evidence/audit" }) },
           refs: [[tr("기록 코드", "Record code"), entry.action_kind], [tr("대상 코드", "Target code"), entry.target]],
@@ -922,7 +988,7 @@
         historyDrawn = drawn;
         const rows = (gates?.audit_history || []).map((entry) => {
           const { what, target, time } = historyParts(entry);
-          return { title: target || what, sub: [target && what, who(entry), entry.detail].filter(Boolean).join(" · "), end: time, onOpen: (node) => openChange(entry, node) };
+          return { title: target || what, sub: [target && what, actorOf(entry), detailOf(entry)].filter(Boolean).join(" · "), end: time, onOpen: (node) => openChange(entry, node) };
         });
         host.replaceChildren(gates === undefined ? kit.loading(3)
           : gates === null ? kit.state("unavailable", { title: tr("바뀐 기록을 불러오지 못했습니다", "The changes could not be read"), onRetry: () => probeGovernanceApi(PANEL, true) })

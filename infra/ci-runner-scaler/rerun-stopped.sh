@@ -52,7 +52,8 @@ while IFS=$'\t' read -r id conclusion pool name; do
   gh api "$api/check-runs/$id/annotations?per_page=100" |
     jq -e '[.[] | select(.annotation_level == "failure") | .message] | length > 0 and all(. == "The operation was canceled.")' >/dev/null ||
     leave "\"$name\" has an error of its own."
-  log="$(gh api "$api/actions/jobs/$id/logs")" || leave "the log of \"$name\" cannot be read."
+  # A log holds colors, which a newer gh prints only with this option and an older one doesn't know.
+  log="$(gh api "$api/actions/jobs/$id/logs" --allow-escape-sequences 2>/dev/null || gh api "$api/actions/jobs/$id/logs")" || leave "the log of \"$name\" cannot be read."
   grep -Eq "$stopped" <<<"$log" || leave "the log of \"$name\" does not say that its runner stopped."
   names+=("$name")
 done <<<"$failed"

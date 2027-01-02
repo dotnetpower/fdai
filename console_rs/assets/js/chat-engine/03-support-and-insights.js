@@ -279,6 +279,7 @@
       Object.values(inputs).forEach((entry) => { entry.input.disabled = true; });
       send.hidden = true;
       say("done", outside ? tUi("올렸습니다.", "Posted.") : tUi("등록했습니다.", "Registered."), href);
+      if (outside) status.append(" · ", el("a", { href: "/chat?view=entries" }, tUi("올린 글 모두 보기", "All posted entries")));
     };
     let sentHref = null;
     try { sentHref = window.localStorage.getItem(storeKey); } catch (_e) { sentHref = null; }

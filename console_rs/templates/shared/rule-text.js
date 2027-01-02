@@ -197,6 +197,10 @@
       [/^object-storage\.https-only\.required\s*[\u2014-]\s*/i, "스토리지 계정 HTTPS 전용 전송 비활성화"],
       // What became of a change that FDAI proposed or made.
       [/^The inventory does not show that a change was undone/i, "변경을 되돌렸는지 인벤토리에서 확인되지 않음"],
+      [/^A failed change was not rolled back, and its action/i, "실패한 변경을 되돌리지 못했고 조치를 관찰 전용으로 바꿈"],
+      [/^An approved change failed, and its action/i, "승인한 변경이 실패해 조치를 관찰 전용으로 바꿈"],
+      [/^A change did not work and was rolled back, and its action/i, "변경이 실패해 이전 상태로 되돌리고 조치를 관찰 전용으로 바꿈"],
+      [/^A resource got worse after a change, and its action/i, "변경한 뒤 리소스 상태가 나빠져 조치를 관찰 전용으로 바꿈"],
       [/^A failed change was not rolled back/i, "실패한 변경을 되돌리지 못함"],
       [/^A change was not undone because somebody changed the resource again/i, "다른 변경이 있어 되돌리지 않음"],
       [/^A change took effect, but the health of its resource is not known/i, "변경은 적용됐지만 리소스 상태를 확인하지 못함"],

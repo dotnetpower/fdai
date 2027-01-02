@@ -1078,6 +1078,46 @@ agent_tests! {
         assert_eq!(lab.executor.called("/execute"), 2);
     }
 
+    an_owner_can_let_an_action_change_resources_before_its_evidence_is_enough(lab) {
+        let mode_of = |controls: &Value| controls["actions"].as_array().and_then(|rows| {
+            rows.iter().find(|row| row["action_type"] == ACTION).cloned()
+        }).expect("the action type is listed");
+        let early = json!({"action_type": ACTION, "mode": "enforce", "actor": "owner", "override": true});
+        let other = json!({"action_type": "ops.flush-cache", "mode": "enforce", "actor": "owner",
+            "override": true});
+        let refused = lab.runtime.set_action_mode(&other).await.expect_err("nobody can do it");
+        assert_eq!(refused.1, "no_executor_for_action");
+        for (key, value) in [("override", json!("yes")), ("actor", json!(""))] {
+            let mut body = early.clone();
+            body[key] = value;
+            lab.runtime.set_action_mode(&body).await.expect_err(key);
+        }
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        assert_eq!(lab.executor.called("/execute"), 0);
+        let stored = lab.runtime.set_action_mode(&early).await.expect("no reason is needed");
+        assert_eq!(stored["promotion_kind"], "operator_override");
+        assert_eq!(stored["evidence"]["gate_status"], "insufficient_evidence");
+        let row = mode_of(&lab.runtime.controls().await.expect("controls"));
+        assert_eq!((&row["mode"], &row["overridden"], &row["ready"]),
+            (&json!("enforce"), &json!(true), &json!(false)));
+        assert_eq!(row["at_change"]["decided"], 1);
+        lab.undo_was_seen(ACTION, "vm-1").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "awaiting_approval", "a person still approves");
+        assert_eq!(lab.executor.called("/execute"), 0);
+        assert_eq!(lab.count(topic::POLICY, "payload->>'action_kind' = 'governance.action_mode_override' \
+            AND payload->>'actor' = 'owner' AND payload->'evidence'->>'decided' = '1' \
+            AND payload->>'action_type' = 'remediate.tag-add'").await, 1);
+        let back = json!({"action_type": ACTION, "mode": "shadow", "actor": "owner", "override": true});
+        lab.runtime.set_action_mode(&back).await.expect("taken back");
+        let row = mode_of(&lab.runtime.controls().await.expect("controls"));
+        assert_eq!((&row["mode"], &row["overridden"]), (&json!("shadow"), &json!(false)));
+        lab.decide_all("approve").await;
+        assert_eq!(lab.executor.called("/execute"), 0, "nothing runs after it was taken back");
+    }
+
     a_person_cannot_approve_their_own_request(lab) {
         let park = |id: &str, by: &str| (format!("hil_park:{id}"), json!({
             "approval_id": id, "status": "pending", "submitter_oid": by, "correlation_id": id,

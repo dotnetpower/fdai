@@ -42,7 +42,7 @@ const NOT_A_PERSON: &str = "^(|unknown|system|scheduler|fdai|console-chat|(fdai[
 |odin|thor|forseti|huginn|heimdall|var|vidar|bragi|saga|mimir|norns|njord|freyr|loki|muninn)$";
 /// Entries of the audit log that Core wrote for a person.
 const CHAINED: &str = "'governance.monitoring_setting_changed', 'governance.azure_setting_changed', 'governance.normal_work_changed', \
-'governance.changes_stopped', 'governance.changes_allowed', 'governance.action_mode_shadow', 'governance.action_mode_enforce', \
+'governance.changes_stopped', 'governance.changes_allowed', 'governance.action_mode_shadow', 'governance.action_mode_enforce', 'governance.action_mode_override', \
 'governance.draft_used', 'governance.draft_discarded', 'governance.rule_withdrawn', 'governance.budget_set', 'governance.budget_removed', \
 'governance.objective_set', 'governance.objective_removed', 'governance.python_task_stored', 'governance.python_schedule_set', \
 'governance.python_schedule_stopped', 'hil.approved', 'hil.rejected'";
@@ -307,7 +307,7 @@ fn shown(row: &[Option<String>]) -> Value {
     let (at, id) = (cell_i64(row, 0).unwrap_or(0), cell_str(row, 1));
     let (kind, choice, topic) = (cell_str(row, 4), cell_str(row, 5), cell_str(row, 6));
     let label = label_of(&kind, &choice, &topic);
-    let is_action = matches!(kind.as_str(), "operations.hil.decision" | "hil.approved" | "hil.rejected" | "governance.action_mode_shadow" | "governance.action_mode_enforce");
+    let is_action = matches!(kind.as_str(), "operations.hil.decision" | "hil.approved" | "hil.rejected" | "governance.action_mode_shadow" | "governance.action_mode_enforce" | "governance.action_mode_override");
     let mut acts: Vec<Value> = serde_json::from_str(&cell_str(row, 10)).unwrap_or_default();
     let count = cell_i64(row, 7).unwrap_or(0);
     acts.truncate(LISTED_ACTS);

@@ -1,7 +1,7 @@
 ---
 title: Operator Console - Data and Wire Contracts
 translation_of: operator-console-wire-contracts.md
-translation_source_sha: 652100704bcd391bcfc78e54e7e6fcc326ae9acb
+translation_source_sha: e58e8ee8b3fd60d7ebf2472017d0cde134574b63
 translation_revised: 2026-12-29
 ---
 
@@ -136,10 +136,20 @@ Console은 Microsoft 클라우드 보안 벤치마크 같은 프레임워크의 
 
 ### 13.16 전역 비상 정지 요청
 
-`POST /api/v1/agents/controls/kill-switch`에는 Owner가 필요합니다. 본문에는 true나 false인 `stopped`와 최대 1,000자의
-`reason`이 있습니다. Console은 로그인한 사람을 더해 Core의 `POST /internal/agents/kill-switch`를 호출합니다. Core는 상태를
+`POST /api/v1/agents/controls/kill-switch`에는 Owner가 필요합니다. 본문에는 true나 false인 `stopped`와 선택 항목인
+최대 1,000자의 `reason`이 있습니다. Console은 로그인한 사람을 더해 Core의 `POST /internal/agents/kill-switch`를 호출합니다. Core는 상태를
 저장하고 감사 로그에 남을 이벤트를 게시합니다. 응답은 저장된 상태를 돌려주며, `GET /api/v1/agents/controls`로 다시 확인할 수
 있습니다.
+
+`POST /api/v1/agents/controls/action-mode`에도 Owner가 필요합니다. 본문에는 `action_type`, `shadow`나 `enforce`인 `mode`,
+선택 항목인 `reason`이 있습니다. 증거가 부족하면 `enforce`는 `not_enough_shadow_evidence`로 거부됩니다. `override: true`를
+넣으면 받아들이고 따로 표시합니다.
+[귀속된 운영자 재정의 실제 적용 전환](../decisioning/operator-governance-profiles-ko.md#귀속된-운영자-재정의-실제-적용-전환)을
+참고하세요. `GET /api/v1/agents/controls` 응답의 `returned`에는 FDAI가 조치를 관찰 전용으로 되돌린 변경의 `cause`,
+`resource_ref`, `run_id`가 있습니다.
+
+예산, 목표, 규칙 초안, 학습된 규칙, Python 작업 저장에서도 `reason`은 선택 항목입니다. Python 예약을 정하거나 다시 시작할 때만
+10자에서 200자의 이유가 필요합니다. 예약이 요청하는 모든 실행에 이 이유가 함께 전달되기 때문입니다.
 
 ### 13.17 운영 규칙
 

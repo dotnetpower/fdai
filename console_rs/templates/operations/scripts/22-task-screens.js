@@ -174,6 +174,7 @@
       another_change_works_on_it: ["같은 리소스에서 진행 중인 다른 변경이 끝나기를 기다립니다.", "It waits until another change of the same resource has ended."],
       executor_not_available: ["조치를 실행하는 서비스에 연결할 수 없습니다.", "The service that carries out actions cannot be reached."],
       installation_not_activated: ["이 설치에서 실제 변경을 아직 허용하지 않았습니다.", "This installation does not allow real changes yet."],
+      a_change_that_went_wrong_is_not_handled_yet: ["같은 조치의 앞선 변경이 잘못되었습니다. FDAI가 이 조치를 관찰 전용으로 되돌려야 하는데 아직 끝나지 않아 시작하지 않습니다.", "An earlier change of the same action went wrong. FDAI still has to return this action to observe only, so this change does not start."],
       executor_target_locked: ["다른 작업이 같은 리소스를 바꾸고 있습니다.", "Another action is changing the same resource."],
     };
     const RUN_CHIPS = {
@@ -241,15 +242,19 @@
     function openActionRun(row, trigger) {
       const r = row.raw;
       const held = r.state === "held" ? RUN_HOLDS[r.hold_reason] : null;
+      const returning = r.state === "held" && r.hold_reason === "a_change_that_went_wrong_is_not_handled_yet";
+      const returned = r.state === "superseded" && r.reason === "the_action_type_went_back_to_shadow_mode";
+      const say = returned ? ["이 조치가 관찰 전용으로 돌아가 시작하지 않고 끝냈습니다.", "It ended without starting, because this action only observes again."] : row.say;
       // Only FDAI's own change has a way back.
       const back = r.by_hand ? null : opsRollbackText(r.rollback_contract);
       const reason = r.rule_id ? opsRuleText(r.rule_id) : "";
       const why = runReason(r);
       // A signal such as unused capacity is no rule, so no page explains its fix.
       const ofRule = Boolean(r.rule_id) && !r.rule_id.startsWith("signal.");
-      const next = r.state === "recommended" && !ofRule ? ["리소스를 확인하고 필요하면 직접 바꾸세요.", "Check the resource and change it yourself when needed."] : row.next;
+      const next = returning ? ["30분이 지나도 그대로면 자동화 적용 심사에서 처리하지 못한 이벤트를 다시 시도하세요.", "If nothing changes within 30 minutes, try the events that could not be processed again in the automation review."] : r.state === "recommended" && !ofRule ? ["리소스를 확인하고 필요하면 직접 바꾸세요.", "Check the resource and change it yourself when needed."] : row.next;
       const steps = [next ? opsTx(...next) : "", row.stuck ? opsTx("FDAI 서버(Core)가 실행 중인지 확인하세요.", "Check that the FDAI server (Core) is running.") : ""].filter(Boolean);
       const links = [
+        returning ? taskLink("promotion-gates", opsTx("자동화 적용 심사 열기", "Open the automation review"), "/governance/promotion-gates") : null,
         r.state === "awaiting_approval" && r.group !== "lined_up" ? taskLink("hil-queue", opsTx("승인 요청 열기", "Open the approval request"), r.correlation_id ? `/operations/hil-queue?item=${encodeURIComponent(r.correlation_id)}` : "/operations/hil-queue") : null,
         r.state === "recommended" && ofRule ? taskLink("rules", opsTx("고치는 방법 보기", "See how to fix it"), `/governance/rules?item=${encodeURIComponent(r.rule_id)}`) : null,
         r.correlation_id ? taskLink("trace", opsTx("실행 추적 보기", "Open the trace"), buildPanelItemUrl("trace", r.correlation_id)) : null,
@@ -260,7 +265,7 @@
         badge: { text: opsTx(...row.state), tone: row.tone },
         meta: opsTx(`마지막 변화 ${taskAgo(row.ms)}`, `Last change ${taskAgo(row.ms)}`),
         summary: [
-          opsTx(...row.say),
+          opsTx(...say),
           held ? opsTx(...held) : "",
           row.practice && !["recorded", "recommended"].includes(r.state) ? opsTx("연습으로 만든 조치라 승인해도 실제 리소스는 바뀌지 않습니다.", "This is practice. No real resource changes, even after an approval.") : "",
           row.stuck ? opsTx(`${taskAgo(row.ms)}부터 새 기록이 없습니다. 멈췄을 수 있습니다.`, `Nothing new was recorded since ${taskAgo(row.ms)}. It may be stuck.`) : "",

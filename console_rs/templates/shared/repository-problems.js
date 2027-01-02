@@ -23,6 +23,8 @@
       repository_connection_limit: ["저장소는 12개까지 연결할 수 있습니다.", "Up to 12 repositories can be connected."],
       repository_document_limit: ["보관할 수 있는 문서 256건을 넘어 연결하지 않았습니다.", "Not connected, because more than 256 documents would be stored."],
       repository_connection_unknown: ["이미 연결이 해제된 저장소입니다.", "This repository is no longer connected."],
+      repository_code_off: ["먼저 '코드 읽기 켜기'를 누르세요. 저장소의 파일을 읽어야 초안을 만들 수 있습니다.", "Choose \"Let the chat read the code\" first. The draft is made from the files of the repository."],
+      repository_guide_role: ["안내 문서 초안은 운영자 이상의 역할이 만들 수 있습니다.", "Making a draft needs at least the operator role."],
       owner_role_required: ["저장소 연결은 소유자만 바꿀 수 있습니다.", "Only an owner can change repository connections."],
       insufficient_operator_role: ["저장소 연결은 소유자만 바꿀 수 있습니다.", "Only an owner can change repository connections."],
       operator_authentication_required: ["로그인이 만료되었습니다. 다시 로그인하세요.", "Your sign-in has ended. Sign in again."],

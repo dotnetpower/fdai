@@ -293,6 +293,10 @@ fn reason_in_words(code: &str) -> Option<&'static str> {
             For that, a resource that may be used for the test needs the tag fdai-drill=allowed (for an app, its cluster). \
             FDAI then puts the test on the list of approval requests, and a person approves it. FDAI checks the result of the test itself, and then this request goes on by itself",
         "another_change_works_on_it" => "another change works on the same resource. The request goes on when that has ended",
+        "a_change_that_went_wrong_is_not_handled_yet" => "an earlier change of the same kind went wrong, and FDAI has not yet returned this action to observe only. \
+            This change does not start before that. When nothing changes within 30 minutes, a person opens Automation review (자동화 적용 심사) \
+            and presses Try again (다시 시도) at the events that could not be processed. FDAI then returns the action, and this change ends without starting",
+        "the_action_type_went_back_to_shadow_mode" => "the action only observes again, so the change did not start",
         "executor_not_available" => "the service that carries out changes cannot be reached. The request goes on when it can",
         "the_executor_needs_an_update" => "the service that carries out changes is older than the rest of FDAI and needs an update",
         "installation_not_activated" => "FDAI is not activated here, so it carries out no change",

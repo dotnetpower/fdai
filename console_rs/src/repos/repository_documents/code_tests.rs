@@ -8,11 +8,11 @@ use std::io::Write as _;
 use super::super::reader::tests::Fake;
 use super::*;
 
-const NEW: &str = "9f1c2ab49f1c2ab49f1c2ab49f1c2ab49f1c2ab4";
+pub(super) const NEW: &str = "9f1c2ab49f1c2ab49f1c2ab49f1c2ab49f1c2ab4";
 const OLD: &str = "3fa9c1d03fa9c1d03fa9c1d03fa9c1d03fa9c1d0";
 const APP: &str = "import db\n\ndef pay(order):\n    conn = db.open(timeout=2)\n    if conn is None:\n        raise Exception(f\"could not reach the payment database {order.id}\")\n    password = \"hunter2-secret-value\"\n    return conn\n";
 
-fn archive(top: &str, files: &[(&str, &str)]) -> Vec<u8> {
+pub(super) fn archive(top: &str, files: &[(&str, &str)]) -> Vec<u8> {
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (path, text) in files {
         out.start_file(format!("{top}{path}"), zip::write::SimpleFileOptions::default()).expect("entry");
@@ -29,9 +29,9 @@ fn files() -> Vec<(&'static str, &'static str)> {
 }
 
 /// The files of one repository stay in memory, so the tests that read files take turns.
-static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-fn place(service: &str, repository: &str) -> Place {
+pub(super) fn place(service: &str, repository: &str) -> Place {
     Place::parse(service, repository, "", "").expect("place")
 }
 

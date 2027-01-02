@@ -41,6 +41,9 @@ pub struct LineChart {
     pub lines: Vec<(String, Vec<(String, f64)>)>,
 }
 
+/// Rows of a calculated table in a file to read. The chat has the file with all of them.
+const ROWS_TO_READ: usize = 50;
+
 #[derive(Clone, Debug)]
 pub struct Answer {
     pub locale: Locale,
@@ -58,12 +61,14 @@ impl Answer {
     #[must_use]
     pub fn new(locale: Locale, question: &str, answered: &str, markdown: &str, surfaces: &[Value]) -> Self {
         let title = |surface: &Value| surface[locale.t("title_en", "title_ko")].as_str().unwrap_or_default().to_string();
-        let (charts, others): (Vec<&Value>, Vec<&Value>) = surfaces.iter().partition(|one| one["kind"] == "metric_line_chart");
+        let (charts, others): (Vec<&Value>, Vec<&Value>) = surfaces.iter().filter(|one| one["kind"] != "calculation").partition(|one| one["kind"] == "metric_line_chart");
+        let mut blocks = blocks_of(markdown);
+        surfaces.iter().filter(|one| one["kind"] == "calculation").for_each(|one| blocks.extend(calculated(&one["payload"], locale)));
         Self {
             locale,
             question: question.trim().to_string(),
             answered: answered.to_string(),
-            blocks: blocks_of(markdown),
+            blocks,
             charts: charts.into_iter().filter_map(|one| LineChart::of(one, locale)).collect(),
             only_on_screen: others.into_iter().map(title).filter(|title| !title.is_empty()).collect(),
         }
@@ -154,6 +159,31 @@ impl LineChart {
         );
         Ok(Chart { xml, workbook: wb.save_to_buffer()? })
     }
+}
+
+/// The tables of a calculation, which the words of the answer do not repeat.
+fn calculated(payload: &Value, l: Locale) -> Vec<Block> {
+    let texts = |list: &Value| list.as_array().into_iter().flatten().map(|cell| cell.as_str().unwrap_or_default().to_string()).collect::<Vec<_>>();
+    let mut out = Vec::new();
+    for table in payload["tables"].as_array().into_iter().flatten() {
+        let head = texts(&table["columns"]);
+        let rows: Vec<Vec<String>> = table["rows"].as_array().into_iter().flatten().take(ROWS_TO_READ).map(|row| {
+            let mut row = texts(row);
+            row.resize(head.len(), String::new());
+            row
+        }).collect();
+        if head.is_empty() || rows.is_empty() {
+            continue;
+        }
+        let (shown, total) = (rows.len(), table["total_rows"].as_u64().unwrap_or_default());
+        out.push(Block::Heading(table["title"].as_str().unwrap_or_default().to_string()));
+        out.push(Block::Table { head, rows });
+        if total > shown as u64 {
+            let note = if matches!(l, Locale::Ko) { format!("전체 {total}줄 가운데 앞의 {shown}줄입니다. 나머지는 채팅에서 CSV로 받을 수 있습니다.") } else { format!("The first {shown} of {total} rows. The chat has the rest as a CSV file.") };
+            out.push(Block::Text(vec![Span { text: note, ..Span::default() }]));
+        }
+    }
+    out
 }
 
 /// `**bold**`, `` `code` `` and `[words](link)`. Anything else stays as it is written.
@@ -299,6 +329,17 @@ pub(crate) mod tests {
             assert!(words.chars().count() + 4 >= text.chars().count(), "{text} -> {words}");
         }
         assert_eq!(blocks_of("```\nopen"), [Block::Code(String::from("open"))]);
+    }
+
+    #[test]
+    fn a_calculated_table_is_part_of_the_file() {
+        let rows: Vec<Value> = (0..60).map(|n| json!([n.to_string()])).collect();
+        let sheet = json!({"kind": "calculation", "title_ko": "계산 결과", "payload": {"program": "return 1;", "tables": [{"title": "월별", "columns": ["월", "비용"], "rows": rows, "total_rows": 900}, {"title": "빈 표", "columns": ["a"], "rows": []}]}});
+        let answer = Answer::new(Locale::Ko, "q", "2027-01-02 09:00", "끝", &[sheet]);
+        assert!(answer.only_on_screen.is_empty() && answer.blocks.len() == 4, "{:?}", answer.blocks.len());
+        let Block::Table { head, rows } = &answer.blocks[2] else { panic!("no table") };
+        assert_eq!((head.len(), rows.len(), rows[0].len()), (2, 50, 2));
+        assert!(matches!(&answer.blocks[3], Block::Text(spans) if spans[0].text.contains("900줄 가운데 앞의 50줄")));
     }
 
     #[test]

@@ -64,7 +64,7 @@
 .rc-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; }
 .rc-card.is-draft { border-color: var(--cs-accent); }
 /* The title takes the focus when the page opens, so that a screen reader names the page. It is no control. */
-:is(#cdChecksTitle, #cdProceduresTitle, #cdQueriesTitle, #cdUsageTitle):focus { outline: none; }
+:is(#cdChecksTitle, #cdProceduresTitle, #cdQueriesTitle, #cdEntriesTitle, #cdUsageTitle):focus { outline: none; }
 .rc-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .rc-name { flex: 1 1 200px; min-width: 0; font-weight: 600; }
 .rc-actions { display: flex; align-items: center; gap: 6px; }
@@ -119,3 +119,16 @@
 #cdReports .rc-card, #cdReports .rc-card > * { min-width: 0; }
 #cdReports .rc-list, #cdReports .rc-card { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 720px) { #cdReports .rc-actions, .rc-title .rc-actions { flex-wrap: wrap; } }
+
+/* Posted entries: one row for each, with its state first. */
+.pe-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--cs-edge); border-radius: var(--cs-radius); background: var(--cs-card); }
+.pe-row { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 4px 12px; align-items: baseline; padding: 12px 16px; font-size: var(--fp-text-body); }
+.pe-row + .pe-row { border-top: 1px solid var(--cs-edge); }
+.pe-state { min-width: 0; }
+.pe-state .fp-badge { max-width: 100%; white-space: normal; }
+.pe-text { display: grid; gap: 3px; min-width: 0; }
+.pe-title { font-weight: 600; overflow-wrap: anywhere; }
+.pe-text small, .pe-why { color: var(--cs-text-muted); font-size: var(--fp-text-meta); }
+.pe-why { margin: 0; }
+.pe-why a { color: var(--sig-live-text); font-weight: 500; white-space: nowrap; }
+@media (max-width: 720px) { .pe-row { grid-template-columns: minmax(0, 1fr); } }

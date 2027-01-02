@@ -310,6 +310,7 @@ pub const SPECS: &[AgentSpec] = &[
             topic::RULE_GENERATION_BUILD_REQUEST,
             topic::RETRIEVAL_VALIDATION,
             topic::APPROVAL,
+            topic::ACTION_RUN,
         ],
     ),
     spec(

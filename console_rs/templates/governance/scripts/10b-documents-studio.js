@@ -936,6 +936,14 @@
       return (docIsEn() || /[가-힣]/.test(said) ? said : "") || docT("저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "It was not saved. Please try again in a moment.");
     }
 
+    /** The draft that the repositories screen made, or null. */
+    function docDraft() {
+      try {
+        const draft = JSON.parse(sessionStorage.getItem(DOC_DRAFT) || "null");
+        return draft && typeof draft.markdown === "string" ? draft : null;
+      } catch (_err) { return null; }
+    }
+
     function openDocEditor(doc, opts) {
       if (!document.getElementById("govDocEditorPane")) return;
       if (window.FdaiParts?.drawer.isOpen()) {
@@ -965,6 +973,8 @@
       const commitInp = document.getElementById("govDocCommitMsg");
       const fb = document.getElementById("govDocEditorFeedback");
       if (fb) fb.textContent = "";
+      const note = document.getElementById("govDocDraftNote");
+      if (note) note.hidden = !(!doc && opts?.draft);
 
       if (doc) {
         if (titleInp) titleInp.value = isFork ? `${doc.name} ${docT("(사본)", "(copy)")}` : doc.name;
@@ -977,6 +987,13 @@
           ? deepClone(doc.blocks)
           : docLocalMdToBlocks(doc.markdown || (doc.chunks || []).map((c) => `${c.loc ? `## ${c.loc}\n` : ""}${c.text || ""}`).join("\n\n"));
         docEditorState.blocks = initialBlocks;
+      } else if (opts?.draft) {
+        if (titleInp) titleInp.value = String(opts.draft.title || "");
+        if (colSel) colSel.value = "arch-guides";
+        if (badge) badge.textContent = docT("저장소에서 만든 초안", "Draft from a repository");
+        if (commitInp) commitInp.value = docT("저장소에서 읽은 초안을 확인하고 저장", "Draft from a repository, checked");
+        if (note) note.textContent = docT("저장소 파일에 적힌 내용만 옮긴 초안이며 아직 저장하지 않았습니다. 확인하고 비어 있는 내용을 채운 뒤 저장하면 AI 채팅이 지식으로 씁니다.", "This draft holds only what the files of the repository say, and it is not saved yet. Check it, fill in what is missing and save it. The AI chat then uses it as knowledge.");
+        docEditorState.blocks = docLocalMdToBlocks(opts.draft.markdown);
       } else {
         if (titleInp) titleInp.value = "";
         if (colSel) colSel.value = ["all", "rules"].includes(activeDocCol) ? "sre-runbooks" : activeDocCol;
@@ -994,7 +1011,8 @@
       const mdWrapEl = document.getElementById("govDocMdWrap");
       if (blkListEl) blkListEl.hidden = false;
       if (mdWrapEl) mdWrapEl.hidden = true;
-      renderDocBlockList(0);
+      // A draft is read first, from its title on.
+      renderDocBlockList(!doc && opts?.draft ? undefined : 0);
       if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "documents") {
         window.FdaiUrlState.set({
           doc_mode: doc ? (isFork ? "fork" : "edit") : "new",
@@ -1005,10 +1023,11 @@
 
     function closeDocEditor() {
       docEditorState.open = false;
+      try { sessionStorage.removeItem(DOC_DRAFT); } catch (_err) { /* nothing was kept */ }
       closeDocSlashMenu();
       docShowPane("list");
       if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "documents") {
-        window.FdaiUrlState.set({ doc_mode: null });
+        window.FdaiUrlState.set({ doc_mode: null, doc_draft: null });
       }
     }
 
