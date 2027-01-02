@@ -116,7 +116,7 @@ eval "$(sed -n '/^note_installation_accounts() {/,/^}/p; /^app_identity_principa
 (
   source "$SCRIPTS_DIR/lib/access-record.sh"
   declare -A APP_NAMES=([core-control-plane]=core [console-v1]=web [operator-service]=ops)
-  noted=""
+  noted=""; T_COMP=(); T_NAME=()
   app_env_json() { jq -cn --arg c "cid-$1" --arg m "$(_id a1)" --arg noted "$noted" '[{name:"AZURE_CLIENT_ID",value:$c},{name:"FDAI_MAINTAINERS",value:$m}] + (if $noted == "" then [] else [{name:"FDAI_INSTALLATION_ACCOUNTS",value:$noted}] end)'; }
   az_retry() { jq -cn --arg c "$(_id c2)" --arg w "$(_id c1)" --arg o "$(_id c3)" '[{clientId:"cid-core-control-plane",principalId:$c},{clientId:"cid-console-v1",principalId:$w},{clientId:"cid-operator-service",principalId:$o}]'; }
   creator="$(_id a1)"
@@ -130,6 +130,22 @@ eval "$(sed -n '/^note_installation_accounts() {/,/^}/p; /^app_identity_principa
   [[ "${#_install_accounts_env[@]}" -eq 0 ]] || { echo "FAIL: an unknown installer" >&2; exit 1; }
   creator="$(_id a1)"; noted="installer=x"; _install_accounts_env=(); note_installation_accounts
   [[ "${#_install_accounts_env[@]}" -eq 0 ]] || { echo "FAIL: an existing note was replaced" >&2; exit 1; }
+  # The agent came after the note.
+  T_COMP=(console-v1 lifecycle-agent); T_NAME=(web agent)
+  az_retry() { jq -cn --arg a "$(_id C4)" '[{clientId:"cid-lifecycle-agent",principalId:$a}]'; }
+  note="installer=$(_id a1),core=$(_id c2),console=$(_id c1)"
+  noted="$note"; _install_accounts_env=(); note_installation_accounts
+  [[ "${_install_accounts_env[*]}" == "FDAI_INSTALLATION_ACCOUNTS=${note},agent=$(_id c4)" ]] || { echo "FAIL: the agent was not added: ${_install_accounts_env[*]}" >&2; exit 1; }
+  noted=""; az_retry() { jq -cn --arg c "$(_id c2)" --arg a "$(_id c4)" '[{clientId:"cid-core-control-plane",principalId:$c},{clientId:"cid-lifecycle-agent",principalId:$a}]'; }
+  _install_accounts_env=(); note_installation_accounts
+  [[ "${_install_accounts_env[*]}" == "FDAI_INSTALLATION_ACCOUNTS=installer=$(_id a1),core=$(_id c2),agent=$(_id c4)" ]] || { echo "FAIL: a new note without the agent: ${_install_accounts_env[*]}" >&2; exit 1; }
+  for noted in "${note},agent=$(_id d4)" "${note},operator=$(_id c4)"; do
+    _install_accounts_env=(); note_installation_accounts
+    [[ "${#_install_accounts_env[@]}" -eq 0 ]] || { echo "FAIL: a note with this account or an agent was changed" >&2; exit 1; }
+  done
+  az_retry() { echo '[]'; }
+  noted="$note"; _install_accounts_env=(); note_installation_accounts
+  [[ "${#_install_accounts_env[@]}" -eq 0 ]] || { echo "FAIL: an unknown agent was noted" >&2; exit 1; }
 )
 unset RUNTIME SUB_ID RG
 

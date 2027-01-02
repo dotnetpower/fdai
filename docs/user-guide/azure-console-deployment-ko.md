@@ -2,8 +2,8 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 23dbcb54c5548a2bda315ead8e6588ce36afc746
-translation_revised: 2026-12-30
+translation_source_sha: f5fa76ebbe717ac286c73162b600bd79da4f99c4
+translation_revised: 2027-01-02
 ---
 
 # Azure에 FDAI 관리 콘솔 배포
@@ -709,6 +709,12 @@ Hub에 보고합니다. AKS에서는 대신 `update-console-azure.sh --override-
 릴리스 0.6.99까지의 에이전트는 비공개 네트워크를 쓰는 Container Apps 설치에서 시작하지 못합니다. 로그에
 `health_url must use https:// or loopback`이 보이면 `update-console-azure.sh --override-lifecycle-agent`로 이후
 릴리스로 한 번 업데이트하세요. 그다음부터는 에이전트가 스스로 업데이트합니다.
+
+Core가 올바르게 알리려면 에이전트의 계정을 알아야 합니다. 에이전트는 데이터베이스를 마이그레이션하기 전에 Core 앱의
+비밀값을 읽으며, Core는 모르는 계정이 읽으면 경고를 냅니다. 이전에 설치한 환경을 에이전트로만 업데이트하면 이 경고가
+계속 나옵니다. 새 릴리스 하나를 `update-console-azure.sh --override-lifecycle-agent`로 설치하면 계정이 기록됩니다.
+스크립트는 Core를 새 버전으로 바꿀 때 함께 기록하므로, 이미 그 릴리스를 쓰고 있으면 아무것도 바꾸지 않습니다. 최신
+릴리스로 새로 설치한 환경에는 이미 기록되어 있습니다.
 
 ### 릴리스 이미지의 서명 확인
 

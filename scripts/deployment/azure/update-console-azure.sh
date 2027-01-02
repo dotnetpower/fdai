@@ -3336,9 +3336,23 @@ _vault_reads_env=()
 # from the Activity Log which old role alerts come from the installation.
 _install_accounts_env=()
 note_installation_accounts() {
-  local settings core="" pair comp principal parts=() maintainers=()
+  local settings accounts core="" pair comp principal at parts=() maintainers=()
+  # The agent is found by its image, together with the other workloads.
+  for at in "${!T_COMP[@]}"; do
+    [[ "${T_COMP[$at]}" != lifecycle-agent ]] || APP_NAMES[lifecycle-agent]="${T_NAME[$at]}"
+  done
   settings="$(app_env_json core-control-plane)" || return 0
-  [[ "$(jq -r 'any(.[]; .name == "FDAI_INSTALLATION_ACCOUNTS" and (.value // "") != "")' <<<"${settings:-[]}" 2>/dev/null)" == "false" ]] || return 0
+  accounts="$(jq -r '"accounts=" + ([.[] | select(.name == "FDAI_INSTALLATION_ACCOUNTS") | .value // ""][0] // "")' <<<"${settings:-[]}" 2>/dev/null)" || return 0
+  [[ "$accounts" == accounts=* ]] || return 0
+  accounts="${accounts#accounts=}"
+  if [[ -n "$accounts" ]]; then
+    # An agent that came after the note is added to it. Nothing else in the note changes.
+    [[ "${accounts,,}" != *agent=* ]] || return 0
+    principal="$(app_identity_principal lifecycle-agent | sed -n 's/^principal=//p')" || principal=""
+    [[ "$principal" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ && "${accounts,,}" != *"${principal,,}"* ]] || return 0
+    _install_accounts_env=("FDAI_INSTALLATION_ACCOUNTS=${accounts},agent=${principal,,}")
+    return 0
+  fi
   for pair in core:core-control-plane console:console-v1 operator:operator-service agent:lifecycle-agent; do
     comp="${pair#*:}"
     principal="$(app_identity_principal "$comp" | sed -n 's/^principal=//p')" || principal=""
