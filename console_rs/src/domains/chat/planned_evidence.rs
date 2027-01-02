@@ -71,6 +71,8 @@ pub(super) struct PlannedEvidence {
     pub(super) sound_points: Vec<String>,
     /// The causes that were weighed, each with its verdict and the reason.
     pub(super) causes: Vec<Value>,
+    /// One lasting fact about the environment that the team could keep as a note, or null.
+    pub(super) lesson: Value,
     /// The screens that this console has, by the names and paths of its menu.
     pub(super) screens: String,
     /// The subscription or resource group that the records and the look into Azure hold.
@@ -173,7 +175,8 @@ async fn fetch_plan(
         access: AccessNeeds::default(),
         points: Vec::new(),
         sound_points: Vec::new(),
-        causes: Vec::new(),
+            causes: Vec::new(),
+            lesson: Value::Null,
         screens: String::new(),
         scope: chat_scope::AppliedScope::default(),
         asked_plan: v.get("plan").cloned(),
@@ -497,6 +500,13 @@ async fn plan_and_read_all(
     let firewall_order = protection.filter(|_| firewall_order);
     let personal = req.viewer.restriction().map(|(owner, _)| owner);
     planned.results.extend(operating_notes(&state.db, &planned.plan.lookups, &planned.results, personal).await);
+    let mut follows = false;
+    if planned.plan.intent == "answer" {
+        let names: Vec<String> = planned.plan.lookups.iter().flat_map(|lookup| lookup.names.iter().cloned()).collect();
+        let steps = procedures::of_question(state, &req.raw_prompt, &names).await;
+        follows = !steps.is_empty();
+        planned.results.extend(steps);
+    }
     for lookup in &planned.plan.lookups {
         match lookup.source.as_str() {
             "product" => {
@@ -558,7 +568,7 @@ async fn plan_and_read_all(
         planned.plan.live = false;
     } else if only_outside {
         planned.plan.live = false;
-    } else if is_unknown || firewall_order.is_none() && left_open && !no_resource || planned.plan.intent == "answer" && saved_queries::of_question(state, &req.raw_prompt).await.1 {
+    } else if is_unknown || firewall_order.is_none() && left_open && !no_resource || follows || planned.plan.intent == "answer" && saved_queries::of_question(state, &req.raw_prompt).await.1 {
         planned.plan.live = true;
     } else if firewall_order.is_none() && (left_open || may_lack_something(&planned.plan)) {
         planned.plan.live = records_lack_the_answer(state, auth, req, &turns, &mut planned).await.unwrap_or(left_open);
@@ -851,7 +861,8 @@ impl PlannedEvidence {
             access: AccessNeeds::default(),
             points: Vec::new(),
             sound_points: Vec::new(),
-        causes: Vec::new(),
+            causes: Vec::new(),
+            lesson: Value::Null,
             screens: String::new(),
             scope: chat_scope::AppliedScope::default(),
             asked_plan: None,
@@ -1201,6 +1212,7 @@ pub(super) fn source_label(source: &str) -> &'static str {
         "document" => "올린 문서",
         "attachment" => "첨부 문서",
         "note" => "저장된 운영 메모",
+        procedures::SOURCE => "팀 절차",
         "setting" => "관제 설정",
         "on_call" => "당번표",
         "own_identity" => "FDAI 관리 ID",
@@ -1238,6 +1250,8 @@ pub(super) fn source_label_en(source: &str) -> &'static str {
         "job" => "Regular jobs",
         "document" => "Uploaded documents",
         "attachment" => "Attached document",
+        "note" => "Saved notes",
+        procedures::SOURCE => "Team procedure",
         "setting" => "Monitoring settings",
         "on_call" => "On-call schedule",
         "own_identity" => "Identities of FDAI",
@@ -1259,6 +1273,9 @@ fn result_label(result: &LookupResult, english: bool) -> String {
     if let Some((server, _)) = result.what.split_once(": ").filter(|_| result.source == outside_tools::SOURCE) {
         return format!("{} {server}", if english { source_label_en(&result.source) } else { source_label(&result.source) });
     }
+    if result.source == procedures::SOURCE {
+        return format!("{} \"{}\"", if english { source_label_en(procedures::SOURCE) } else { source_label(procedures::SOURCE) }, result.what);
+    }
     match (result.agent, english) {
         ("", true) => source_label_en(&result.source).to_string(),
         ("", false) => source_label(&result.source).to_string(),
@@ -1274,7 +1291,7 @@ fn counted_label(result: &LookupResult, english: bool) -> String {
         (None, false) if result.before_records => format!("{label} 시작 전"),
         (None, true) if result.name_not_found => format!("{label}: name not found"),
         (None, false) if result.name_not_found => format!("{label} 이름 찾지 못함"),
-        _ if [status_overview::SOURCE, on_call_record::SOURCE].contains(&result.source.as_str()) => label,
+        _ if [status_overview::SOURCE, on_call_record::SOURCE, procedures::SOURCE].contains(&result.source.as_str()) => label,
         // The records of a cost are services, so their number is no amount.
         (Some(total), true) if result.source == "cost" => format!("{label}: {total} services"),
         (Some(total), false) if result.source == "cost" => format!("{label}: 서비스 {total}개"),
@@ -1299,6 +1316,7 @@ fn source_screen(source: &str) -> (&'static str, &'static str) {
         "agent" => ("agents", "/agents"),
         "job" => ("scheduler-runs", "/operations/scheduler-runs"),
         "note" => ("settings-memory", "/settings/memory"),
+        procedures::SOURCE => ("chat", "/chat?view=procedures"),
         "setting" => ("rules", "/governance/rules?tab=watch"),
         "own_identity" => ("settings-iam", "/settings/iam?tab=identities"),
         "on_call" => ("alert-quality", "/operations/alert-quality?list=oncall"),
@@ -1555,7 +1573,8 @@ mod tests {
             access: AccessNeeds::default(),
             points: Vec::new(),
             sound_points: Vec::new(),
-        causes: Vec::new(),
+            causes: Vec::new(),
+            lesson: Value::Null,
             screens: String::new(),
             scope: chat_scope::AppliedScope::default(),
             asked_plan: None,

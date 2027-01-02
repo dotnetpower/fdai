@@ -464,9 +464,11 @@ jobs:
           export CARGO_BUILD_JOBS="$(nproc 2>/dev/null || echo 4)"
           log="${RUNNER_TEMP}/postgres-integration.log"
           # Every ignored library test needs PostgreSQL, so a new one runs here without a list to keep.
+          # Two tests ask a public website. An outage there must not stop a merge, so public-website-tests.yml runs them daily.
           # One Cargo call builds each shared crate once; separate calls built many of them twice.
           packages=(fdai-core-control-plane fdai-console-v1 fdai-http-runtime fdai-isolated-executor fdai-operator-service)
-          cargo test --locked --no-fail-fast "${packages[@]/#/--package=}" --lib -- --ignored 2>&1 | tee "$log"
+          cargo test --locked --no-fail-fast "${packages[@]/#/--package=}" --lib -- --ignored \
+            --skip public_repositories_can_be_read --skip the_documentation_of_microsoft_becomes_lines 2>&1 | tee "$log"
           for package in "${packages[@]}"; do
             awk -v package="$package" '
               / Running unittests / { current = index($0, "/" package "/") || index($0, "/" crate "-") }

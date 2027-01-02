@@ -27,7 +27,7 @@ const READER: &str = "acdd72a7-3385-48ef-bd42-f606fba81ae7";
 pub(super) const ACTION: &str = "give_own_right_back";
 
 /// ID and name of the roles that the Console can give, and what does not work without them.
-const ROLES: [(&str, &str, &str, &str); 19] = [
+const ROLES: [(&str, &str, &str, &str); 20] = [
     (READER, "Reader", "리소스를 읽지 못합니다.", "FDAI cannot read the resources there."),
     ("43d0d8ad-25c7-4714-9337-8ba259a9fe05", "Monitoring Reader", "지표와 알림을 읽지 못합니다.", "FDAI cannot read metrics and alerts there."),
     ("39bc4728-0917-49c7-9d2c-d95423bc2eb4", "Security Reader", "Defender for Cloud의 결과를 읽지 못합니다.", "FDAI cannot read the findings of Defender for Cloud there."),
@@ -47,6 +47,7 @@ const ROLES: [(&str, &str, &str, &str); 19] = [
     ("4abbcc35-e782-43d8-92c5-2d3f1bd2253f", "Azure Kubernetes Service Cluster User Role", "클러스터 안쪽을 읽지 못합니다.", "FDAI cannot read inside the cluster."),
     ("7f6c6a51-bcf8-42ba-9220-52d62157d7db", "Azure Kubernetes Service RBAC Reader", "클러스터 안쪽을 읽지 못합니다.", "FDAI cannot read inside the cluster."),
     ("21090545-7ca7-4776-b22c-e363652d74d2", "Key Vault Reader", "비밀과 인증서의 만료일을 읽지 못합니다.", "FDAI cannot read when secrets and certificates expire."),
+    ("b0d8363b-8ddd-447d-831f-62ca05bff136", "Monitoring Data Reader", "Prometheus 메트릭을 읽지 못합니다.", "FDAI cannot read Prometheus metrics."),
 ];
 
 /// A role of one identity at one place. An inherited role counts for each subscription that it reaches.

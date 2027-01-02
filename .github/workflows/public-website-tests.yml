@@ -1,0 +1,49 @@
+name: public-website-tests
+
+# Two tests read public websites: one repository of each code service, and the documentation of Microsoft.
+# An outage there must not stop a merge, so CI leaves them out and this workflow runs them every day on main.
+# A run that stays red after three attempts means that a service changed or that FDAI can no longer read it.
+on:
+  schedule:
+    - cron: "41 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-website-tests
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Read the public websites
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the tests
+        run: cargo test --locked -p fdai-console-v1 --lib --no-run
+
+      - name: Run the tests, up to three times
+        run: |
+          set -euo pipefail
+          log="${RUNNER_TEMP}/public-websites.log"
+          for attempt in 1 2 3; do
+            if cargo test --locked -p fdai-console-v1 --lib -- --ignored \
+              public_repositories_can_be_read the_documentation_of_microsoft_becomes_lines 2>&1 | tee "$log"; then
+              # A renamed test would pass by not running at all.
+              grep -Eq '^test result: ok\. 2 passed' "$log" && exit 0
+              echo "::error::Both tests have to run. Was one renamed?"
+              exit 1
+            fi
+            echo "::warning::Attempt ${attempt} failed."
+            [ "$attempt" = 3 ] || sleep 120
+          done
+          echo "::error::The public websites could not be read in three attempts."
+          exit 1

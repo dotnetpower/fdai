@@ -322,11 +322,7 @@ pub fn build_evidence_plan_prompts(
             .chars()
             .filter(|c| !c.is_control() || *c == '\n')
             .collect();
-        chars[chars.len().saturating_sub(cap)..]
-            .iter()
-            .collect::<String>()
-            .replace('<', "(")
-            .replace('>', ")")
+        super::azure_reads::without_tags(&chars[chars.len().saturating_sub(cap)..].iter().collect::<String>())
     };
     let history = clean(history.trim(), 6000);
     let history = if history.is_empty() {

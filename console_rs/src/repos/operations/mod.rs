@@ -80,7 +80,7 @@ mod alert_accounts;
 mod alert_works;
 pub(crate) use alert_works::{fetch_alert_works, open_works, OpenWorks};
 mod inbox;
-pub(crate) use inbox::{after_change_rows, check_rows, inbox_of, mark_read, read_inbox, read_reading, Inbox, Mark};
+pub(crate) use inbox::{access_row, connection_row, after_change_rows, check_rows, inbox_of, mark_read, read_inbox, read_reading, AccessNews, Inbox, Mark, Row as InboxRow};
 mod alert_mute_effect;
 pub(crate) use alert_mute_effect::{fetch_alert_mute_effect, hide_alert_suggestion};
 mod alert_mutes;

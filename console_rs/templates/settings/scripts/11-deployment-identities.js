@@ -515,7 +515,7 @@
     if (!asked || kit?.state().data?.missing === undefined) return;
     const key = asked;
     asked = "";
-    const row = kit.missing().find((r) => r.key === key);
+    const row = [...kit.missing(), ...(kit.state().data.removable || [])].find((r) => r.key === key);
     if (row) kit.openRow(row, byId("slIamIdMissingCard"));
     else window.fdaiToast?.(t("이 권한은 이미 주었거나 목록에서 빠졌습니다.", "This permission was given already or is no longer on the list."));
   }

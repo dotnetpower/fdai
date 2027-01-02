@@ -5,6 +5,7 @@
 //! Everybody who sees the incident may read it. A study only reads, and it never closes or changes an incident.
 
 use super::*;
+use crate::repos::chat::procedures::{self, Procedure};
 use crate::repos::overview::{CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_STATE_SQL};
 use fdai_adapter_postgres::pg_quote_literal;
 use serde::{Deserialize, Serialize};
@@ -47,6 +48,7 @@ pub(crate) struct Study {
     pub(crate) title: String,
     pub(crate) resource: String,
     pub(crate) opened_at: String,
+    pub(crate) severity: String,
     pub(crate) lang: String,
     /// `queued`, `running`, `succeeded` or `failed`.
     pub(crate) status: String,
@@ -59,6 +61,10 @@ pub(crate) struct Study {
     pub(crate) answer: String,
     /// The causes that were weighed, each with its verdict and the reason.
     pub(crate) causes: Vec<Value>,
+    /// The names of the team procedures that it followed.
+    pub(crate) procedures: Vec<String>,
+    /// What the team could keep as a note, or null.
+    pub(crate) lesson: Value,
 }
 
 impl Study {
@@ -79,13 +85,14 @@ impl Study {
         self.started_at = now;
     }
 
-    pub(crate) fn end(&mut self, answer: Result<(String, Vec<Value>), &str>, now: i64) {
+    pub(crate) fn end(&mut self, answer: Result<(String, Vec<Value>, Value), &str>, now: i64) {
         self.ended_at = now;
         match answer {
-            Ok((answer, causes)) => {
+            Ok((answer, causes, lesson)) => {
                 self.status = String::from("succeeded");
                 self.answer = answer.chars().take(MAX_ANSWER_CHARS).collect();
                 self.causes = causes;
+                self.lesson = lesson;
             }
             Err(reason) => {
                 self.status = String::from("failed");
@@ -112,14 +119,22 @@ fn incident_sql(condition: &str) -> String {
     format!(
         "SELECT correlation_id, COALESCE(canonical_incident_number, ''), left(COALESCE(history->0->'entry'->>'title', ''), 200), \
            regexp_replace(COALESCE(NULLIF(history->0->'entry'->>'target_ref', ''), NULLIF(history->0->'entry'->>'resource_id', ''), history->0->'entry'->>'resource_ref', ''), '^.*/', ''), \
-           COALESCE(canonical_opened_at, '') \
+           COALESCE(canonical_opened_at, ''), lower(COALESCE(projected_severity, '')) \
          FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL} AND {condition}"
     )
 }
 
 fn study_of(row: &[Option<String>]) -> Study {
     let text = |at| cell_str(row, at);
-    Study { incident: text(0), number: text(1), title: text(2), resource: text(3), opened_at: text(4), ..Study::default() }
+    Study { incident: text(0), number: text(1), title: text(2), resource: text(3), opened_at: text(4), severity: text(5), ..Study::default() }
+}
+
+/// The incidents that opened within `days`, the newest first, with the columns of a study.
+pub(crate) fn past_sql(days: u32, most: usize) -> String {
+    incident_sql(&format!(
+        "CASE WHEN canonical_opened_at ~ '^\\d{{4}}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d' THEN (left(canonical_opened_at, 19) || 'Z')::timestamptz >= now() - interval '{days} days' ELSE false END \
+         ORDER BY canonical_opened_at DESC LIMIT {most}"
+    ))
 }
 
 /// One incident as a study that has not begun.
@@ -163,6 +178,11 @@ pub(crate) fn begun_today(studies: &[Study], now: i64) -> u64 {
     studies.iter().filter(|study| !study.by_person && now - study.started_at < 86_400).map(|study| u64::from(study.tries)).sum()
 }
 
+/// A serious incident is always worth a look, a smaller one when the team wrote down how to work it.
+fn is_wanted(study: &Study, procedures: &[Procedure]) -> bool {
+    matches!(study.severity.as_str(), "critical" | "high") || procedures.iter().any(|one| one.begins_for(&study.title, &study.resource, &study.severity))
+}
+
 /// What a person asked for, then the new serious incidents as far as the limit of the day allows.
 pub(crate) async fn due(db: &DbHandle, now: i64) -> Result<Vec<Study>, String> {
     let (settings, studies) = tokio::try_join!(settings(db), listed(db, now))?;
@@ -175,13 +195,15 @@ pub(crate) async fn due(db: &DbHandle, now: i64) -> Result<Vec<Study>, String> {
         !study.by_person && study.status == "failed" && study.tries < MOST_TRIES && now - study.asked_at < 3_600
     });
     let mut new: Vec<Study> = again.cloned().collect();
+    let procedures: Vec<Procedure> = procedures::listed(db).await?.into_iter().filter(|one| one.on && one.incidents).collect();
     let found = db
         .query_single_readonly(&incident_sql(&format!(
-            "lower(projected_severity) IN ('critical', 'high') AND {INCIDENT_STATE_SQL} NOT IN ('resolved', 'closed') \
+            "lower(projected_severity) IN ('critical', 'high'{}) AND {INCIDENT_STATE_SQL} NOT IN ('resolved', 'closed') \
              AND CASE WHEN canonical_opened_at ~ '^\\d{{4}}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d' \
                THEN (left(canonical_opened_at, 19) || 'Z')::timestamptz BETWEEN now() - interval '{NEW_FOR}' AND now() - interval '1 minute' ELSE false END \
              AND NOT EXISTS (SELECT 1 FROM state_kv known WHERE known.key = '{KEY}' || correlation_id) \
-             ORDER BY CASE lower(projected_severity) WHEN 'critical' THEN 0 ELSE 1 END, last_seq DESC LIMIT 20"
+             ORDER BY CASE lower(projected_severity) WHEN 'critical' THEN 0 WHEN 'high' THEN 1 ELSE 2 END, last_seq DESC LIMIT 50",
+            if procedures.is_empty() { "" } else { ", 'medium', 'low'" }
         )))
         .await?;
     let soon: std::collections::BTreeSet<String> = db
@@ -192,7 +214,7 @@ pub(crate) async fn due(db: &DbHandle, now: i64) -> Result<Vec<Study>, String> {
         .map(|row| cell_str(row, 0))
         .collect();
     let mut seen = soon;
-    new.extend(found.rows.iter().map(|row| study_of(row)).filter(|study| is_incident(&study.incident) && !study.resource.is_empty() && seen.insert(study.resource.clone())).map(|study| {
+    new.extend(found.rows.iter().map(|row| study_of(row)).filter(|study| is_wanted(study, &procedures)).filter(|study| is_incident(&study.incident) && !study.resource.is_empty() && seen.insert(study.resource.clone())).map(|study| {
         Study { lang: settings.lang.clone(), asked_at: now, status: String::from("queued"), ..study }
     }));
     due.extend(new.into_iter().take(usize::try_from(left).unwrap_or(0)));

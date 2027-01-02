@@ -526,8 +526,11 @@
       // A single failure among many runs must not round up to 100%.
       const rate = Math.floor((seen.ok / all) * 1000) / 10;
       const since = Date.now() - Date.parse(seen.since) > 28 * 86400000 ? opsTx("최근 30일", "Last 30 days") : opsTx(`${taskNumber(Math.max(1, Math.ceil((Date.now() - Date.parse(seen.since)) / 86400000)))}일간`, `Last ${Math.max(1, Math.ceil((Date.now() - Date.parse(seen.since)) / 86400000))} d`);
+      const counts = opsTx(`${since} ${taskNumber(all)}회 중 실패 ${taskNumber(seen.failed)}회, 일부 완료 ${taskNumber(seen.partial)}회`, `${since}: ${taskNumber(all)} runs, ${taskNumber(seen.failed)} failed, ${taskNumber(seen.partial)} partly done`);
+      // A run that did most of its work is not a failure, so "0%" would say something wrong here.
+      const onlyPartly = seen.ok === 0 && seen.failed === 0;
       return [
-        [opsTx("성공률", "Success rate"), opsTx(`${rate}% (${since} ${taskNumber(all)}회 중 실패 ${taskNumber(seen.failed)}회, 일부 완료 ${taskNumber(seen.partial)}회)`, `${rate}% (${since}: ${taskNumber(all)} runs, ${taskNumber(seen.failed)} failed, ${taskNumber(seen.partial)} partly done)`)],
+        onlyPartly ? [opsTx("실행 결과", "Results"), counts] : [opsTx("성공률", "Success rate"), `${rate}% (${counts})`],
         [opsTx("마지막 실패", "Last failure"), seen.last_failure ? taskWhen(taskMs(seen.last_failure)) : opsTx("없음", "None")],
       ];
     }

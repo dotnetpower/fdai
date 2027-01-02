@@ -69,6 +69,8 @@ pub(super) struct ObservedRoleAssignment {
     pub scope: String,
     /// Name of the assignment in Azure.
     pub name: String,
+    /// When Azure says that it was given. Empty when that was not read.
+    pub created_on: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -337,7 +339,8 @@ pub(super) async fn fetch_live_rbac_snapshot(state: &AppState) -> LiveRbacSnapsh
                  NULLIF(trim(properties->'properties'->'properties'->'fdaiObservedSettings'->>'role_name'), ''), ''), \
         COALESCE(NULLIF(trim(properties->'properties'->'properties'->>'scope'), ''), \
                  NULLIF(trim(properties->'properties'->>'scope'), ''), ''), \
-        lower(COALESCE(properties->>'name', '')) \
+        lower(COALESCE(properties->>'name', '')), \
+        COALESCE(properties->'properties'->'properties'->>'createdOn', properties->'properties'->>'createdOn', '') \
         FROM ontology_resource \
         WHERE object_type = 'Resource' AND properties->>'type' = 'authorization.role-assignment' \
           AND lower(COALESCE(NULLIF(trim(properties->'properties'->'properties'->>'principalId'), ''), \
@@ -452,6 +455,7 @@ pub(super) async fn fetch_live_rbac_snapshot(state: &AppState) -> LiveRbacSnapsh
             role_name,
             scope,
             name,
+            created_on: cell(&row, 6),
         });
     }
 

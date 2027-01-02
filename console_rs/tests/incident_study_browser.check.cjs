@@ -29,6 +29,7 @@ async function check(browser, origin, known, [lang, theme, width]) {
     causes: [{ cause: ko ? "디스크 가득 참" : "Full disk", verdict: "yes", because: ko ? "OS 디스크 사용률이 11:58에 100%였습니다." : "The OS disk reached 100% at 11:58." },
       { cause: ko ? "Azure 호스트 장애" : "Fault of the Azure host", verdict: "no", because: ko ? "같은 호스트의 다른 VM은 정상이었습니다." : "Other VMs of the host were fine." },
       { cause: ko ? "배포" : "A release", verdict: "unknown", because: ko ? "배포 기록을 읽지 못했습니다." : "The release record could not be read." }],
+    procedures: ["Disk 01"], lesson: { text: ko ? "vm-shop의 로그는 log-b에 있습니다." : "The logs of vm-shop are in log-b.", target: "vm-shop" },
   };
   const { answer, ...listed } = done;
   const studies = { on: true, per_day: 10, begun_today: 2, recovery: { days: 30, helped: { count: 3, seconds: 720 }, others: { count: 9, seconds: 4500 } }, cause_kinds: [{ kind: "capacity", count: 2 }, { kind: "change", count: 1 }], items: [listed, { incident: "corr-2", status: "failed", reason: "time_limit", by_person: true, causes: [], answer: "", summary: "", ended_ms: Date.parse("2027-01-01T02:11:00Z") }] };
@@ -66,6 +67,8 @@ async function check(browser, origin, known, [lang, theme, width]) {
     await page.keyboard.press("Escape");
     await page.waitForTimeout(400);
   }
+  assert.match(await box.locator(".rca-sec-head").innerText(), ko ? /팀 절차 Disk 01/ : /Team procedure Disk 01/);
+  assert.equal(await box.locator(".rca-lesson textarea").inputValue(), done.lesson.text);
   await box.locator("details summary").click();
   await box.locator(".chat-md strong").first().waitFor({ timeout: 8000 });
   if (PICTURES) await page.screenshot({ path: path.join(PICTURES, `study-${lang}-${theme}-${width}.png`) });

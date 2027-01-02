@@ -1117,6 +1117,35 @@ const SCENARIOS = {
       await page.context().close();
     })));
   },
+
+  async "a known service asks only for its place and a token"(browser, origin) {
+    for (const look of [{ lang: "ko", width: 1440 }, { lang: "en", width: 390 }]) {
+      const page = await open(browser, origin, `/settings/integrations?lang=${look.lang}`, {
+        "/api/v1/settings/mcp-connections": { connections: [], may_change: true, most: 10 },
+        "POST /api/v1/settings/mcp-connections": 500,
+      }, { viewport: { width: look.width, height: 1000 }, locale: look.lang === "ko" ? "ko-KR" : "en-US" });
+      await page.locator('[role="tab"][data-int-tab="tools"]').click();
+      const tile = (name) => page.locator(".sl-mcp-add .sl-msgr-tab", { hasText: name });
+      await tile("Datadog").click();
+      assert.equal(await page.locator("#slMcp-new-address").inputValue(), "https://mcp.datadoghq.com/v1/mcp");
+      await page.locator("#slMcp-new-place").selectOption({ label: "AP1" });
+      assert.equal(await page.locator("#slMcp-new-address").inputValue(), "https://mcp.ap1.datadoghq.com/v1/mcp");
+      if (process.env.PICTURES) await page.screenshot({ path: path.join(process.env.PICTURES, `tool-kit-${look.lang}.png`), fullPage: true });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+      if (look.lang === "en") assert.doesNotMatch(await page.locator(".sl-mcp-form").innerText(), /[가-힣]/);
+      await page.locator(".sl-mcp-form button", { hasText: look.lang === "ko" ? "취소" : "Cancel" }).click();
+      await tile("Dynatrace").click();
+      // The whole address is pasted as often as the name.
+      await page.locator("#slMcp-new-place").fill("https://abc12345.apps.dynatrace.com/ui");
+      assert.match(await page.locator("#slMcp-new-address").inputValue(), /^https:\/\/abc12345\.apps\.dynatrace\.com\/platform-reserved\/mcp-gateway\//);
+      await page.locator("#slMcp-new-token").fill("made-up");
+      await Promise.all([page.waitForRequest((r) => r.method() === "POST"), page.locator(".sl-mcp-form .cs-btn-accent").first().click()]);
+      assert.match(page.changes[0].sent.address, /abc12345\.apps\.dynatrace\.com/);
+      assert.equal(page.changes[0].sent.name, "Dynatrace");
+      assert.deepEqual(page.errors, []);
+      await page.context().close();
+    }
+  },
 };
 
 (async () => {

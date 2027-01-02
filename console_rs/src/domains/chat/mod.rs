@@ -179,6 +179,7 @@ use part5_executed_query_buckets::{
 mod ledger_census_context;
 mod regular_checks;
 mod saved_queries;
+mod procedures;
 mod usage;
 mod after_change;
 mod incident_studies;
@@ -197,6 +198,7 @@ mod revision_orders;
 mod rule_orders;
 mod waf_orders;
 mod ratings;
+mod az_commands;
 mod turn_record;
 mod planned_surfaces;
 use planned_evidence::{

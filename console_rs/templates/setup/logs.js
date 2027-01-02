@@ -618,6 +618,7 @@
   box.addEventListener("change", event => {
     if ("amount" in event.target.dataset || "people" in event.target.dataset) return;
     if (event.target.dataset.policy) { kit.set({ policy: event.target.dataset.policy, checked: event.target.checked }); return; }
+    if ("hours" in event.target.dataset) { kit.set({ hours: Number(event.target.value) }); return; }
     const { group, pick } = event.target.dataset;
     if ("storage" in event.target.dataset) { dropStorage = event.target.checked; return; }
     if ("all" in event.target.dataset) {

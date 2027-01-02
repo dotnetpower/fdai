@@ -126,6 +126,9 @@
     const o = opts || {};
     const isEn = !!(window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn());
     const t = (ko, en) => (isEn ? en : ko);
+    // What was settled before is not asked again.
+    const lesson = surface.kind === "lesson" ? window.fdaiLesson?.(surface.payload) : null;
+    if (surface.kind === "lesson" && !lesson) return null;
     const title = isEn ? (surface.title_en || surface.title_ko || surface.kind) : (surface.title_ko || surface.title_en || surface.kind);
     const subtitle = isEn ? (surface.subtitle_en || surface.subtitle_ko || "") : (surface.subtitle_ko || surface.subtitle_en || "");
     const payload = surface.payload && typeof surface.payload === "object" ? surface.payload : {};
@@ -706,8 +709,12 @@
       appendMetricLines(bodyWrap, payload, title, t);
     } else if (surface.kind === "connection_path") {
       appendConnectionPath(bodyWrap, payload, t);
+    } else if (surface.kind === "call_map") {
+      appendCallMap(bodyWrap, payload, t);
     } else if (surface.kind === "cause_candidates") {
       appendCauses(bodyWrap, payload, t);
+    } else if (surface.kind === "lesson") {
+      bodyWrap.append(lesson);
     } else if (surface.kind === "bitemporal_timeline") {
       appendChangeTimeline(bodyWrap, payload, t);
     } else if (surface.kind === "pantheon_tradeoff_matrix") {
@@ -833,6 +840,77 @@
     const last = end(payload.to, t("도착", "To"));
     if (isCut) last.classList.add("is-after");
     bodyWrap.append(el("ol", { className: "ed-way" }, [end(payload.from, t("출발", "From")), ...steps, last]));
+  }
+
+  const CALL_BOX = { w: 168, h: 36, gapX: 88, gapY: 20 };
+
+  /** Each part in the column behind the parts that call it. Of calls that go round, the rarest one runs backwards. */
+  function placeParts(calls) {
+    const names = [...new Set(calls.flatMap((c) => [c.from, c.to]))];
+    const ahead = [];
+    const reaches = (from, to) => from === to || ahead.some((c) => c.from === from && reaches(c.to, to));
+    [...calls].sort((a, b) => b.n - a.n).forEach((c) => { if (!reaches(c.to, c.from)) ahead.push(c); });
+    const column = new Map(names.map((name) => [name, 0]));
+    names.forEach(() => ahead.forEach((c) => column.set(c.to, Math.max(column.get(c.to), column.get(c.from) + 1))));
+    const filled = [];
+    const places = new Map(names.map((name) => {
+      const x = column.get(name);
+      const y = filled[x] || 0;
+      filled[x] = y + 1;
+      return [name, { x, y }];
+    }));
+    const tallest = Math.max(...filled.map((n) => n || 0));
+    places.forEach((place) => { place.top = (place.y + (tallest - filled[place.x]) / 2) * (CALL_BOX.h + CALL_BOX.gapY) + 8; place.left = place.x * (CALL_BOX.w + CALL_BOX.gapX) + 2; });
+    return { places, width: filled.length * (CALL_BOX.w + CALL_BOX.gapX) - CALL_BOX.gapX + 4, height: tallest * (CALL_BOX.h + CALL_BOX.gapY) - CALL_BOX.gapY + 16 };
+  }
+
+  /** Who calls whom as a drawing, and every call with its numbers below it. Trouble is told by a word and by the line. */
+  function appendCallMap(bodyWrap, payload, t) {
+    const calls = Array.isArray(payload.calls) ? payload.calls : [];
+    const words = { failing: t("실패", "Failing"), slow: t("느림", "Slow"), fine: t("정상", "Fine") };
+    const count = (n) => Number(n || 0).toLocaleString("en-US");
+    const took = (ms) => (ms >= 1000 ? t(`${(ms / 1000).toFixed(1)}초`, `${(ms / 1000).toFixed(1)} s`) : `${Math.round(ms)} ms`);
+    const share = (c) => { const part = c.n > 0 ? (c.failed / c.n) * 100 : 0; return `${part > 0 && part < 0.1 ? "<0.1" : part.toFixed(part < 10 && part > 0 ? 1 : 0)}%`; };
+    const svg = (name, attributes, text) => {
+      const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+      Object.entries(attributes).forEach(([key, value]) => node.setAttribute(key, String(value)));
+      if (text !== undefined) node.textContent = text;
+      return node;
+    };
+    const short = (name) => (name.length > 22 ? `${name.slice(0, 13)}…${name.slice(-8)}` : name);
+    const { places, width, height } = placeParts(calls);
+    const drawing = svg("svg", { class: "ed-calls-map", viewBox: `0 0 ${width} ${height}`, width, height, role: "img", "aria-label": t(`서비스 ${places.size}개 사이의 호출 ${calls.length}개. 값은 아래 목록에 있습니다.`, `${calls.length} calls between ${places.size} parts. The values are in the list below.`) });
+    // A little smaller is still readable. Beyond that the frame scrolls.
+    drawing.style.minWidth = `${Math.round(Math.min(width, width * 0.8))}px`;
+    const labels = [];
+    [...calls].reverse().forEach((c) => {
+      const [a, b] = [places.get(c.from), places.get(c.to)];
+      const mid = CALL_BOX.h / 2;
+      const [x1, y1, x2, y2] = [a.left + CALL_BOX.w, a.top + mid, b.left, b.top + mid];
+      const bend = x2 > x1 ? (x2 - x1) / 2 : 60;
+      const line = svg("path", { class: `ed-calls-line is-${c.is}`, d: `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`, "stroke-width": Math.min(4, 1.25 + Math.log10(1 + c.n) / 2).toFixed(2) });
+      line.append(svg("title", {}, `${c.from} → ${c.to}`));
+      drawing.append(line);
+      if (c.is !== "fine") labels.push(svg("text", { class: "ed-calls-label", x: (x1 + x2) / 2, y: (y1 + y2) / 2 - 6, "text-anchor": "middle" }, c.is === "failing" ? t(`${share(c)} 실패`, `${share(c)} failed`) : took(c.p95)));
+    });
+    places.forEach((place, name) => {
+      const into = calls.filter((c) => c.to === name);
+      const is = into.some((c) => c.is === "failing") ? "failing" : into.some((c) => c.is === "slow") ? "slow" : "fine";
+      const label = svg("text", { class: "ed-calls-name", x: place.left + CALL_BOX.w / 2, y: place.top + CALL_BOX.h / 2, "text-anchor": "middle", "dominant-baseline": "central", "data-i18n-skip": "" }, short(name));
+      label.append(svg("title", {}, name));
+      drawing.append(svg("rect", { class: `ed-calls-box is-${is}`, x: place.left, y: place.top, width: CALL_BOX.w, height: CALL_BOX.h, rx: 6 }), label);
+    });
+    drawing.append(...labels);
+    const frame = el("div", { className: "ed-calls-frame", tabindex: "0", role: "group", "aria-label": t("서비스 호출 지도", "Service calls") }, [drawing]);
+    const rows = calls.map((c) => el("li", { className: `ed-call is-${c.is}` }, [
+      el("span", { className: "ed-call-who", "data-i18n-skip": "" }, [el("strong", {}, c.from), " → ", el("strong", {}, c.to), el("small", {}, c.kind)]),
+      el("span", { className: "ed-call-facts" }, [
+        t(`${count(c.n)}건`, `${count(c.n)} calls`), t(`실패 ${share(c)}`, `${share(c)} failed`),
+        t(`95%가 ${took(c.p95)} 안에 끝남`, `95% within ${took(c.p95)}`) + (c.before === null || c.before === undefined ? "" : t(` (이전 ${took(c.before)})`, ` (before ${took(c.before)})`)),
+      ].join(" · ")),
+      el("span", { className: "ed-way-word" }, words[c.is] || words.fine),
+    ]));
+    bodyWrap.append(frame, el("ul", { className: "ed-calls" }, rows));
   }
 
   /** Each weighed cause with its verdict in words and with a sign, and the reason below it. */

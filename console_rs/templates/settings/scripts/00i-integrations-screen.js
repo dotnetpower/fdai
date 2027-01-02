@@ -278,7 +278,7 @@
   const setText = (id, value) => { const node = byId(id); if (node) node.textContent = value; };
   const badge = (b) => page().badge(b.text, b.tone);
   // Drawings of the panel template: the marks of the messengers and one plain picture for every other connection.
-  const ICONS = { teams: "teams", slack: "slack", telegram: "telegram", email: "mail", "email-advisory": "mail", webhook: "webhook", webhooks: "webhook", "azure-alerts": "intake", "document-ocr": "ocr", "easm-byok": "easm", mcp: "mcp", code: "code", book: "book" };
+  const ICONS = { teams: "teams", slack: "slack", telegram: "telegram", email: "mail", "email-advisory": "mail", webhook: "webhook", webhooks: "webhook", "azure-alerts": "intake", "document-ocr": "ocr", "easm-byok": "easm", mcp: "mcp", code: "code", book: "book", pulse: "pulse" };
   function icon(kind) {
     const name = ICONS[low(kind)];
     if (!name) return null;

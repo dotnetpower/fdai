@@ -35,6 +35,15 @@ const CAUSES = {
     { cause: "psql-orders", verdict: "no", because: "CPU 12%, 30 of 400 connections." }, { cause: "DNS", verdict: "unknown", because: "-" }] },
 };
 
+const call = (from, to, kind, is, n, failed, p95, before) => ({ from, to, kind, is, n, failed, p95, before });
+const CALLS = {
+  schema_version: "fdai-ag-ui-v1", surface_id: "calls-0", kind: "call_map", title_ko: "서비스 호출 지도: 실패하는 호출 2개, 느린 호출 1개", title_en: "Service calls: Failing calls: 2, slow: 1",
+  subtitle_ko: "최근 3시간을 그 전 3시간과 비교", subtitle_en: "The last 3 hours beside the 3 hours before",
+  payload: { calls: [
+    call("orders", "psql-orders", "SQL", "failing", 1200, 240, 812, 11), call("web", "orders", "HTTP", "failing", 1200, 240, 900, 64), call("web", "search-with-a-very-long-name-that-must-wrap.internal.example.com", "HTTP", "slow", 80, 0, 2400, null),
+    call("web", "cache:6379", "Redis", "fine", 54000, 2, 3, 3), call("orders", "orders", "HTTP", "fine", 10, 0, 5, 5), call("batch", "psql-orders", "SQL", "fine", 12, 0, 40, 41), call("psql-orders", "web", "HTTP", "fine", 1, 0, 4, null)] },
+};
+
 async function check(browser, [lang, theme, width]) {
   const page = await browser.newPage({ viewport: { width, height: 800 }, deviceScaleFactor: 2 });
   const errors = [];
@@ -62,6 +71,15 @@ async function check(browser, [lang, theme, width]) {
   const verdicts = await page.locator(".ed-cause .ed-way-word").allTextContents();
   assert.deepEqual(verdicts, lang === "ko" ? ["맞음", "아님", "모름"] : ["Confirmed", "Ruled out", "Not known"]);
   assert.ok(await page.evaluate(() => [...document.querySelectorAll(".ed-cause")].every((row) => row.scrollWidth <= row.clientWidth)), "no cause is cut off");
+  await page.evaluate((surface) => document.getElementById("inner").append(window.fdaiAgUiRenderer.renderDock([surface])), CALLS);
+  assert.deepEqual(await page.locator(".ed-call .ed-way-word").allTextContents(), lang === "ko" ? ["실패", "실패", "느림", "정상", "정상", "정상", "정상"] : ["Failing", "Failing", "Slow", "Fine", "Fine", "Fine", "Fine"]);
+  assert.match(await page.locator(".ed-call").first().textContent(), lang === "ko" ? /orders → psql-orders.*1,200건 · 실패 20% · 95%가 812 ms 안에 끝남 \(이전 11 ms\)/ : /orders → psql-orders.*1,200 calls · 20% failed · 95% within 812 ms \(before 11 ms\)/);
+  assert.equal(await page.locator(".ed-calls-box").count(), 6, "each part is drawn once, also when calls go round");
+  const boxes = await page.evaluate(() => [...document.querySelectorAll(".ed-calls-box")].map((box) => { const b = box.getBBox(); return [b.x, b.y, b.width, b.height]; }));
+  assert.ok(boxes.every((a, i) => boxes.every((b, j) => i === j || a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1])), "no part covers another");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll(".ed-call")].every((row) => row.scrollWidth <= row.clientWidth)), "no call is cut off");
+  if (lang === "en") assert.doesNotMatch(await page.locator(".ed-calls-frame, .ed-calls").allTextContents().then((all) => all.join("")), /[가-힣]/);
+  if (PICTURES) await page.locator(".ed-agui-card").last().screenshot({ path: path.join(PICTURES, `calls-${lang}-${theme}-${width}.png`) });
   if (PICTURES) await page.screenshot({ path: path.join(PICTURES, `way-${lang}-${theme}-${width}.png`) });
   assert.deepEqual(errors, []);
   await page.close();

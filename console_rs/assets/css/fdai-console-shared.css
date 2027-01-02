@@ -10732,6 +10732,12 @@ details[open] > summary > .ed-chev {
 .ed-order .ed-proposal-actions { margin-left: auto; }
 
 /* What could not be read without a role. */
+/* Remarks on the Azure CLI commands of a code block. */
+.ed-cmd-notes { display: grid; gap: 6px; margin: 0; padding: 10px 14px; border-top: 1px solid var(--ed-line); list-style: none; }
+.ed-cmd-notes[hidden] { display: none; }
+.ed-cmd-notes > li { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.ed-cmd-notes > li > strong { flex: none; font-weight: 600; color: var(--ed-ink-2); }
+.ed-cmd-notes > li.is-wrong > strong { color: var(--sig-sec-text); }
 .ed-right-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .ed-right { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding-top: 8px; border-top: 1px solid var(--ed-line); }
 .ed-right-words { display: grid; flex: 1 1 220px; gap: 2px; min-width: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
@@ -13246,6 +13252,28 @@ html[data-chat-visuals="off"] [data-agui-surface] {
 .ed-way-text > strong { color: var(--ed-ink); font-weight: 600; }
 .ed-way-word { color: var(--ed-ink-2); white-space: nowrap; }
 .ed-way-step.is-blocked .ed-way-word { color: var(--ed-ink); font-weight: 600; }
+.ed-calls-frame { overflow-x: auto; margin-bottom: 8px; }
+.ed-calls-map { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.ed-calls-line { fill: none; stroke: var(--ed-line-strong); }
+.ed-calls-line.is-failing { stroke: #b4423b; }
+.ed-calls-line.is-slow { stroke: #b0761f; stroke-dasharray: 6 4; }
+.ed-calls-box { fill: var(--cs-card); stroke: var(--ed-line-strong); }
+.ed-calls-box.is-failing { stroke: #b4423b; stroke-width: 2; }
+.ed-calls-box.is-slow { stroke: #b0761f; stroke-width: 2; }
+.ed-calls-name { fill: var(--ed-ink); font-size: 13px; }
+.ed-calls-label { fill: var(--ed-ink); stroke: var(--cs-card); stroke-width: 5; paint-order: stroke; font-size: 12px; font-weight: 600; }
+.ed-calls { display: grid; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.ed-call { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; }
+.ed-call + .ed-call { border-top: 1px solid var(--ed-line); }
+.ed-call-who { min-width: 0; color: var(--ed-ink-2); overflow-wrap: anywhere; }
+.ed-call-who > strong { color: var(--ed-ink); font-weight: 600; }
+.ed-call-who > small { margin-left: 8px; font-size: 12px; }
+.ed-call-facts { grid-row: 2; grid-column: 1 / -1; color: var(--ed-ink-2); }
+.ed-call.is-failing .ed-way-word, .ed-call.is-slow .ed-way-word { color: var(--ed-ink); font-weight: 600; }
+.fdai-lesson { display: grid; gap: 8px; }
+.fdai-lesson-text { width: 100%; height: auto; min-height: 52px; padding: 8px 10px; line-height: 1.5; resize: vertical; }
+.fdai-lesson-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fdai-lesson-said { margin: 0; color: var(--cs-text-soft); font-size: var(--fp-text-meta); overflow-wrap: anywhere; }
 .ed-causes { display: grid; margin: 0; padding: 0; list-style: none; font-size: 13px; }
 .ed-cause { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 10px; padding: 10px 8px 10px 0; }
 .ed-cause + .ed-cause { border-top: 1px solid var(--ed-line); }

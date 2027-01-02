@@ -47,7 +47,7 @@ fn answer(status: StatusCode, body: Value) -> Response {
 }
 
 /// Who reads. A Console without a sign-in on this computer has one reader.
-async fn reader(state: &AppState, headers: &HeaderMap) -> Option<String> {
+pub(crate) async fn reader(state: &AppState, headers: &HeaderMap) -> Option<String> {
     let person = signed_in_person(state, headers).await.subject_id;
     if person.is_empty() {
         return (!is_console_access_gate_enforced(state)).then(|| String::from("this-computer"));
@@ -77,12 +77,18 @@ async fn inbox(State(state): State<AppState>, headers: HeaderMap) -> Response {
         return answer(StatusCode::UNAUTHORIZED, json!({ "error": "sign_in_required" }));
     };
     let viewer = private_data_viewer(&state, &headers).await;
-    let (inbox, reading, checks, compared) =
-        tokio::join!(shared_inbox(&state), read_reading(&state.db, &person), regular_checks::listed(&state.db, &viewer), after_changes::told_to(&state.db, &viewer));
+    let (inbox, reading, checks, compared, access, tools) = tokio::join!(
+        shared_inbox(&state),
+        read_reading(&state.db, &person),
+        regular_checks::listed(&state.db, &viewer),
+        after_changes::told_to(&state.db, &viewer),
+        crate::domains::settings::access_rows(&state, &headers, &person),
+        crate::domains::settings::outside_tool_rows(&state, &headers)
+    );
     // An unreadable list of checks must not hide the alerts. The screen of the checks reports the failure.
     let checks = checks.unwrap_or_default();
     regular_checks::note_seen(&state.db, &checks, i64::try_from(fdai_contracts::digest::now_unix_secs()).unwrap_or(0)).await;
-    let own = [check_rows(&checks), after_change_rows(&compared.unwrap_or_default())].concat();
+    let own = [check_rows(&checks), after_change_rows(&compared.unwrap_or_default()), access, tools].concat();
     match (inbox, reading) {
         (Ok(inbox), Ok(reading)) => answer(StatusCode::OK, inbox_of(&inbox, &own, &reading)),
         (Err(reason), _) | (_, Err(reason)) => not_measured(reason),

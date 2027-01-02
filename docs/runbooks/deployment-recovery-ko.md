@@ -45,7 +45,7 @@ Connected 또는 disconnected 배포를 안전하게 계속할 수 없을 때 �
 1. 적용 전에 정제된 계획 기록을 읽습니다.
 
    ```bash
-   fdaictl deploy 상태 \
+   fdaictl deploy status \
      --repository <owner/repository> \
      --plan-id <plan-id> \
      --output json
@@ -61,7 +61,7 @@ Connected 또는 disconnected 배포를 안전하게 계속할 수 없을 때 �
      --input <preflight-input> \
      --environment-config <environment-config> \
      --output json
-   fdaictl deploy 계획 \
+   fdaictl deploy plan \
      --config <environment-config> \
      --repository <owner/repository> \
      --bundle-digest <sha256> \
@@ -83,7 +83,7 @@ Preflight 명령은 clear이면 `0`, 검토가 필요한 문제가 있으면 `2`
    ```bash
    fdaictl provision inspect \
      --connectivity offline \
-     --host 기존 \
+     --host existing \
      --offline-kit <kit-directory> \
      --output json
    ```

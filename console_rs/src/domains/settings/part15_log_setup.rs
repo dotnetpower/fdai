@@ -29,6 +29,9 @@ mod access;
 mod software;
 #[path = "part15g_disk_copy.rs"]
 mod disk_copy;
+#[path = "part15h_access_requests.rs"]
+mod access_requests;
+pub(crate) use access_requests::access_rows;
 
 /// Core keeps the Defender plans of the monitored subscriptions in this row.
 const DEFENDER_PLANS_KEY: &str = "runtime:defender-plans";
@@ -190,6 +193,7 @@ pub(super) fn router() -> Router<AppState> {
         .route("/setup/logs", get(page))
         .route("/api/v1/settings/defender-plans", get(defender_plans))
         .route("/api/v1/settings/access-gaps", get(access_gaps))
+        .merge(access_requests::router())
         .route("/api/v1/settings/logs/{item}", get(plan))
         .route("/api/v1/settings/logs/{item}/azure", post(azure))
         .route("/api/v1/settings/logs/{item}/record", post(record))
@@ -358,12 +362,14 @@ async fn access_gaps(State(state): State<AppState>, Query(asked): Query<HashMap<
     if !may_change && asked.contains_key("for") {
         return settings_json_response(StatusCode::OK, json!({ "may_change": false }));
     }
-    let Ok(plan) = access_plan(&state).await else {
+    let (plan, requests) = tokio::join!(access_plan(&state), access_requests::open_by_key(&state));
+    let Ok(plan) = plan else {
         return refusal(StatusCode::SERVICE_UNAVAILABLE, "access_not_read");
     };
     settings_json_response(
         StatusCode::OK,
         json!({
+            "requests": requests,
             "missing": plan.grants, "by_hand": plan.by_hand, "removable": plan.revokes,
             "can_sign_in": !sign_in_app().is_null() || uses_cli_sign_in(),
             "may_change": may_change
@@ -731,6 +737,12 @@ struct Detail {
     /// Key of the permission in the plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     access: Option<String>,
+    /// For how long the permission was given. Without it, it stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hours: Option<u64>,
+    /// Azure does not end this permission by itself, so FDAI reminds the Owners.
+    #[serde(default)]
+    reminds: bool,
 }
 
 impl Detail {
@@ -807,7 +819,9 @@ async fn record(
         };
         let keys: Vec<&str> = request.details.iter().filter_map(|d| d.access.as_deref()).collect();
         // The record says what the plan holds, not what the page claims.
-        let Some(rows) = access::described(&plan.targets, &before, &keys) else {
+        let times: Vec<(Option<u64>, bool)> = request.details.iter().map(|d| (d.hours, d.reminds)).collect();
+        let rows = access::described(&plan.targets, &before, &keys).and_then(|rows| access::with_times(rows, &times, now_ms as u64));
+        let Some(rows) = rows else {
             return refusal(StatusCode::BAD_REQUEST, "log_setup_record_invalid");
         };
         let change = if request.phase.starts_with("und") { "revoke" } else { "grant" };
@@ -853,7 +867,13 @@ async fn record(
         .execute_audited_kv_mutation(&key, &value.to_string(), &person.id, &kind, &now_ms.to_string())
         .await
     {
-        Ok(_) => settings_json_response(StatusCode::OK, json!({ "persisted": true })),
+        Ok(_) => {
+            if item == Item::Access && request.phase == "applied" {
+                let keys: Vec<&str> = request.details.iter().filter_map(|d| d.access.as_deref()).collect();
+                access_requests::settle(&state, &keys, "given", &person).await;
+            }
+            settings_json_response(StatusCode::OK, json!({ "persisted": true }))
+        }
         Err(_) => refusal(StatusCode::SERVICE_UNAVAILABLE, "log_setup_not_recorded"),
     }
 }

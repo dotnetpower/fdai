@@ -2,7 +2,7 @@
 title: "10. 설정(Settings)"
 description: 관제 범위, 사용자, 알림, AI 모델을 정하고 시스템 상태를 진단합니다.
 translation_of: settings.md
-translation_source_sha: 3d9753f44678db07a52d236b87648df9f272b6d5
+translation_source_sha: 970c78ca4398cae9cd4e01ce2946db325eb93ca1
 translation_revised: 2027-01-02
 ---
 
@@ -92,11 +92,15 @@ Teams, Slack, Telegram에는 메일 설정과 상관없이 긴급과 높음 알�
 **외부 도구** 탭에서 Owner는 GitHub처럼 MCP(Model Context Protocol)를 지원하는 도구 서버를 연결할 수 있습니다. 연결하면 질문에 필요할 때 채팅이 이 도구를 조회합니다. 선택 기능이므로 연결하지 않아도 FDAI는 그대로 동작합니다.
 
 1. 채팅이 Azure 공식 문서를 찾게 하려면 **Microsoft Learn**을 누르세요. 토큰이 필요 없고 누르면 바로 연결되며, 아래 단계는 자동으로 끝납니다.
+   **Datadog**, **Dynatrace**, **Jira · Confluence**는 지역을 고르거나 환경 이름을 넣으면 주소가 채워지고, 조회만 하는 토큰을 만드는 방법이 나옵니다.
    그 밖에는 **GitHub**나 **다른 도구 서버**를 고르고, 주소와 읽기 권한만 있는 토큰을 넣습니다. GitHub를 고르면 읽기 권한이 미리 골라진 GitHub의 토큰 만들기 화면으로 가는 버튼이 나옵니다.
 2. **저장하고 연결 확인**을 누릅니다. FDAI는 도구 목록만 읽습니다.
 3. 쓸 도구를 고르고 연결을 켭니다. 켜기 전에는 꺼져 있습니다.
 
 서버가 조회 전용으로 표시한 도구만 고를 수 있습니다. 고른 도구가 나중에 바뀌면, 확인하고 다시 고를 때까지 선택에서 빠집니다.
+
+FDAI는 켜 둔 연결을 30분마다 확인합니다. 세 번 이어서 연결되지 않거나, 서버가 토큰을 받아들이지 않거나, 고른 도구가
+바뀌면 Owner의 받은 알림(종 모양)에 나타납니다. 연결이 다시 되면 알림은 저절로 없어집니다.
 
 연결을 켜기 전에 다음을 확인하세요.
 
@@ -104,7 +108,7 @@ Teams, Slack, Telegram에는 메일 설정과 상관없이 긴급과 높음 알�
 - **보내는 내용**: 리소스와 저장소 이름, 기간, 짧은 검색어만 보냅니다. IP 주소, 메일 주소, 구독 ID, 로그, 비밀 값은 보내지 않습니다. 무엇을 보냈는지는 답변에 나옵니다.
 - **남는 기록**: 조회할 때마다 질문한 사람, 도구, 보낸 값이 감사 기록에 남습니다.
 
-GitHub를 연결하려면 방화벽에서 `api.githubcopilot.com`을, Microsoft Learn은 `learn.microsoft.com`을 허용해야 합니다.
+GitHub를 연결하려면 방화벽에서 `api.githubcopilot.com`을, Microsoft Learn은 `learn.microsoft.com`을 허용해야 합니다. Datadog, Dynatrace, Jira와 Confluence는 **서버 주소**에 나온 호스트 이름을 허용하세요.
 
 ## AI 모델 고르기
 

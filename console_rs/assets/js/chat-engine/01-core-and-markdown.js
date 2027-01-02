@@ -949,7 +949,8 @@
                 copyBtn,
               ]),
               el("pre", { className: "ed-hl", "data-lang": langInfo.key }, codeEl),
-            ]);
+              closed ? buildCommandNotes(codeText) : null,
+            ].filter(Boolean));
           },
         });
         continue;

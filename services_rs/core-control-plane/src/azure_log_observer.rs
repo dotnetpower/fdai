@@ -61,6 +61,7 @@ use persistence::{persist_activity_outcome, persist_logs_outcome, persist_metric
 
 pub const LOG_ANALYTICS_BASE_URL: &str = "https://api.loganalytics.io";
 pub const LOG_ANALYTICS_SCOPE: &str = "https://api.loganalytics.io/";
+pub(crate) const PROMETHEUS_SCOPE: &str = "https://prometheus.monitor.azure.com";
 pub const ARM_BASE_URL: &str = "https://management.azure.com";
 pub const ARM_SCOPE: &str = "https://management.azure.com/";
 pub const LOG_OBSERVER_SOURCE_IDENTITY: &str = "fdai.delivery.azure_log_observer";
@@ -906,6 +907,13 @@ pub(crate) fn compute_token_cache_ttl(token: &str, now_unix_secs: u64) -> Durati
 fn is_allowed_azure_url(url: &str) -> bool {
     url.starts_with("https://api.loganalytics.io/")
         || url.starts_with("https://management.azure.com/")
+        || is_prometheus_url(url)
+}
+
+/// The address of an Azure Monitor workspace: `https://<name>.<region>.prometheus.monitor.azure.com/api/v1/...`.
+fn is_prometheus_url(url: &str) -> bool {
+    let Some((host, path)) = url.strip_prefix("https://").and_then(|rest| rest.split_once('/')) else { return false };
+    host.ends_with(".prometheus.monitor.azure.com") && host.bytes().all(|c| c.is_ascii_alphanumeric() || b"-.".contains(&c)) && path.starts_with("api/v1/")
 }
 
 /// Log Analytics wraps what is wrong with a query in several errors that only say "invalid".

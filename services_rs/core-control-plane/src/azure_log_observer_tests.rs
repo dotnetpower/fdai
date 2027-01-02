@@ -12,6 +12,9 @@ fn azure_url_allowlist_blocks_non_azure_hosts() {
     assert!(is_allowed_azure_url(
         "https://management.azure.com/subscriptions/abc/providers/Microsoft.Insights/eventtypes/management/values"
     ));
+    assert!(is_allowed_azure_url("https://amw-shop-abcd.koreacentral.prometheus.monitor.azure.com/api/v1/query_range?query=up"));
+    assert!(!is_allowed_azure_url("https://evil.example.com/x.prometheus.monitor.azure.com/api/v1/query"));
+    assert!(!is_allowed_azure_url("https://evil.example.com@x.prometheus.monitor.azure.com/api/v1/query"));
     assert!(!is_allowed_azure_url("http://169.254.169.254/metadata"));
     assert!(!is_allowed_azure_url("https://evil.example.com/v1/workspaces/abc/query"));
 }

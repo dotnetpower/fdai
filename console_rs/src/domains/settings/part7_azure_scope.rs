@@ -848,6 +848,7 @@ pub(super) fn builtin_azure_role_name(role_def_id: &str) -> Option<&'static str>
         "2a2b9908-6ea1-4ae2-8e65-a410df84e7d1" => Some("Storage Blob Data Reader"),
         "ba92f5b4-2d11-453d-a403-e96b0029c9fe" => Some("Storage Blob Data Contributor"),
         "21090545-7ca7-4776-b22c-e363652d74d2" => Some("Key Vault Reader"),
+        "b0d8363b-8ddd-447d-831f-62ca05bff136" => Some("Monitoring Data Reader"),
         "00482a5a-887f-4fb3-b363-3b7fe8e74483" => Some("Key Vault Administrator"),
         "4abbcc35-e782-43d8-92c5-2d3f1bd2253f" => {
             Some("Azure Kubernetes Service Cluster User Role")

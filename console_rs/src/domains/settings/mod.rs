@@ -199,14 +199,15 @@ mod part14c_state_for_chat;
 mod part14d_limit_prices;
 mod part14e_own_backup;
 pub(crate) use part14c_state_for_chat::state_for_chat;
-pub(crate) use part15_log_setup::{access_needs_for_chat, own_identities_for_chat};
+pub(crate) use part15_log_setup::{access_needs_for_chat, access_rows, own_identities_for_chat};
 pub(crate) use part7_azure_scope::extract_jwt_oid;
 mod part15_diagnostic_file;
 mod part15b_aliases;
 mod part16_vulnerability_data;
 mod part17_firewall_needs;
 mod part18_mcp_connections;
-pub(crate) use part18_mcp_connections::{connected_for_chat, keep_listing_for_chat, ChatConnections, ConnectedServer};
+pub(crate) use part18_mcp_connections::{connected_for_chat, keep_listing_for_chat, outside_tool_rows, ChatConnections, ConnectedServer};
+pub use part18_mcp_connections::spawn_outside_tool_watch;
 #[allow(unused_imports)]
 use part8_deployment_identities::{
     api_settings_iam_identities_export, api_settings_iam_identities_get, resolve_azure_role_name,

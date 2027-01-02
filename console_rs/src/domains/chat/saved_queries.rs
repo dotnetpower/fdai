@@ -175,9 +175,9 @@ pub(super) async fn api_query_delete(State(state): State<AppState>, headers: Hea
     }
 }
 
-/// Whether the question names this saved query. A short name needs its quotes, because "오류" is in many questions.
-fn is_named(saved: &SavedQuery, question: &str) -> bool {
-    let (name, question) = (saved.name.to_lowercase(), question.to_lowercase());
+/// Whether the question calls something by this name. A short name needs its quotes, because "오류" is in many questions.
+pub(super) fn is_called(name: &str, question: &str) -> bool {
+    let (name, question) = (name.to_lowercase(), question.to_lowercase());
     let quoted = ['"', '\'', '`', '“', '”', '‘', '’'].iter().any(|quote| question.contains(&format!("{quote}{name}")));
     quoted || name.split_whitespace().count() > 1 && question.contains(&name)
 }
@@ -189,7 +189,7 @@ pub(super) fn for_question(all: &[SavedQuery], question: &str) -> (String, bool)
     let likely = |saved: &SavedQuery| {
         let words = format!("{} {}", saved.name, saved.about).to_lowercase();
         let hits = words.split_whitespace().filter(|word| word.chars().count() > 1 && asked.contains(*word)).count();
-        if is_named(saved, question) { usize::MAX } else { hits }
+        if is_called(&saved.name, question) { usize::MAX } else { hits }
     };
     let mut sorted: Vec<(usize, &SavedQuery)> = all.iter().map(|saved| (likely(saved), saved)).collect();
     sorted.sort_by_key(|(hits, _)| std::cmp::Reverse(*hits));
