@@ -8,6 +8,7 @@ import { freshnessBadgeVariant, freshnessLabel, resolveReportFreshness } from ".
 import { formatRelative, formatTimestamp } from "../format";
 import { tr, useHubLocale } from "../locale";
 import { deployPath, planPath } from "../router";
+import { waitingRelease } from "../update-policy";
 import { Badge, HealthBadge } from "./badge";
 import { ChannelBadges } from "./channel-badges";
 import { Link } from "./link";
@@ -64,6 +65,9 @@ export function InstallationPipeline({
         installation.last_evaluation.outcome === "unchanged"),
   );
 
+  // An open approval is no warning, and the step says it instead of the raw outcome.
+  const held = openPlan ? null : waitingRelease(installation.last_evaluation);
+
   const steps: readonly PipelineStep[] = [
     {
       number: 1,
@@ -78,14 +82,18 @@ export function InstallationPipeline({
     {
       number: 2,
       title: tr(locale, "Catalog & constraints", "2. 카탈로그·제약 평가"),
-      detail: installation.last_evaluation
+      detail: held
+        ? held.waitsFor === "approval"
+          ? tr(locale, `v${held.release} · awaiting approval`, `v${held.release} · 승인 대기`)
+          : tr(locale, `v${held.release} · waits for the maintenance window`, `v${held.release} · 유지보수 시간 대기`)
+        : installation.last_evaluation
         ? tr(
             locale,
             `${installation.last_evaluation.outcome} (${formatRelative(installation.last_evaluation.evaluated_at, new Date(), locale)})`,
             `${installation.last_evaluation.outcome} (${formatRelative(installation.last_evaluation.evaluated_at, new Date(), locale)})`,
           )
         : tr(locale, "Not evaluated yet", "아직 평가되지 않음"),
-      state: evalPassed ? "done" : installation.last_evaluation ? "warn" : "waiting",
+      state: held ? "active" : evalPassed ? "done" : installation.last_evaluation ? "warn" : "waiting",
     },
     {
       number: 3,

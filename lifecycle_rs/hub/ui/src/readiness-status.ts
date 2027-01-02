@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { HubApiError, type InstallationDetail, type PlanReportView, type Suppression } from "./api";
-import { isTimingReason } from "./constraint-status";
+import { constraintVerdict, isHardReason } from "./constraint-status";
+import { EDITION_CHECK, waitingRelease } from "./update-policy";
 import { tr, type HubLocale } from "./locale";
 
 export type ErrorClassificationKind =
@@ -144,6 +145,7 @@ export type ReadinessPosture =
   | "ready"
   | "scheduled"
   | "in-progress"
+  | "approval"
   | "waiting"
   | "blocked"
   | "recovery-needed";
@@ -156,7 +158,7 @@ export interface ReadinessNextStep {
   readonly detailKo: string;
   readonly owner: string;
   readonly ownerKo: string;
-  readonly targetTab: "constraints" | "entities" | "schedule" | "configuration" | "application";
+  readonly targetTab: "constraints" | "edition" | "entities" | "schedule" | "configuration" | "application";
 }
 
 export interface PrerequisiteFacet {
@@ -226,8 +228,16 @@ export function deriveInstallationReadiness(
         .filter((code) => code === "recalled_release" || code === "recalled_capability"),
     ),
   ];
-  const hasArtifactBlock = allBlocks.some((b) => b.reason_code === "artifact_unavailable");
-  const hasHardBlock = allBlocks.some((b) => !isTimingReason(b.reason_code));
+  // One release that may be installed is enough. What keeps another one out then does not matter.
+  const checks = installation.last_evaluation?.checks ?? [];
+  const isBlocked = (check: (typeof checks)[number]) => check.blocks.some((b) => isHardReason(b.reason_code));
+  const releaseChecks = checks.filter((check) => !check.release_id.startsWith(EDITION_CHECK));
+  const editionCheck = checks.find((check) => check.release_id.startsWith(EDITION_CHECK));
+  const hasHardBlock =
+    (releaseChecks.length > 0 && releaseChecks.every(isBlocked)) || (editionCheck ? isBlocked(editionCheck) : false);
+  const hasArtifactBlock = hasHardBlock && allBlocks.some((b) => b.reason_code === "artifact_unavailable");
+  const held = waitingRelease(installation.last_evaluation);
+  const editionWaits = editionCheck !== undefined && constraintVerdict(editionCheck) === "approval";
   const openPlan = installation.open_plan;
   const openPlanExpired = openPlan !== null && Date.parse(openPlan.expires_at) <= nowMs;
   const openPlanReports = openPlan
@@ -341,9 +351,31 @@ export function deriveInstallationReadiness(
         targetTab: "constraints",
       };
     }
-  } else if (installation.last_evaluation?.outcome === "waiting") {
+  } else if (held?.waitsFor === "approval") {
+    nextStep = {
+      posture: "approval",
+      headline: `The update to ${held.release} waits for your approval`,
+      headlineKo: `${held.release} 업데이트가 승인을 기다립니다`,
+      detail: "Press the approve button under Update method. The update starts right after it, and nothing changes before.",
+      detailKo: "'업데이트 방식'에서 승인 단추를 누르면 바로 시작합니다. 승인하기 전에는 아무것도 바뀌지 않습니다.",
+      owner: "Customer Operator",
+      ownerKo: "고객 운영자",
+      targetTab: "constraints",
+    };
+  } else if (editionWaits) {
+    nextStep = {
+      posture: "approval",
+      headline: "The change of the edition waits for your approval",
+      headlineKo: "에디션 변경이 승인을 기다립니다",
+      detail: "Approve it on the edition tab below. Nothing changes before.",
+      detailKo: "아래 에디션 탭에서 승인하세요. 승인하기 전에는 아무것도 바뀌지 않습니다.",
+      owner: "Customer Operator",
+      ownerKo: "고객 운영자",
+      targetTab: "edition",
+    };
+  } else if (held || installation.last_evaluation?.outcome === "waiting") {
     if (!hasHardBlock) {
-      const target = installation.last_evaluation.target_release_id ?? "next release";
+      const target = held?.release ?? installation.last_evaluation?.target_release_id ?? "next release";
       nextStep = {
         posture: "scheduled",
         headline: `Preauthorized update to ${target} scheduled for next window`,

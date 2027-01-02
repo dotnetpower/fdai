@@ -47,6 +47,15 @@ describe("constraintVerdict", () => {
       })).toBe("blocked");
     });
 
+    test("an open approval is no block, unless something else keeps the release out", () => {
+      const check = (...codes: string[]) => ({ release_id: "1.6.0", blocks: codes.map((reason_code) => ({ reason_code, details: [] })) });
+      expect(constraintVerdict(check("operator_approval_required"))).toBe("approval");
+      expect(constraintVerdict(check("outside_maintenance_window", "minor_or_major_approval_required"))).toBe("approval");
+      expect(constraintVerdict(check("outside_maintenance_window"))).toBe("waiting");
+      expect(constraintVerdict(check("operator_approval_required", "release_recalled"))).toBe("blocked");
+      expect(describeConstraintReason("operator_approval_required", "ko")).toBe("담당자의 승인을 기다립니다.");
+    });
+
     test("unknown reason codes remain blocked", () => {
       expect(constraintVerdict({
         release_id: "1.6.0",

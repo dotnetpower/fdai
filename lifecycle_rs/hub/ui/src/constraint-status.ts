@@ -12,15 +12,36 @@
 import type { CandidateCheck } from "./api";
 import type { HubLocale } from "./locale";
 
+/** Reasons that end as soon as a person approves. They are a question, not a fault. */
+const APPROVAL_REASON_CODES = new Set([
+  "operator_approval_required",
+  "minor_or_major_approval_required",
+  "edition_upgrade_approval_required",
+]);
+
 const TIMING_REASON_CODES = new Set([
   "maintenance_window_unavailable",
   "maintenance_window_invalid",
   "suppression_window_active",
   "suppression_window_invalid",
   "suppression_scope_invalid",
+  "outside_maintenance_window",
+  "suppression_active",
 ]);
 
 const CONSTRAINT_REASON_SENTENCES: Readonly<Record<string, string>> = {
+  operator_approval_required: "Waits for the approval of a person.",
+  minor_or_major_approval_required: "Only patches install automatically. This release waits for the approval of a person.",
+  edition_upgrade_approval_required: "The change of the edition waits for the approval of a person.",
+  outside_maintenance_window: "Waits for the next maintenance window.",
+  suppression_active: "Updates are on hold at the moment.",
+  release_recalled: "This release was recalled and cannot be installed.",
+  version_range_mismatch: "This release is outside the version range of the installation.",
+  region_not_allowed: "The region of the installation is not in the allowed regions.",
+  invalid_image_digest: "This release lacks the exact digest of an image.",
+  entitlement_required_for_enterprise: "This edition needs a license or the accepted trial first.",
+  invalid_edition: "This edition is unknown.",
+  invalid_custom_stencil_panels: "The list of screens names a screen that does not exist.",
   maintenance_window_unavailable: "Waiting for the next open maintenance window that fits the declared duration.",
   maintenance_window_invalid: "The declared maintenance window start/end bounds are invalid.",
   suppression_window_active: "Blocked temporarily while an active suppression window is in effect.",
@@ -42,6 +63,18 @@ const CONSTRAINT_REASON_SENTENCES: Readonly<Record<string, string>> = {
 };
 
 const CONSTRAINT_REASON_SENTENCES_KO: Readonly<Record<string, string>> = {
+  operator_approval_required: "담당자의 승인을 기다립니다.",
+  minor_or_major_approval_required: "패치만 자동으로 설치합니다. 이 릴리스는 담당자의 승인을 기다립니다.",
+  edition_upgrade_approval_required: "에디션 변경이 담당자의 승인을 기다립니다.",
+  outside_maintenance_window: "다음 유지보수 시간을 기다립니다.",
+  suppression_active: "지금은 업데이트를 보류한 상태입니다.",
+  release_recalled: "회수된 릴리스라서 설치할 수 없습니다.",
+  version_range_mismatch: "이 설치 환경이 받는 버전 범위를 벗어난 릴리스입니다.",
+  region_not_allowed: "설치 환경의 리전이 허용된 리전에 없습니다.",
+  invalid_image_digest: "이 릴리스에는 이미지의 정확한 다이제스트가 없습니다.",
+  entitlement_required_for_enterprise: "이 에디션을 쓰려면 라이선스를 등록하거나 체험판 조건을 먼저 수락해야 합니다.",
+  invalid_edition: "알 수 없는 에디션입니다.",
+  invalid_custom_stencil_panels: "화면 목록에 존재하지 않는 화면이 있습니다.",
   maintenance_window_unavailable: "선언된 유지 시간을 충족하는 다음 유지보수 구간이 열릴 때까지 대기 중입니다.",
   maintenance_window_invalid: "선언된 유지보수 구간의 시작/종료 범위가 올바르지 않습니다.",
   suppression_window_active: "활성 억제 구간이 적용 중이어서 일시적으로 차단되었습니다.",
@@ -66,6 +99,15 @@ export function isTimingReason(reasonCode: string): boolean {
   return TIMING_REASON_CODES.has(reasonCode);
 }
 
+export function isApprovalReason(reasonCode: string): boolean {
+  return APPROVAL_REASON_CODES.has(reasonCode);
+}
+
+/** A reason that neither time nor an approval settles. */
+export function isHardReason(reasonCode: string): boolean {
+  return !isTimingReason(reasonCode) && !isApprovalReason(reasonCode);
+}
+
 export function describeConstraintReason(reasonCode: string, locale: HubLocale = "en"): string {
   if (locale === "ko") {
     return (
@@ -76,9 +118,10 @@ export function describeConstraintReason(reasonCode: string, locale: HubLocale =
   return CONSTRAINT_REASON_SENTENCES[reasonCode] ?? `Constraint check reported ${reasonCode.replaceAll("_", " ")}.`;
 }
 
-export function constraintVerdict(check: CandidateCheck): "passed" | "waiting" | "blocked" {
+export function constraintVerdict(check: CandidateCheck): "passed" | "approval" | "waiting" | "blocked" {
   if (check.blocks.length === 0) return "passed";
-  return check.blocks.every((block) => isTimingReason(block.reason_code)) ? "waiting" : "blocked";
+  if (check.blocks.some((block) => isHardReason(block.reason_code))) return "blocked";
+  return check.blocks.some((block) => isApprovalReason(block.reason_code)) ? "approval" : "waiting";
 }
 
 export function normalizeConstraintOutcome(
@@ -92,7 +135,7 @@ export function normalizeConstraintOutcome(
     if (trimmed === "blocked") {
       return "blocking";
     }
-    if (isTimingReason(trimmed)) {
+    if (isTimingReason(trimmed) || isApprovalReason(trimmed)) {
       return "waiting";
     }
   }
