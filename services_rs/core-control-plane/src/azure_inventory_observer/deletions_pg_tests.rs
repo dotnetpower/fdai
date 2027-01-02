@@ -648,3 +648,35 @@ async fn a_part_moves_from_the_group_to_its_parent_and_stays_there() {
     })
     .await;
 }
+
+/// The row of a version that did not read a setting yet gets it, and the history of changes stays empty.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_setting_that_a_new_version_reads_fills_the_row_without_a_change() {
+    with_temp_database(|db| async move {
+        let azure = Azure::default();
+        synchronize(&resolve_repo_root(), &db.config, false).await?;
+        azure.set(&["a"], &["a"]);
+        db.observer(&azure.serve().await).await.run_sync_once().await?;
+        let account = "id LIKE '%/storageaccounts/a' AND object_type = 'Resource'";
+        let settings = format!("SELECT coalesce(properties#>>'{{properties,properties,fdaiObservedSettings}}', '') FROM ontology_resource WHERE {account}");
+        let changes = "SELECT count(*)::text FROM ontology_resource WHERE properties::text LIKE '%inventory.delta%'";
+        let read = cell(&db, &settings).await;
+        assert!(read.contains("blob_soft_delete_enabled"), "{read}");
+        let before = cell(&db, changes).await;
+        let older = |state: &str| format!(
+            "UPDATE ontology_resource SET properties = jsonb_set(jsonb_set(properties #- '{{properties,properties,fdaiObservedSettings}}', \
+             '{{properties,_raw_props_sha256}}', '\"older\"'), '{{properties,properties,provisioningState}}', '\"{state}\"') WHERE {account}"
+        );
+        query(&db.config, &older("Succeeded")).await;
+        db.observer(&azure.serve().await).await.run_sync_once().await?;
+        assert_eq!(cell(&db, &settings).await, read);
+        assert_eq!(cell(&db, changes).await, before);
+        // The same gap together with a real difference is a change.
+        query(&db.config, &older("Updating")).await;
+        db.observer(&azure.serve().await).await.run_sync_once().await?;
+        assert_ne!(cell(&db, changes).await, before);
+        Ok(())
+    })
+    .await;
+}

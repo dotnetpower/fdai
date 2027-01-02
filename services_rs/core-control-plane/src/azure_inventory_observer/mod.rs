@@ -106,6 +106,7 @@ mod software_inventory;
 mod state_watch;
 mod scope_proxy;
 mod scope_spec;
+mod setting_growth;
 pub(crate) mod setting_reads;
 mod tombstone_guard;
 #[allow(unused_imports)]

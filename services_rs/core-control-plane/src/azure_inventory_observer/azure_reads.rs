@@ -100,6 +100,9 @@ impl Found {
     }
 }
 
+/// 30 days. Azure keeps the values for 93 days, and an hourly read holds at most about this many.
+const HOURS_BEFORE_A_STOP: i64 = 30 * 24;
+
 struct Reader<'a> {
     base: &'a str,
     token: &'a str,
@@ -268,7 +271,30 @@ impl Reader<'_> {
         said
     }
 
+    /// The values of the asked time. A resource that is switched off has none there, but Azure still holds those from
+    /// before, so they are read then.
     async fn metrics(&self, read: &Value) -> Result<Found, String> {
+        let (found, has_values) = self.metrics_of(read).await?;
+        if has_values || read["type"].is_string() || read["hours"].as_i64().unwrap_or(24) >= HOURS_BEFORE_A_STOP {
+            return Ok(found);
+        }
+        let mut wider = read.clone();
+        wider["hours"] = json!(HOURS_BEFORE_A_STOP);
+        wider["interval"] = json!("PT1H");
+        let Ok((mut before, true)) = self.metrics_of(&wider).await else {
+            let mut found = found;
+            found.lines.push(String::from("the last 30 days hold no value either"));
+            return Ok(found);
+        };
+        before.lines.insert(0, format!(
+            "No value exists in the asked {} hours: the resource was switched off or not measured then. These are the values of the last 30 days, which end before it. Say until when they go",
+            read["hours"].as_i64().unwrap_or(24)
+        ));
+        Ok(before)
+    }
+
+    /// The values, and whether there is any.
+    async fn metrics_of(&self, read: &Value) -> Result<(Found, bool), String> {
         let (from, to) = period(read["hours"].as_i64().unwrap_or(24));
         let kind = read["aggregation"].as_str().unwrap_or("Average");
         let step = read["interval"].as_str().unwrap_or("PT1H");
@@ -328,6 +354,7 @@ impl Reader<'_> {
         // The highest first, and one metric after the other.
         series.sort_by(|a, b| a.metric.cmp(&b.metric).then(b.rank(kind).total_cmp(&a.rank(kind))));
         found.total = series.len();
+        let has_values = series.iter().any(|one| !one.points.is_empty());
         found.series = charts(&series, kind);
         if matches!(kind, "Maximum" | "Minimum") && step != "PT1M" {
             let exact = futures_util::future::join_all(series.iter().take(MAX_SERIES).map(|one| self.minute_of(one, kind))).await;
@@ -336,10 +363,10 @@ impl Reader<'_> {
         found.lines.push(format!("period {from} to {to}, {kind} of each {step}. A time is the START of its interval unless it says to the minute"));
         if !every.is_empty() {
             found.lines.extend(ranks_of_type(&series, kind, every, resources.len()));
-            return Ok(found);
+            return Ok((found, has_values));
         }
         found.lines.extend(series.iter().enumerate().map(|(at, one)| one.line(kind, at < MAX_SERIES)));
-        Ok(found)
+        Ok((found, has_values))
     }
 
     /// The minute of the peak. A value per hour only says in which hour it was.

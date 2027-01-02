@@ -1906,6 +1906,8 @@ pub(super) struct ExistingRowMeta {
     pub(super) updated_recently: bool,
     /// Whether its Azure properties were read, which only Resource Graph returns.
     pub(super) has_properties: bool,
+    /// The separately read settings, for a resource that has such in this cycle.
+    pub(super) settings: Option<super::setting_growth::SettingsApart>,
     /// Whether Azure is deleting it.
     pub(super) being_deleted: bool,
     pub(super) state: String,

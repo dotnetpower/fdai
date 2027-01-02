@@ -49,6 +49,35 @@ pub(super) fn without_another_run(agreed: &[Value], reads: Vec<Value>) -> Vec<Va
     reads.into_iter().filter(|read| read["kind"] != "inside" || !agreed.iter().any(|one| name(one) == name(read))).collect()
 }
 
+/// A look inside that the person did not agree to. Core only names the exact commands for it, and runs none.
+pub(super) fn is_offer(agreed: &[Value], read: &Value) -> bool {
+    read["kind"] == "inside" && !agreed.iter().any(|one| last_part(one) == last_part(read))
+}
+
+fn last_part(one: &Value) -> String {
+    one["target"].as_str().unwrap_or("").rsplit('/').next().unwrap_or("").to_ascii_lowercase()
+}
+
+/// One offer for each machine or pod is enough, also when the model asks for it again with another look.
+pub(super) fn offer_once(agreed: &[Value], offered: &mut Vec<String>, reads: &mut Vec<Value>) {
+    reads.retain(|read| {
+        let place = format!("{}/{}", last_part(read), read["pod"].as_str().unwrap_or(""));
+        let new = !is_offer(agreed, read) || !offered.contains(&place);
+        if new && is_offer(agreed, read) {
+            offered.push(place);
+        }
+        new
+    });
+}
+
+/// What the models read about an offer, so that they neither repeat it nor take it for a failure.
+pub(super) fn offer_text(step: usize, read: &Value) -> String {
+    format!(
+        "## step {step}: inside {}\nNot read and not failed. The card under the answer offers the person to run the exact commands there once. Do not ask for it again. Judge from what Azure shows, and say in one line what the look inside would settle.\n",
+        last_part(read)
+    )
+}
+
 pub(super) fn runs(agreed: &[Value], reads: &[Value]) -> bool {
     !agreed.is_empty() && reads.iter().any(|read| read["kind"] == "inside")
 }
@@ -75,6 +104,22 @@ mod tests {
     use super::*;
 
     const VM: &str = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-a/providers/Microsoft.Compute/virtualMachines/vm-a";
+
+    #[test]
+    fn a_look_inside_without_a_yes_is_offered_once() {
+        let inside = |target: &str, look: &str| json!({"kind": "inside", "target": target, "look": look});
+        let mut offered = Vec::new();
+        let mut reads = vec![inside("vm-b", "cpu"), inside(VM, "state"), json!({"kind": "metrics"})];
+        let agreed = [json!({"target": VM})];
+        offer_once(&agreed, &mut offered, &mut reads);
+        assert_eq!((reads.len(), offered.len()), (3, 1));
+        assert!(is_offer(&agreed, &reads[0]) && !is_offer(&agreed, &reads[1]) && !is_offer(&agreed, &reads[2]));
+        let mut later = vec![inside("VM-B", "memory"), inside("vm-c", "cpu")];
+        offer_once(&agreed, &mut offered, &mut later);
+        assert_eq!(later, [inside("vm-c", "cpu")]);
+        let said = offer_text(2, &later[0]);
+        assert!(said.contains("inside vm-c") && !said.contains("FAILED"));
+    }
 
     #[test]
     fn only_a_virtual_machine_and_a_plain_service_can_be_agreed_to() {

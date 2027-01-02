@@ -299,3 +299,29 @@ fn a_sum_of_costs_names_its_days() {
     assert!(head("this_month").starts_with("period 2026-03-01 to 2026-03-01: this calendar month"));
     assert!(head("days").starts_with("period 2026-01-30 to 2026-03-01: the last 30 days"));
 }
+
+/// Azure that has values only for a long time back, as for a server that was stopped.
+#[tokio::test]
+async fn the_values_from_before_a_stop_are_read() {
+    use fdai_http_runtime::axum::{self, extract::RawQuery, Json};
+    let app = axum::Router::new().fallback(|RawQuery(query): RawQuery| async move {
+        let query = query.unwrap_or_default();
+        let from = query.split("timespan=").nth(1).and_then(|span| span.get(..10)).unwrap_or("").to_string();
+        let long_ago = from < period(48).0[..10].to_string();
+        let data = if long_ago && !query.contains("cpu_percent") { json!([{"timeStamp": "2026-12-01T01:00:00Z", "average": 41.5}, {"timeStamp": "2026-12-01T02:00:00Z"}]) } else { json!([]) };
+        Json(json!({"value": [{"id": "", "name": {"value": "storage_percent"}, "unit": "Percent", "timeseries": [{"data": data}]}]}))
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("address"));
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let reader = Reader { base: &base, token: "t", scope: &[] };
+    let id = "/subscriptions/s/resourceGroups/rg/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-a";
+    let ask = |metric: &str, hours: i64| json!({"kind": "metrics", "resources": [id], "metrics": [metric], "hours": hours});
+    let found = reader.metrics(&ask("storage_percent", 24)).await.expect("read");
+    assert!(found.lines[0].starts_with("No value exists in the asked 24 hours") && found.lines[2].contains("41.5"), "{:?}", found.lines);
+    assert_eq!(found.total, 1);
+    let none = reader.metrics(&ask("cpu_percent", 24)).await.expect("read");
+    assert!(none.lines[1].contains("no value in this period") && none.lines[2].contains("30 days hold no value"), "{:?}", none.lines);
+    let direct = reader.metrics(&ask("storage_percent", 720)).await.expect("read");
+    assert!(direct.lines[0].starts_with("period "));
+}

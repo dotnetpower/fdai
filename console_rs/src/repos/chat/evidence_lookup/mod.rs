@@ -19,6 +19,7 @@ mod notes;
 mod operations;
 mod properties;
 mod rule_names;
+mod usage;
 mod vulnerabilities;
 pub mod waf;
 
@@ -101,6 +102,14 @@ pub struct LookupResult {
     pub sheet: serde_json::Value,
     /// The records exist, but none of them holds the settings, or the split of a cost, that was asked for.
     pub settings_unheld: bool,
+    /// Every asked setting or connection of every resource is in the lines, so nothing of it is left to read.
+    pub settled: bool,
+    /// Every subscription that these records stand for was read from Azure lately.
+    pub all_read: bool,
+    /// Nothing is missing among the links that say what uses these resources.
+    pub links_hold: bool,
+    /// The state or the settings of these resources were not read from Azure lately, so they can have changed.
+    pub is_late: bool,
     /// The records themselves name a confirmed cause.
     pub cause_recorded: bool,
     /// Counts per group, largest first, for the bars under the answer.

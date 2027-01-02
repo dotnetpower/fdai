@@ -121,6 +121,7 @@ pub(super) async fn api_chat_stream(
         )
         .await;
         let history_turns = hist_ctx.turn_count;
+        req.azure_ids = super::azure_ids::AzureIds::load(&state_bg.db).await;
         req.prior_user_prompt = hist_ctx
             .messages
             .iter()
@@ -541,6 +542,7 @@ pub(super) async fn api_chat_stream(
                 obj.insert(String::from("v_claim_input"), vc.clone());
                 obj.insert(String::from("verification_context"), vc);
             }
+            req.azure_ids.give(&mut body, local_v_guard.as_mut().map(|(v_in, _)| &mut v_in.allowed_identifiers));
             Some(body)
         };
         let prompt_assembly_ms = u64::try_from(t_prompt.elapsed().as_millis()).unwrap_or(0);
@@ -1216,6 +1218,7 @@ pub(super) async fn answer_in_one_piece(state: &AppState, store: &SharedChatStor
         .find(|m| m.get("role").and_then(Value::as_str) == Some("user"))
         .and_then(|m| m.get("content").and_then(Value::as_str))
         .map(str::to_string);
+    req.azure_ids = super::azure_ids::AzureIds::load(&state.db).await;
     reconcile_session_focus(&state.db, &mut req).await;
     let is_console_item_ask = req.focus_context.is_some()
         || prompt_is_console_item_or_agent_ops_ask(&req.prompt);
@@ -1473,6 +1476,7 @@ pub(super) async fn answer_in_one_piece(state: &AppState, store: &SharedChatStor
             obj.insert(String::from("v_claim_input"), vc.clone());
             obj.insert(String::from("verification_context"), vc);
         }
+        req.azure_ids.give(&mut body, local_v_guard.as_mut().map(|(v_in, _)| &mut v_in.allowed_identifiers));
         Some(body)
     };
     let prompt_assembly_ms = u64::try_from(t_prompt.elapsed().as_millis()).unwrap_or(0);

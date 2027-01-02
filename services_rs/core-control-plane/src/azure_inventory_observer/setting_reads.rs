@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Reads the settings the rules judge but Azure Resource Graph does not return with a resource:
-//! diagnostic settings, blob protection, PostgreSQL TLS, SQL encryption and auditing, the age of
-//! Key Vault secrets, disk backup, how privileged subscription roles are granted, what each assigned
+//! diagnostic settings, blob protection, PostgreSQL TLS, SQL encryption and auditing, the age and the
+//! end dates of Key Vault secrets, the backup of disks and machines, how privileged subscription roles are granted, what each assigned
 //! role permits, and where Front Door sends its traffic. Resource Graph lists the definitions of custom roles only.
 //!
 //! Every read is a GET or a Resource Graph query that the `Reader` role allows. A key vault listing
@@ -32,6 +32,8 @@ const MAX_CONCURRENT_READS: usize = 8;
 const MAX_READS_PER_CYCLE: usize = 1_000;
 const CYCLE_TIME_LIMIT: Duration = Duration::from_secs(45);
 const MILLIS_PER_DAY: i64 = 86_400_000;
+/// The next end dates of a vault that are kept. The number of the others is kept too.
+const KEPT_ENDS: usize = 10;
 
 const BACKUP_ITEMS_KQL: &str = concat!(
     "RecoveryServicesResources ",
@@ -60,6 +62,8 @@ pub(super) enum SettingRead {
     FrontDoorOrigins,
     /// Answered for all disks at once by two Resource Graph queries, never read for one disk.
     DiskBackup,
+    /// Answered for all machines at once by the query of the disks.
+    MachineBackup,
 }
 
 /// The settings that one read answers.
@@ -72,13 +76,14 @@ fn settings_of(read: SettingRead) -> &'static [&'static str] {
         SettingRead::PostgresTls => &["ssl_enforcement"],
         SettingRead::SqlEncryption => &["tde_enabled"],
         SettingRead::SqlAuditing => &["audit_enabled"],
-        SettingRead::SecretAge => &["age_days"],
+        SettingRead::SecretAge => &["age_days", "expiry_next", "expiry_later_count", "expiry_never_count"],
         SettingRead::PrivilegedRoleGrants => &["role_assignments"],
         SettingRead::RolePermissions => {
             &["role_name", "role_actions", "role_not_actions", "role_data_actions", "role_not_data_actions"]
         }
         SettingRead::FrontDoorOrigins => &["origin_hosts"],
         SettingRead::DiskBackup => &["snapshot_policy_present"],
+        SettingRead::MachineBackup => &["backup_enabled"],
     }
 }
 
@@ -102,6 +107,7 @@ fn reads_for(row: &Value) -> Vec<SettingRead> {
         // Only Front Door Standard and Premium keep their origins in origin groups.
         "microsoft.cdn/profiles" if is_front_door(row) => vec![FrontDoorOrigins],
         "microsoft.compute/disks" => vec![DiskBackup],
+        "microsoft.compute/virtualmachines" => vec![MachineBackup],
         _ => Vec::new(),
     }
 }
@@ -110,6 +116,11 @@ fn is_front_door(row: &Value) -> bool {
     row.pointer("/sku/name")
         .and_then(Value::as_str)
         .is_some_and(|sku| sku.to_ascii_lowercase().ends_with("_azurefrontdoor"))
+}
+
+/// One query answers it for all resources at once.
+fn is_backup(read: SettingRead) -> bool {
+    matches!(read, SettingRead::DiskBackup | SettingRead::MachineBackup)
 }
 
 /// The resource a read asks Azure about. Assignments of one role share a single read.
@@ -206,7 +217,7 @@ impl SettingReadCache {
             // A disk of a node pool never has an answer, so only an old one counts for a disk.
             let older = |key: &ReadKey, entry: &CachedRead| match &entry.answer {
                 Some((at, _)) => *at < since,
-                None => key.1 != SettingRead::DiskBackup,
+                None => !is_backup(key.1),
             };
             let ids: HashSet<&str> = Self::of(entries, resources)
                 .filter(|(key, entry)| older(key, entry))
@@ -343,7 +354,7 @@ impl Reader<'_> {
                 }
                 origin_hosts(&origins)
             }
-            SettingRead::DiskBackup => return None,
+            SettingRead::DiskBackup | SettingRead::MachineBackup => return None,
         };
         match settings {
             Value::Object(settings) => Some(settings),
@@ -377,7 +388,10 @@ fn diagnostic_settings(rows: &[Value]) -> Value {
                     .as_array()
                     .is_some_and(|logs| logs.iter().any(|l| l["enabled"].as_bool() == Some(true)))
         })
-        .map(|row| json!({ "name": row["name"].as_str().unwrap_or("") }))
+        .map(|row| {
+            let workspace = row["properties"]["workspaceId"].as_str().and_then(|id| id.rsplit('/').next());
+            json!({ "name": row["name"].as_str().unwrap_or(""), "workspace": workspace.unwrap_or("").to_ascii_lowercase() })
+        })
         .collect();
     json!({ "diagnostic_settings": routed })
 }
@@ -413,9 +427,11 @@ fn state_is_enabled(answer: &Value) -> Option<bool> {
     answer["properties"]["state"].as_str().map(|state| state.eq_ignore_ascii_case("enabled"))
 }
 
-/// The age of the oldest enabled secret, counted from when its current version was created.
+/// The age of the oldest enabled secret, counted from when its current version was created, and the next end
+/// dates. The names stay in Azure: a question for them reads them there.
 fn secret_age(rows: &[Value], now_ms: i64) -> Option<Value> {
     let mut oldest = 0;
+    let (mut ends, mut without) = (Vec::new(), 0);
     for row in rows {
         let attributes = &row["properties"]["attributes"];
         if attributes["enabled"].as_bool() == Some(false) {
@@ -423,8 +439,15 @@ fn secret_age(rows: &[Value], now_ms: i64) -> Option<Value> {
         }
         let created_ms = attributes["created"].as_i64()?.checked_mul(1_000)?;
         oldest = oldest.max(now_ms.saturating_sub(created_ms) / MILLIS_PER_DAY);
+        match attributes["exp"].as_i64().and_then(|end| end.checked_mul(1_000)) {
+            Some(end) => ends.push(crate::mandatory_monitoring_observer::collectors::format_iso_utc(end).chars().take(10).collect::<String>()),
+            None => without += 1,
+        }
     }
-    Some(json!({ "age_days": oldest }))
+    ends.sort();
+    let later = ends.len().saturating_sub(KEPT_ENDS);
+    ends.truncate(KEPT_ENDS);
+    Some(json!({ "age_days": oldest, "expiry_next": ends, "expiry_later_count": later, "expiry_never_count": without }))
 }
 
 /// Roles that people and groups hold on the subscription itself. A role activated for a limited
@@ -489,27 +512,34 @@ fn role_permissions(answer: &Value) -> Option<Value> {
     }))
 }
 
-/// Whether each disk has a backup, by lower-case disk id. A disk that belongs to a scale set
-/// instance is left out: its instance is replaced, not restored.
-fn disk_backup(backups: &[Value], disks: &[Value]) -> BTreeMap<String, bool> {
-    let text = |row: &Value, key: &str| row[key].as_str().unwrap_or("").to_ascii_lowercase();
-    let protected: BTreeSet<String> = backups
+fn lower(row: &Value, key: &str) -> String {
+    row[key].as_str().unwrap_or("").to_ascii_lowercase()
+}
+
+/// What a backup runs for, by lower-case id.
+fn protected(backups: &[Value]) -> BTreeSet<String> {
+    backups
         .iter()
         .filter(|item| {
-            let state = text(item, "state");
+            let state = lower(item, "state");
             !["stopped", "paused", "suspended", "error", "notprotected"]
                 .iter()
                 .any(|inactive| state.contains(inactive))
         })
-        .map(|item| text(item, "source"))
+        .map(|item| lower(item, "source"))
         .filter(|source| !source.is_empty())
-        .collect();
+        .collect()
+}
+
+/// Whether each disk has a backup, by lower-case disk id. A disk that belongs to a scale set
+/// instance is left out: its instance is replaced, not restored.
+fn disk_backup(protected: &BTreeSet<String>, disks: &[Value]) -> BTreeMap<String, bool> {
     disks
         .iter()
-        .filter(|disk| !text(disk, "managedBy").contains("/virtualmachinescalesets/"))
+        .filter(|disk| !lower(disk, "managedBy").contains("/virtualmachinescalesets/"))
         .map(|disk| {
-            let id = text(disk, "id");
-            let covered = protected.contains(&id) || protected.contains(&text(disk, "managedBy"));
+            let id = lower(disk, "id");
+            let covered = protected.contains(&id) || protected.contains(&lower(disk, "managedBy"));
             (id, covered)
         })
         .collect()
@@ -589,11 +619,17 @@ pub(super) async fn add_observed_settings(
     }
 
     let is_changed = |key: &ReadKey| !changed.is_empty() && changed.contains(&to_neutral_id(&key.0));
+    let all_returned = subscriptions.iter().all(|id| {
+        rows.iter().any(|row| {
+            row["type"].as_str().is_some_and(|kind| kind.eq_ignore_ascii_case("microsoft.resources/subscriptions"))
+                && row["id"].as_str().and_then(|path| path.rsplit('/').next()).is_some_and(|one| one.eq_ignore_ascii_case(id))
+        })
+    });
     let shared: &[Value] = rows;
     let mut asked = std::collections::HashSet::new();
     let due: Vec<&(usize, ReadKey)> = known
         .iter()
-        .filter(|(_, key)| key.1 != SettingRead::DiskBackup)
+        .filter(|(_, key)| !is_backup(key.1))
         .filter(|(_, key)| (is_changed(key) || cache.is_due(key)) && asked.insert(key))
         .take(MAX_READS_PER_CYCLE)
         .collect();
@@ -609,21 +645,34 @@ pub(super) async fn add_observed_settings(
     });
     let _ = tokio::time::timeout(CYCLE_TIME_LIMIT, reads).await;
 
-    let disks: Vec<&ReadKey> =
-        known.iter().map(|(_, key)| key).filter(|key| key.1 == SettingRead::DiskBackup).collect();
-    if !disks.is_empty() {
-        let backups = query_arg_paginated(arm_base, token, subscriptions, BACKUP_ITEMS_KQL).await;
-        let owners = query_arg_paginated(arm_base, token, subscriptions, DISK_OWNERS_KQL).await;
-        // One failed query says nothing about the disks, so what was known of them stays for a while.
-        if let (Ok(backups), Ok(owners)) = (backups, owners) {
-            if backups.complete && owners.complete {
-                let backed_up = disk_backup(&backups.rows, &owners.rows);
-                for key in disks {
-                    let answer = backed_up.get(&key.0).map(|covered| {
-                        Map::from_iter([(String::from("snapshot_policy_present"), json!(covered))])
-                    });
-                    cache.record(key.clone(), answer, true);
-                }
+    let of = |read: SettingRead| known.iter().map(|(_, key)| key).filter(move |key| key.1 == read).collect::<Vec<&ReadKey>>();
+    let (disks, machines) = (of(SettingRead::DiskBackup), of(SettingRead::MachineBackup));
+    // A failed query says nothing about the disks and machines, so what was known of them stays for a while.
+    let backups = if disks.is_empty() && machines.is_empty() {
+        None
+    } else {
+        query_arg_paginated(arm_base, token, subscriptions, BACKUP_ITEMS_KQL).await.ok().filter(|answer| answer.complete)
+    };
+    if let Some(backups) = backups {
+        let protected = protected(&backups.rows);
+        for key in machines {
+            // Resource Graph leaves out a subscription that FDAI cannot read, and says nothing about it.
+            let covered = protected.contains(&key.0);
+            let answer = (covered || all_returned).then(|| Map::from_iter([(String::from("backup_enabled"), json!(covered))]));
+            cache.record(key.clone(), answer, true);
+        }
+        let owners = if disks.is_empty() {
+            None
+        } else {
+            query_arg_paginated(arm_base, token, subscriptions, DISK_OWNERS_KQL).await.ok().filter(|answer| answer.complete)
+        };
+        if let Some(owners) = owners {
+            let backed_up = disk_backup(&protected, &owners.rows);
+            for key in disks {
+                let answer = backed_up.get(&key.0).map(|covered| {
+                    Map::from_iter([(String::from("snapshot_policy_present"), json!(covered))])
+                });
+                cache.record(key.clone(), answer, true);
             }
         }
     }

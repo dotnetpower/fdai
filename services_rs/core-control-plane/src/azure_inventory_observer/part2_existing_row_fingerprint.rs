@@ -97,6 +97,7 @@ fn is_being_deleted(envelope: &Value) -> bool {
 async fn load_existing(
     client: &mut PgWireClient,
     filter: &str,
+    with_settings: &BTreeSet<String>,
     existing: &mut HashMap<String, ExistingRowMeta>,
 ) -> Result<(), String> {
     let sql = format!(
@@ -114,6 +115,7 @@ async fn load_existing(
             fingerprint: existing_row_fingerprint(&envelope),
             updated_recently: recent.is_some_and(|s| matches!(s, "t" | "true" | "TRUE" | "1")),
             has_properties: properties_were_read(&envelope),
+            settings: with_settings.contains(id).then(|| super::setting_growth::SettingsApart::of(&envelope)),
             being_deleted: is_being_deleted(&envelope),
             state: String::from(envelope["properties"]["state"].as_str().unwrap_or("")),
             revision: row.get(3).and_then(|v| v.as_deref()).and_then(|v| v.trim().parse().ok()),
@@ -784,11 +786,16 @@ pub(super) async fn persist_observed_rows(
 
     // Load existing Resource rows for observed subscription scopes, and the ones that belong to no
     // subscription, such as a built-in role definition.
+    let with_settings: BTreeSet<String> = projected_by_id
+        .iter()
+        .filter(|(_, rec)| super::setting_growth::has_settings(&rec.envelope_json))
+        .map(|(id, _)| id.clone())
+        .collect();
     let mut existing: HashMap<String, ExistingRowMeta> = HashMap::new();
     for scope in &observed_scopes {
         let eq_lit = pg_quote_literal(scope);
         let like_lit = pg_quote_literal(&format!("{scope}/%"));
-        load_existing(&mut client, &format!("id = {eq_lit} OR id LIKE {like_lit}"), &mut existing).await?;
+        load_existing(&mut client, &format!("id = {eq_lit} OR id LIKE {like_lit}"), &with_settings, &mut existing).await?;
     }
     let in_observed_scope = |id: &str| observed_scopes.contains(id.split('/').next().unwrap_or(""));
     let elsewhere: Vec<String> = projected_by_id
@@ -803,7 +810,7 @@ pub(super) async fn persist_observed_rows(
     if !elsewhere.is_empty() {
         unscoped.push_str(&format!(" OR id IN ({})", elsewhere.join(", ")));
     }
-    load_existing(&mut client, &unscoped, &mut existing).await?;
+    load_existing(&mut client, &unscoped, &with_settings, &mut existing).await?;
     let known_scopes = scopes_read_before(&mut client, lane).await;
     let newer_states = super::state_watch::recently_changed(&mut client, seed.started_ms).await;
 
@@ -1627,10 +1634,17 @@ pub(super) async fn persist_observed_rows(
         existing.get(&rec.neutral_id).is_some_and(|prev| !prev.has_properties)
             && properties_were_read(&rec.envelope_json)
     };
+    // A setting that this version began to collect, or keeps in more detail, was there before too.
+    let only_learned = |rec: &ProjectedResource| {
+        existing
+            .get(&rec.neutral_id)
+            .and_then(|prev| prev.settings.as_ref())
+            .is_some_and(|before| before.only_grew_to(&rec.envelope_json))
+    };
     let change_ids: Vec<&String> = to_insert
         .iter()
         .filter(|rec| known(rec))
-        .chain(to_update.iter().filter(|rec| !first_read(rec)))
+        .chain(to_update.iter().filter(|rec| !first_read(rec) && !only_learned(rec)))
         .map(|rec| &rec.neutral_id)
         .chain(&deleted_ids)
         .take(MAX_PERSISTED_CHANGE_NODES)

@@ -33,6 +33,41 @@ const READS_SQL: &str = concat!(
     "FROM (", reads_sql!(), ") reads ORDER BY scope"
 );
 
+/// Seconds since all settings of a subscription were read. The quick read in between only takes the states.
+const SETTINGS_SQL: &str = "SELECT s.key, greatest(0, extract(epoch FROM now())::bigint - s.value::bigint / 1000)::text \
+     FROM state_kv k, jsonb_each_text(COALESCE(k.value->'scopes_read_in_depth', '{}'::jsonb)) s \
+     WHERE k.key = 'inventory-observer:latest-status'";
+
+/// The last whole read writes `ok` only when every link was stored.
+const LINKS_SQL: &str = "SELECT COALESCE(value#>>'{lanes,arg_deep,status}', '') FROM state_kv WHERE key = 'inventory-observer:latest-status'";
+
+/// How old the settings of each subscription are, and whether the last whole read kept every link.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SettingsReads {
+    ages: HashMap<String, i64>,
+    pub(crate) has_every_link: bool,
+}
+
+impl SettingsReads {
+    pub(crate) async fn load(db: &DbHandle) -> Self {
+        let Ok(read) = db.query_many_readonly(&[SETTINGS_SQL, LINKS_SQL]).await else { return Self::default() };
+        Self {
+            ages: read[0].rows.iter().filter_map(|row| Some((cell_str(row, 0), cell_i64(row, 1)?))).collect(),
+            has_every_link: read[1].rows.first().is_some_and(|row| cell_str(row, 0) == "ok"),
+        }
+    }
+
+    /// Age in seconds of the oldest settings of these subscriptions. `None` when one of them was never read.
+    pub(crate) fn age<'a>(&self, scopes: impl IntoIterator<Item = &'a str>) -> Option<i64> {
+        scopes.into_iter().map(|scope| self.ages.get(scope).copied()).collect::<Option<Vec<i64>>>()?.into_iter().max()
+    }
+
+    /// Whether a subscription is missing in a record that exists.
+    pub(crate) fn never_read(&self, scope: &str) -> bool {
+        !self.ages.is_empty() && !self.ages.contains_key(scope)
+    }
+}
+
 /// Condition for a resource whose subscription was not read lately. One without any record is not late:
 /// nothing is known about it.
 pub(crate) const LATE_SQL: &str = concat!(

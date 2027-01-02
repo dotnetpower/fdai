@@ -18,6 +18,10 @@
 //! The update agent does the same with its own account. The installer named the object ID of that account, so
 //! another account with such a name proves nothing. The agent creates only the job for the database, and reads
 //! the settings right before it.
+//!
+//! When the agent brings a license, it reads the settings of Core and writes Core seconds later. Any use of
+//! its account could do that. The proof is that Core then accepted a license that the issuer signed, which
+//! Core keeps with the time, and only once.
 
 use super::install_roles::{Done, InstallRecord, Installation, Own, Place};
 use std::collections::BTreeMap;
@@ -50,6 +54,10 @@ pub(crate) const LONGEST_UPDATE_MS: i64 = 180 * MINUTE_MS;
 const BEFORE_JOB_MS: i64 = 10 * MINUTE_MS;
 /// The agent copies nothing between its reading and its job.
 const AGENT_BEFORE_JOB_MS: i64 = MINUTE_MS;
+/// The agent reads the settings of Core and writes Core with its next request.
+const LICENSE_WRITE_MS: i64 = 15_000;
+/// Core starts again with the license and accepts it.
+const LICENSE_ACCEPTED_MS: i64 = 10 * MINUTE_MS;
 /// Two steps of an update follow each other this closely.
 const NEXT_STEP_MS: i64 = 5 * MINUTE_MS;
 const CLOCK_MS: i64 = 15_000;
@@ -125,6 +133,9 @@ impl Installation {
             if let Some(update) = updates.iter().find(|update| update.by == asked.by && update.ip == asked.ip && update.span_ms.contains(&asked.at_ms)) {
                 act.update = Some(update.first.to_string());
                 own.push(act);
+            } else if let Some(write) = self.brought_license(records, asked) {
+                act.update = Some(write.correlation.clone());
+                own.push(act);
             } else if self.setup_ms().contains(&asked.at_ms) && self.just_wrote(records, asked) {
                 own.push(act);
             } else if now_ms - asked.at_ms < WAIT_MS {
@@ -132,6 +143,25 @@ impl Installation {
             }
         }
         (own, open)
+    }
+
+    /// The write of Core with which the agent brought the license that Core then accepted.
+    fn brought_license<'a>(&self, records: &[&'a InstallRecord], reading: &InstallRecord) -> Option<&'a InstallRecord> {
+        let (core, accepted_ms) = (self.core_app.as_deref()?, self.license_accepted_ms?);
+        let is_core = reading.path == format!("{}/providers/microsoft.app/containerapps/{core}", self.group);
+        if !is_core || Some(reading.by.as_str()) != self.update_agent() {
+            return None;
+        }
+        records.iter().copied().find(|record| {
+            record.operation == APP_WRITE
+                && record.status == "started"
+                && !record.correlation.is_empty()
+                && record.path == reading.path
+                && record.by == reading.by
+                && record.ip == reading.ip
+                && (reading.at_ms..=reading.at_ms + LICENSE_WRITE_MS).contains(&record.at_ms)
+                && (record.at_ms..=record.at_ms + LICENSE_ACCEPTED_MS).contains(&accepted_ms)
+        })
     }
 
     fn just_wrote(&self, records: &[&InstallRecord], reading: &InstallRecord) -> bool {
