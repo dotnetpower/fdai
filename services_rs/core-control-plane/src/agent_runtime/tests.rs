@@ -905,6 +905,8 @@ agent_tests! {
             .parse().expect("round");
         let mut later = lab;
         later.runtime.clock_offset_s = if round % 2 == 0 { 30 * 24 * 3600 } else { 0 };
+        // The resources were read at that later time too. An old record would hold the change back.
+        later.observed(-later.runtime.clock_offset_s).await;
         later.settle().await;
         later.db.query("UPDATE agent_state SET value = '{\"at_s\": 1}' \
             WHERE agent = 'Loki' AND key = 'rehearsal'").await;
