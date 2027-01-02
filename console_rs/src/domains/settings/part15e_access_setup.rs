@@ -10,7 +10,7 @@ use super::super::part8_deployment_identities::{LiveRbacSnapshot, ObservedRoleAs
 use super::super::part8b_vault_secrets::covers;
 use super::{safe_segment, short_hash};
 use crate::account_profile::is_uuid;
-use fdai_domain_core::conversation_grounding::vm_inside;
+use fdai_domain_core::conversation_grounding::inside_looks;
 use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -31,6 +31,9 @@ const TIMED: &str = "/providers/Microsoft.Authorization/roleAssignmentScheduleRe
 const TIMED_API: &str = "2020-10-01";
 /// For how long a role can be given, when it is not given for good.
 pub(super) const HOURS: [u64; 3] = [8, 24, 168];
+/// A role for one change only. The window takes it back when the change has ended. If somebody closes the window
+/// before, the Owners are told after these hours.
+const ONCE_HOURS: u64 = 4;
 /// Purpose and reason of a permission that a question in the chat needed.
 const ASKED: &str = "asked";
 /// Azure needs some minutes before a new permission works. A refusal after this time counts again.
@@ -94,6 +97,11 @@ fn asked_role(one: &Value) -> Option<&'static str> {
     CHANGE_ROLES.iter().find(|(role, _)| at_resource && role.eq_ignore_ascii_case(name.trim())).map(|(_, id)| *id)
 }
 
+/// Whether the identity that carries out approved changes needs this role to change one resource.
+fn is_for_change(component: &str, role: &str) -> bool {
+    CHANGERS.contains(&component) && CHANGE_ROLES.iter().any(|(known, _)| known.eq_ignore_ascii_case(role))
+}
+
 fn role_id(name: &str) -> Option<&'static str> {
     ROLES.iter().find(|(role, _)| role.eq_ignore_ascii_case(name.trim())).map(|(_, id)| *id)
 }
@@ -154,7 +162,7 @@ fn assignment_name(principal: &str, role: &str, scope: &str) -> String {
 
 /// What does not work without a permission.
 fn effect(purpose: &str, role: &str, component: &str) -> (&'static str, &'static str) {
-    if CHANGERS.contains(&component) && matches!(purpose, ASKED | "taken") && CHANGE_ROLES.iter().any(|(known, _)| *known == role) {
+    if matches!(purpose, ASKED | "taken") && is_for_change(component, role) {
         return ("승인해도 FDAI가 이 리소스를 변경하지 못합니다.", "FDAI cannot change this resource, even after an approval.");
     }
     match (purpose, role) {
@@ -336,6 +344,8 @@ fn grant_row(known: &Known<'_>, reason: &str, component: &str, name: &str, princ
         "role": role.0, "role_id": role.1, "scope": scope, "effect": pair(effect(purpose, role.0, component)),
         "parts": missing.iter().map(|p| grant_part(p, role.1, scope)).collect::<Vec<_>>(),
         "own_rights": format!("{scope}{OWN_RIGHTS}"), "own_eligible": format!("{scope}{OWN_ELIGIBLE}"), "own_eligible_query": OWN_ELIGIBLE_QUERY,
+        // The hours after which the Owners are told, for a role that is only needed while one change runs.
+        "once_hours": is_for_change(component, role.0).then_some(ONCE_HOURS),
         "command": command.join("\n")
     }))
 }
@@ -600,6 +610,8 @@ pub(super) fn plan(pending: &str, snapshot: &LiveRbacSnapshot, design: &Value, s
         }
     }
 
+    once_rows(&mut out, steps);
+
     // What somebody took back here can be given again.
     let offered: BTreeSet<String> = out.grants.iter().flat_map(|g| list(g, "parts").into_iter().filter_map(|p| Some(p["path"].as_str()?.to_ascii_lowercase())).collect::<Vec<_>>()).collect();
     for step in steps.values().filter(|s| s["state"] == "revoked") {
@@ -613,6 +625,32 @@ pub(super) fn plan(pending: &str, snapshot: &LiveRbacSnapshot, design: &Value, s
     out.grants.truncate(MAX_ROWS);
     out.revokes.truncate(MAX_ROWS);
     out
+}
+
+/// A role that was given for one change can be taken back at once, before the inventory has read it.
+fn once_rows(out: &mut Access, steps: &Map<String, Value>) {
+    for step in steps.values().filter(|s| s["once"] == true && s["state"] == "granted" && !is_over(s)) {
+        let text = |key: &str| step[key].as_str().unwrap_or_default();
+        let (principal, role, scope) = (text("principal"), text("role"), text("scope"));
+        let Some((_, id)) = CHANGE_ROLES.iter().find(|(known, _)| *known == role) else { continue };
+        let given = ObservedRoleAssignment {
+            name: assignment_name(principal, id, scope),
+            principal_id: principal.to_string(),
+            role_definition_id: format!("/providers/Microsoft.Authorization/roleDefinitions/{id}"),
+            role_name: role.to_string(),
+            scope: scope.to_string(),
+            ..ObservedRoleAssignment::default()
+        };
+        let entry = json!({ "entry_id": step["component"] });
+        let held = Held { entry: &entry, name: text("name"), assignment: &given };
+        let words = pair(("변경 한 번을 위해 준 권한입니다. 변경이 끝났으면 회수하세요.", "It was given for one change. Take it back when the change has ended."));
+        let Some(row) = revoke_row(&held, "once", false, words) else { continue };
+        let same = |r: &Value| r["parts"][0]["path"].as_str().zip(row["parts"][0]["path"].as_str()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+        match out.revokes.iter_mut().find(|r| same(r)) {
+            Some(known) => *known = row,
+            None => out.revokes.push(row),
+        }
+    }
 }
 
 /// The name and the part of FDAI of one of its own identities.
@@ -660,14 +698,20 @@ pub(super) fn need_for_chat(one: &Value, plan: &Access, snapshot: &LiveRbacSnaps
     let (principal, role, scope) = (text("principal"), text("role"), text("scope"));
     if one["only_lent"] == true && is_scope(scope) {
         let inside = (one["detail"].is_object()).then(|| {
-            let service = one["detail"]["service"].as_str().unwrap_or_default();
-            json!({ "target": scope, "service": service, "commands": vm_inside::commands(one["detail"]["windows"] == true, service) })
+            // Exactly these fields come back with the yes, so what runs is what was shown.
+            let mut inside = one["detail"].clone();
+            inside["target"] = json!(scope);
+            inside["commands"] = json!(inside_looks::commands(scope, one["detail"]["windows"] == true, &one["detail"]));
+            inside
         });
         // FDAI never gets this role, so there is nothing to give and nothing to ask an administrator for.
         return Some(json!({
             "key": null, "role": role, "scope": scope, "place": place_name(scope, names), "account": own_account(principal, snapshot, design).map(|(name, _)| name),
             "is_person": one["is_person"], "lendable": one["lendable"], "settling": false, "only_lent": true, "inside": inside,
             "effect": pair(match role {
+                _ if inside.as_ref().is_some_and(|inside| inside["look"] == "cpu") => ("60초 동안 CPU를 쓰는 메서드와 스레드를 읽습니다. Java는 표본을 뽑을 때마다 몇 밀리초 멈출 수 있습니다", "Reads for 60 seconds which methods and threads use the processor. Java may pause for some milliseconds at each sample"),
+                _ if inside.as_ref().is_some_and(|inside| inside["look"] == "memory") => ("메모리와 스레드를 읽습니다. Java는 큰 객체, GC, 잠금도 읽으며 힙 크기에 따라 잠시 멈출 수 있습니다", "Reads the memory and the threads. For Java also the large objects, garbage collection and locks, which may pause it for a moment depending on its heap"),
+                _ if inside.as_ref().is_some_and(|inside| inside["look"] == "reach") => ("대상에 실제로 연결해 봅니다. 데이터는 보내지 않습니다. 같은 주소에 연결하는 다른 프로그램도 주소와 시각까지 보입니다", "Really connects to the target. No data is sent. Connections of other programs to the same address are seen too, but never what they send"),
                 "Virtual Machine Contributor" if inside.is_some() => ("VM 안에서 디스크, 메모리, 서비스, 최근 오류를 읽는 명령을 한 번 실행합니다", "Runs read-only commands once inside the VM: disks, memory, services and the last errors"),
                 "Virtual Machine Contributor" => ("VM이 켜질 때 남긴 마지막 기록을 읽습니다", "Reads the last record that the VM wrote while it started"),
                 "Website Contributor" => ("운영과 스테이징에서 서로 다른 앱 설정의 이름을 읽습니다. 값은 보여 주지 않습니다", "Reads the names of the app settings that differ between production and a slot. No value is shown"),
@@ -748,7 +792,7 @@ pub(super) fn described(targets: &[Value], before: &Value, keys: &[&str]) -> Opt
                 None => row["parts"].as_array()?.iter().map(|p| &p["principal"]).collect(),
             };
             Some(json!({ "key": key, "change": row["change"], "name": row["name"], "component": row["component"], "role": row["role"],
-                "role_id": row["role_id"], "scope": row["scope"], "principals": principals }))
+                "role_id": row["role_id"], "scope": row["scope"], "once_hours": row["once_hours"], "principals": principals }))
         })
         .collect()
 }
@@ -757,9 +801,11 @@ pub(super) fn described(targets: &[Value], before: &Value, keys: &[&str]) -> Opt
 pub(super) fn with_times(mut rows: Vec<Value>, times: &[(Option<u64>, bool)], at_ms: u64) -> Option<Vec<Value>> {
     for (row, (hours, reminds)) in rows.iter_mut().zip(times) {
         let Some(hours) = hours else { continue };
-        if row["change"] != "grant" || !HOURS.contains(hours) {
+        let once = row["once_hours"].as_u64() == Some(*hours) && *reminds;
+        if row["change"] != "grant" || !(once || HOURS.contains(hours)) {
             return None;
         }
+        row["once"] = json!(once);
         row["hours"] = json!(hours);
         row["until_ms"] = json!(at_ms + hours * 3_600_000);
         row["reminds"] = json!(reminds);
@@ -778,7 +824,7 @@ pub(super) fn steps_after(before: &Value, phase: &str, done: &[Value], at_ms: u6
         for principal in row["principals"].as_array().into_iter().flatten().filter_map(Value::as_str) {
             let mut step = json!({ "state": if text("change") == "grant" { "granted" } else { "revoked" }, "principal": principal, "name": row["name"],
                 "component": row["component"], "role": row["role"], "scope": row["scope"], "at_ms": at_ms });
-            for key in ["until_ms", "reminds"].iter().filter(|key| !row[**key].is_null()) {
+            for key in ["until_ms", "reminds", "once"].iter().filter(|key| !row[**key].is_null()) {
                 step[*key] = row[*key].clone();
             }
             steps.insert(part_key(principal, text("role_id"), text("scope")), step);
@@ -897,6 +943,20 @@ mod tests {
         let offered = give(change(CONSOLE, role, &vm));
         let shown = need_for_chat(&change(CONSOLE, role, &vm), &offered, &snapshot, &executor, &Value::Null).unwrap();
         assert_eq!((&shown["key"], &shown["for_change"], offered.grants[0]["role"].as_str()), (&offered.grants[0]["key"], &json!(true), Some(role)));
+        // Given for one change only, it can be taken back at once, and the Owners are told when nobody did.
+        let row = &offered.grants[0];
+        assert_eq!((row["once_hours"].as_u64(), plan.grants[0]["once_hours"].as_u64()), (Some(ONCE_HOURS), None));
+        let rows = described(&offered.targets(), &Value::Null, &[row["key"].as_str().unwrap()]).unwrap();
+        assert!(with_times(rows.clone(), &[(Some(ONCE_HOURS), false)], 0).is_none() && with_times(rows.clone(), &[(Some(5), true)], 0).is_none());
+        let rows = with_times(rows, &[(Some(ONCE_HOURS), true)], super::super::now_ms()).unwrap();
+        let given = steps_after(&Value::Null, "applied", &rows, super::super::now_ms());
+        let back = super::plan("", &snapshot, &Value::Null, &given);
+        assert_eq!((back.revokes.len(), &back.revokes[0]["reason"], &back.revokes[0]["parts"][0]["path"]), (1, &json!("once"), &row["parts"][0]["path"]));
+        assert!(allowed(&back.targets(), "DELETE", row["parts"][0]["path"].as_str().unwrap(), "", &Value::Null).is_some());
+        let taken = described(&back.targets(), &Value::Null, &[back.revokes[0]["key"].as_str().unwrap()]).unwrap();
+        let gone = steps_after(&json!({ "steps": given }), "undone", &taken, 1);
+        assert!(gone.len() == 1 && super::plan("", &snapshot, &Value::Null, &gone).revokes.is_empty());
+
         let mut read = change(CONSOLE, role, &vm);
         read["for_change"] = json!(false);
         for refused in [read, change(AGENT, role, &vm), change(CONSOLE, "Contributor", &vm), change(CONSOLE, "User Access Administrator", &vm), change(CONSOLE, role, &format!("{SUB}/resourceGroups/rg-a"))] {

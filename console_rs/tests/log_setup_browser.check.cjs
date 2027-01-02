@@ -281,6 +281,49 @@ const SCENARIOS = {
       if (lang === "en") assert.doesNotMatch(await on.text(), /[가-힣]/);
     }
   },
+  async "a role for one change is taken back when that change has ended, or on a click"(browser) {
+    const scope = "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm-1", base = `${scope}/roleAssignments`;
+    const part = { principal: "p", path: `${base}/one`, list_path: base, list_query: "q", body: { normal: true } };
+    const words = { place: { ko: "vm-1", en: "vm-1" }, effect: { ko: "변경하지 못합니다.", en: "No change." }, name: "id-executor", role: "Virtual Machine Contributor", role_id: "role", scope, command: "az role" };
+    const grant = { ...words, path: "a1", key: "a1", change: "grant", reason: "asked", once_hours: 4, parts: [part] };
+    const back = { ...words, path: "r1", key: "r1", change: "revoke", reason: "once", parts: [{ principal: "p", path: part.path.toUpperCase().replace("/SUBSCRIPTIONS", "/subscriptions") }] };
+    const setup = plan({ item: "access", workspaces: [], groups: [], targets: [grant, back], poll_ms: 1 });
+    for (const [lang, ends] of [["ko", "change"], ["en", "click"], ["en", "refused"]]) {
+      const writes = [], asked = [];
+      let given = false, refuse = ends === "refused";
+      const run = (method, url, body) => {
+        if (method === "PUT") { writes.push([method, body]); given = true; return { status: 201, body: {} }; }
+        if (method === "DELETE") { writes.push([method]); if (refuse) return { status: 401, body: {} }; given = false; return { status: 200, body: {} }; }
+        if (url !== base) return given ? { status: 200, body: {} } : { status: 404, body: null };
+        return { status: 200, body: { value: given ? [{ properties: { roleDefinitionId: "/x/role" } }] : [] } };
+      };
+      const on = await openWindow(browser, { cloud: { run }, setup, query: `?item=access&lang=${lang}&scope=&plan=a1` });
+      let now = "none";
+      await on.page.context().route("**/logs/access/change**", (route) => {
+        const query = new URL(route.request().url()).searchParams;
+        asked.push([query.get("scope"), query.get("since")]);
+        return route.fulfill({ json: query.has("since") ? { state: now, made: true } : { state: "none", since: 12345 } });
+      });
+      await on.page.click('[data-act="check"]');
+      assert.equal(await on.page.inputValue("[data-hours]"), "4", "the shortest time is offered first");
+      if (process.argv[2]) await on.page.screenshot({ path: `${process.argv[2]}/once-${lang}.png`, fullPage: true });
+      await on.page.click('[data-act="go"]');
+      await on.page.waitForSelector('[data-act="takeBack"]');
+      assert.deepEqual([on.records, writes.map(([m]) => m)], [["started:0", "applied:1"], ["PUT"]]);
+      for (const [state, text] of [["waiting", /승인을 기다리고|waits for its approval/], ["running", /실행하고 있습니다|is running/]]) {
+        now = state;
+        await on.page.waitForFunction((t) => new RegExp(t).test(document.getElementById("ls").textContent), text.source);
+      }
+      if (process.argv[2]) await on.page.screenshot({ path: `${process.argv[2]}/once-waits-${lang}.png`, fullPage: true });
+      assert.equal(writes.length, 1, "nothing is taken back while the change runs");
+      if (ends === "change") now = "ended"; else await on.page.click('[data-act="takeBack"]');
+      await on.page.waitForSelector(ends === "refused" ? 'a[href*="do=undo"]' : '[data-act="close"]');
+      assert.deepEqual([writes.map(([m]) => m), on.records.slice(2)], [["PUT", "DELETE"], ends === "refused" ? ["undo_started:0", "failed:0"] : ["undo_started:0", "undone:1"]]);
+      assert.deepEqual(asked.slice(0, 2), [[scope, null], [scope, "12345"]], "the time comes from the server");
+      assert.match(await on.text(), ends === "change" ? /변경이 끝났습니다. 권한을 회수하고/ : ends === "click" ? /taken back, as read back from Azure/ : /not taken back/);
+      if (lang === "en") assert.doesNotMatch(await on.text(), /[가-힣]/);
+    }
+  },
   async "every missing permission shows the own role, and only what that role allows can be picked"(browser) {
     const row = (key, scope) => ({ path: key, key, change: "grant", reason: "pending", component: "core", name: "id-core", role: "Reader", role_id: key, scope, place: { ko: `구독 ${key}`, en: `Subscription ${key}` }, effect: { ko: "비용이 보이지 않습니다.", en: "The cost is not shown." },
       own_rights: `${scope}/own`, own_eligible: `${scope}/later`, own_eligible_query: "q", parts: [{ principal: "p", path: `${scope}/a/${key}`, list_path: `${scope}/a`, list_query: "l", body: {} }], command: `az role grant ${key}` });
@@ -380,6 +423,27 @@ const SCENARIOS = {
       await on.go();
       assert.equal(cloud.settings[NAME].properties.logs.length, 3);
       assert.doesNotMatch(await on.page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }])), /TOKEN|CODE/);
+    }
+  },
+  async "a role for one change says until when the sign-in works, and offers a new one before its end"(browser) {
+    const scope = "/subscriptions/s/rg/vm-1", base = `${scope}/roles`, words = { place: { ko: "vm-1", en: "vm-1" }, effect: { ko: "변경하지 못합니다.", en: "No change." }, name: "id-executor", role: "Virtual Machine Contributor", role_id: "role", scope, command: "az role" };
+    const grant = { ...words, path: "a1", key: "a1", change: "grant", reason: "asked", once_hours: 4, parts: [{ principal: "p", path: `${base}/one`, list_path: base, list_query: "q", body: {} }] };
+    for (const [lasts, said, silent] of [[3600, /This sign-in works until/, /ends soon/], [240, /ends soon or has ended/, /works until/]]) {
+      let given = false;
+      const run = (method) => { if (method === "PUT") { given = true; return { status: 201, body: {} }; } return { status: 200, body: { value: given ? [{ properties: { roleDefinitionId: "/x/role" } }] : [] } }; };
+      const login = (route, url, headers) => (url.pathname.endsWith("/token") ? route.fulfill({ headers, json: { access_token: "TOKEN", expires_in: lasts } })
+        : route.fulfill({ contentType: "text/html", body: `<script>location = "${url.searchParams.get("redirect_uri")}#code=CODE&state=${url.searchParams.get("state")}"</script>` }));
+      const setup = plan({ item: "access", workspaces: [], groups: [], targets: [grant], poll_ms: 1, cli_sign_in: false, sign_in: { tenant_id: "t", client_id: "c" } });
+      const on = await openWindow(browser, { cloud: { run }, login, setup, query: "?item=access&lang=en&scope=&plan=a1" });
+      await on.page.context().route("**/logs/access/change**", (route) => route.fulfill({ json: { state: "waiting", since: 5 } }));
+      await on.page.click('[data-act="sign"]');
+      await on.page.waitForSelector('[data-act="go"]');
+      await on.page.click('[data-act="go"]');
+      await on.page.waitForSelector('[data-act="takeBack"]');
+      await on.page.waitForFunction(() => /waits for its approval/.test(document.getElementById("ls").textContent));
+      assert.match(await on.text(), said);
+      assert.doesNotMatch(await on.text(), silent);
+      assert.equal(await on.page.locator('a[href*="do=undo"]').count(), lasts === 240 ? 1 : 0);
     }
   },
   async "many subscriptions get the activity log at once, and one that sends it to a central workspace is not picked"(browser) {

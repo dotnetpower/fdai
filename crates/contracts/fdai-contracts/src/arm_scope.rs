@@ -1,7 +1,7 @@
 // Copyright (c) 2026 FDAI contributors
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The Azure path behind an id of the inventory.
+//! The Azure path behind an id of the inventory, and the other way round.
 
 use crate::digest::sha256_hex_raw;
 
@@ -35,6 +35,15 @@ pub fn arm_scope(neutral_id: &str, subscription_id: &str) -> Option<String> {
     Some(format!("/subscriptions/{subscription}/resourceGroups{encoded}"))
 }
 
+/// The id that the inventory and the changes use for a resource, from its Azure path.
+#[must_use]
+pub fn neutral_id(arm_path: &str) -> Option<String> {
+    let path = arm_path.trim().to_ascii_lowercase();
+    let (subscription, rest) = path.strip_prefix("/subscriptions/")?.split_once("/resourcegroups/")?;
+    let neutral = format!("scope-{}/resource-group/{rest}", sha256_hex_raw(subscription.as_bytes()).get(..16)?);
+    arm_scope(&neutral, subscription).map(|_| neutral)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used)]
@@ -58,6 +67,8 @@ mod tests {
             )
         );
         assert_eq!(arm_scope(&vm, "00000000-0000-0000-0000-000000000002"), None);
+        let path = format!("/subscriptions/{SUBSCRIPTION}/resourceGroups/RG-app/providers/Microsoft.Compute/virtualMachines/vm-1");
+        assert_eq!((neutral_id(&path), neutral_id("/subscriptions/x/resourceGroups/rg"), neutral_id(SUBSCRIPTION)), (Some(vm.clone()), None, None));
         assert_eq!(arm_scope(&vm, "../../x"), None);
         for path in ["", "rg/../other", "rg//x"] {
             assert_eq!(arm_scope(&neutral(path), SUBSCRIPTION), None);

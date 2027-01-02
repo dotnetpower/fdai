@@ -1202,6 +1202,7 @@ pub fn build_connection_path_surface(surface_id: &str, way: &Value, as_of_kst: &
             "peering" => ("네트워크 연결(피어링)", "Peering"),
             "way into the service" => ("서비스 접근 설정", "Access to the service"),
             "name" => ("DNS 이름", "DNS name"),
+            "real test" => ("실제 연결 시험", "Real test"),
             _ => return None,
         };
         let is = step["is"].as_str().filter(|is| ["open", "blocked"].contains(is)).unwrap_or("unknown");
@@ -1216,6 +1217,12 @@ pub fn build_connection_path_surface(surface_id: &str, way: &Value, as_of_kst: &
         (0, n) => (format!("막힌 단계 없음, 확인하지 못한 단계 {n}개"), format!("No step blocks it, {n} not known")),
         (n, _) => (format!("{n}개 단계에서 막힘"), format!("Blocked at {n} {}", if n == 1 { "step" } else { "steps" })),
     };
+    let was_tested = way["steps"].as_array().is_some_and(|steps| steps.iter().any(|step| step["of"] == "real test"));
+    let (how_ko, how_en) = match (was_tested, steps.len()) {
+        (false, _) => ("저장된 설정으로 계산, 시험 통신은 하지 않음", "worked out from the settings, no test traffic was sent"),
+        (true, 1) => ("실제로 연결해 확인", "checked with a real connection"),
+        (true, _) => ("저장된 설정으로 계산하고 실제로 연결해 확인", "worked out from the settings and checked with a real connection"),
+    };
     let what = format!("{} {}", text(&way["protocol"], 8).to_uppercase(), way["port"].as_u64().unwrap_or(0));
     let end = |one: &Value| json!({"name": text(&one["name"], 120), "address": text(&one["address"], 48)});
     Some(AgUiSurface {
@@ -1223,8 +1230,8 @@ pub fn build_connection_path_surface(surface_id: &str, way: &Value, as_of_kst: &
         kind: "connection_path",
         title_ko: format!("연결 경로: {ko}"),
         title_en: format!("Connection path: {en}"),
-        subtitle_ko: format!("{what} · 저장된 설정으로 계산, 시험 통신은 하지 않음"),
-        subtitle_en: format!("{what} · worked out from the settings, no test traffic was sent"),
+        subtitle_ko: format!("{what} · {how_ko}"),
+        subtitle_en: format!("{what} · {how_en}"),
         epistemic_rank: 7,
         as_of_kst: sanitize_text(as_of_kst, 40),
         execution_authority: false,
@@ -1569,6 +1576,9 @@ mod tests {
         assert_eq!(drawn["payload"]["steps"].as_array().map(Vec::len), Some(3), "a step without a name in both languages is not drawn");
         assert_eq!(drawn["payload"]["steps"][2]["is"], "unknown");
         assert!(build_connection_path_surface("way-1", &Value::Null, "KST").is_none());
+        let tested = json!({"from": {"name": "web-1"}, "to": {"name": "db"}, "port": 5432, "protocol": "tcp", "steps": [{"of": "real test", "is": "blocked", "names": "0/3"}]});
+        let tested = build_connection_path_surface("way-1", &tested, "KST").unwrap().to_json();
+        assert_eq!((&tested["subtitle_ko"], &tested["payload"]["steps"][0]["label_en"]), (&json!("TCP 5432 · 실제로 연결해 확인"), &json!("Real test")));
         let causes = [json!({"cause": "a", "verdict": "yes", "because": "x"}), json!({"cause": "b", "verdict": "?", "because": "y"})];
         let drawn = build_cause_candidates_surface("causes", &causes, "KST").unwrap().to_json();
         assert_eq!((&drawn["subtitle_ko"], &drawn["payload"]["causes"][1]["verdict"]), (&json!("맞음 1 · 아님 0 · 모름 1"), &json!("unknown")));

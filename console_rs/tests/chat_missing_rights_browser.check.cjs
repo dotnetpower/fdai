@@ -181,6 +181,29 @@ const SCENARIOS = {
       assert.deepEqual(on.errors, []);
     }
   },
+  async "a look into a pod and a real connection test say what they do, and exactly what was shown runs"(browser) {
+    const cluster = "/subscriptions/s/resourceGroups/rg-shop/providers/Microsoft.ContainerService/managedClusters/aks-1";
+    const vm = "/subscriptions/s/resourceGroups/rg-shop/providers/Microsoft.Compute/virtualMachines/vm-1";
+    const pod = { target: cluster, look: "cpu", service: "java", pod: "orders-7d9c", namespace: "shop", container: "" };
+    const test = { target: vm, look: "reach", service: "", to: "db-1", host: "db-1.example.com", port: 5432 };
+    const ask = (inside, ko, en) => need({ key: null, role: "r", only_lent: true, is_person: true, lendable: false, inside: { ...inside, windows: false, commands: "true" }, effect: { ko, en }, place: { ko: "대상 x-1", en: "target x-1" } });
+    for (const [lang, width, theme, own, one, words] of [
+      ["ko", 390, "dark", pod, ask(pod, "60초 동안 CPU를 쓰는 메서드와 스레드를 읽습니다", "e"), /파드 안쪽을 확인할까요[\s\S]*2분쯤[\s\S]*파드 orders-7d9c · java/],
+      ["en", 1000, "light", pod, ask(pod, "k", "Reads for 60 seconds which methods use the processor"), /Look inside the pod[\s\S]*two minutes/],
+      ["ko", 1000, "light", test, ask(test, "대상에 실제로 세 번 연결해 봅니다", "e"), /실제로 연결해 볼까요[\s\S]*1분쯤[\s\S]*db-1\.example\.com:5432/],
+      ["en", 390, "dark", test, ask(test, "k", "Really connects to the target three times"), /Test the connection for real/],
+    ]) {
+      const on = await open(browser, { lang, width, theme, insights: [{ access_needs: [one] }, { access_needs: [] }] });
+      await on.shot(`look-${own.look}-${lang}`);
+      assert.match(await on.card.textContent(), words);
+      if (lang === "en") assert.doesNotMatch(await on.card.textContent(), /[가-힣]/);
+      await on.card.getByRole("button").click();
+      for (let i = 0; i < 50 && on.asked.length < 2; i += 1) await on.page.waitForTimeout(100);
+      assert.deepEqual(JSON.parse(on.asked[1].body).agreed_inside, [own]);
+      assert.ok(await on.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing is cut off");
+      assert.deepEqual(on.errors, []);
+    }
+  },
   async "an outside tool that needs a yes shows what it would send and sends exactly that once"(browser) {
     const ask = { tool: "1:search_issues", arguments: { query: "timeout" }, title: "", server: "Code", sent: "query: timeout" };
     for (const [lang, width, theme] of [["ko", 390, "dark"], ["en", 1000, "light"]]) {

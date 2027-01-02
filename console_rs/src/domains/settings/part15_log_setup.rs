@@ -267,6 +267,10 @@ fn asked_access_sql(asked: &[Value], now_ms: u64) -> String {
             for key in ["principal", "role", "scope"] {
                 kept[key] = one[key].clone();
             }
+            // Without this the role for a change would count as one that FDAI never gets, and the window could not give it.
+            if one["for_change"] == true {
+                kept["for_change"] = json!(true);
+            }
             (short_hash(&format!("{}|{}|{}", one["principal"], one["role"], one["scope"]).to_ascii_lowercase(), 24), kept)
         })
         .collect();
@@ -1075,6 +1079,8 @@ mod tests {
         let writer = graph.writable();
         let day = 86_400_000_u64;
         let ask = |scope: &str| json!({ "principal": "p", "role": "Reader", "scope": scope, "action": "o'x" });
+        let change = json!({ "principal": "p", "role": "Virtual Machine Contributor", "scope": "/vm", "for_change": true });
+        assert!(asked_access_sql(&[change], 1).contains(r#""for_change":true"#) && !asked_access_sql(&[ask("/a")], 1).contains("for_change"));
         let kept = async || {
             let found = graph.db.query_single_readonly(&format!("SELECT value::text FROM state_kv WHERE key = '{ASKED_ACCESS_KEY}'")).await.unwrap();
             let value: Value = serde_json::from_str(&crate::db::cell_str(&found.rows[0], 0)).unwrap();
