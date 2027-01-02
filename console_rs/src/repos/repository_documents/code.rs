@@ -16,6 +16,9 @@ use super::reader::{escaped, Reader, Stop};
 use super::{load, place_of, Place, Service};
 use crate::db::DbHandle;
 
+#[path = "runs.rs"]
+mod runs;
+
 const MAX_ARCHIVE_BYTES: usize = 80 * 1024 * 1024;
 const MAX_TEXT_BYTES: usize = 48 * 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 512 * 1024;
@@ -79,6 +82,7 @@ fn plain(code: &'static str) -> String {
         "repository_branch_unknown" => "this version is not in the repository",
         "repository_not_found" => "the repository or this version was not found",
         "code_version_unknown" => "no part of this image tag is a commit or a tag of the repository. Ask again with before and hours instead",
+        "code_runs_no_access" => "the pipelines of this repository were refused: the saved read token is missing or lacks the right to read them (GitHub: Actions read, GitLab: read_api, Azure DevOps: Build read)",
         "code_file_unknown" => "there is no such text file at this version. Search for it first",
         _ => "the repository could not be read",
     })
@@ -89,6 +93,9 @@ async fn read_at(place: &Place, base: &str, with_token: bool, asked: &Value) -> 
     let reader = Reader { place, base: base.trim_end_matches('/').to_string(), token: token.as_deref() };
     if asked["kind"] == "code_changes" {
         return reader.changes(asked).await;
+    }
+    if asked["kind"] == "code_runs" {
+        return reader.runs(asked).await;
     }
     let branch = reader.branch().await?;
     let commit = reader.commit(&branch).await?;
@@ -282,6 +289,12 @@ impl Reader<'_> {
     fn devops_page(&self) -> String {
         let parts: Vec<String> = self.place.repository.split('/').map(escaped).collect();
         format!("/{}/{}/_git/{}", parts[0], parts[1], parts[2])
+    }
+
+    /// The path of the project, which owns the builds and the work items.
+    pub(super) fn devops_project(&self) -> String {
+        let parts: Vec<String> = self.place.repository.split('/').map(escaped).collect();
+        format!("/{}/{}", parts[0], parts[1])
     }
 
     fn site(&self) -> String {

@@ -57,6 +57,16 @@ async fn a_repository_is_connected_read_again_and_disconnected() {
     let kept = documents(&db).await.len();
     let shown = overview(&db).await;
 
+    // No token is saved here, so nothing could be posted. Once it was allowed, the repository is a place for issues.
+    let refused_issues = allow(&db, &id, Right::Issues, true, "oid-kim", 5).await;
+    let code = allow(&db, &id, Right::Code, true, "oid-kim", 5).await.expect("code")["with_code"].clone();
+    let places_before = issues::targets(&db).await.len();
+    let mut all = load(&db).await.expect("list");
+    all[&id]["with_issues"] = json!(true);
+    store(&db, &all, "oid-kim", "governance.repositories.allow_issues", &id, 6).await.expect("stored");
+    let places: Vec<String> = issues::targets(&db).await.iter().map(issues::Target::name).collect();
+    let taken_back = allow(&db, &id, Right::Issues, false, "oid-kim", 7).await.expect("issues")["with_issues"].clone();
+
     let ended = disconnect(&db, &id, "oid-kim", 6).await.expect("disconnected");
     let left = documents(&db).await.len();
     let unknown = disconnect(&db, &id, "oid-kim", 7).await;
@@ -79,6 +89,8 @@ async fn a_repository_is_connected_read_again_and_disconnected() {
     assert_eq!((&failed["failure"], &failed["commit_sha"], kept), (&json!("repository_no_access"), &json!(SECOND), 2));
     assert_eq!((&shown["connections"][0]["connected_by"], &shown["tokens"]["github"]), (&json!("kim"), &json!(false)));
     assert_eq!((&ended["removed_documents"], left), (&json!(2), 0));
+    assert_eq!((refused_issues, code, places_before), (Err((422, "repository_token_missing")), json!(true), 0));
+    assert_eq!((places, taken_back), (vec![String::from("GitHub acme/ops")], json!(false)));
     assert_eq!(unknown, Err((404, "repository_connection_unknown")));
 }
 

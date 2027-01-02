@@ -155,7 +155,7 @@ oai_run 0 "${MAIL_BASE[@]}" --yes
 oai_has "Verified: the sign-in settings of ca-custom-web now let /setup/mail-approval through"
 oai_has "READY: updated"
 oai_has "will open without a sign-in"
-jq -e '.properties.globalValidation.excludedPaths == ["/favicon.ico", "/apple-touch-icon.png", "/brand/fdai-favicon.svg", "/teams", "/setup/mail-approval"] and .properties.platform.enabled' "$MOCK_AUTH_FILE" >/dev/null || oai_fail "wrong sign-in settings"
+jq -e '.properties.globalValidation.excludedPaths == ["/favicon.ico", "/apple-touch-icon.png", "/brand/fdai-favicon.svg", "/teams", "/api/v1/outside-calls", "/setup/mail-approval"] and .properties.platform.enabled' "$MOCK_AUTH_FILE" >/dev/null || oai_fail "wrong sign-in settings"
 oai_run 0 "${MAIL_BASE[@]}" --dry-run
 ! grep -q "where the approval returns\|will open without a sign-in" "$TMPDIR_TEST/oai.out" || oai_fail "the exceptions must be added once"
 rm -f "$MOCK_AUTH_FILE"

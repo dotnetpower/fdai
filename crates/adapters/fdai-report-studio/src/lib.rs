@@ -12,8 +12,11 @@
 //! and the three writers only place those numbers. [`consistency`] then reads the finished files back and
 //! refuses them when a number or an ID differs. Nothing is written to disk and no service is called.
 
+pub mod answer;
+pub mod answer_pdf;
 pub mod brand;
 pub mod consistency;
+pub mod docx;
 pub mod figures;
 pub mod investigation;
 pub mod layout;

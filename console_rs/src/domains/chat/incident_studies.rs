@@ -147,6 +147,7 @@ async fn run(state: &AppState, store: &SharedChatStore, mut study: Study) {
         principal: Some(json!({ "subject_id": ASKER, "username": "", "display_name": "FDAI", "roles": ["Reader"] })),
         from_scratch: true,
         plan_again: None,
+        trial_procedures: None,
     };
     let answer = tokio::time::timeout(RUN_DEADLINE, regular_checks::ask_when_free(state, store, asker, &ask)).await.unwrap_or(Err("time_limit"));
     study.end(answer.map(|(text, answer, _)| (text, causes_of(&answer), drawn(&answer, "lesson").clone())), now());

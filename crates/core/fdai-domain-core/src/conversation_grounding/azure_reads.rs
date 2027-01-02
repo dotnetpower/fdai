@@ -251,7 +251,7 @@ fn plain_title(read: &Value) -> String {
         "get" => text(read, "path").split('?').next().unwrap_or("").rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/"),
         "logs" => [vec![text(read, "what").to_string()], texts(read, "names")].concat().join(" "),
         "path" => [text(read, "from"), text(read, "to")].map(|end| end.rsplit('/').next().unwrap_or("")).join(" to "),
-        "query" | "diagnose" | "backends" | "releases" | "before_after" | "boot" | "service" | "calls" | "request" | "slow_queries" | "prometheus" | "inside" | "kusto" => text(read, "target").rsplit('/').next().unwrap_or("").to_string(),
+        "query" | "diagnose" | "backends" | "releases" | "before_after" | "boot" | "service" | "calls" | "request" | "slow_queries" | "prometheus" | "inside" | "kusto" | "tls" => text(read, "target").rsplit('/').next().unwrap_or("").to_string(),
         "cluster" => [text(read, "target").rsplit('/').next().unwrap_or(""), text(read, "what"), text(read, "object"), text(read, "namespace"), text(read, "name")].join(" ").split_whitespace().collect::<Vec<_>>().join(" "),
         "graph" => text(read, "query").split('|').next().unwrap_or("").trim().to_string(),
         _ => String::new(),
@@ -490,8 +490,12 @@ pub fn checked_read(read: &Value, scope: &[ReadScope]) -> Result<Value, String> 
             }
             json!({"target": target_of(read, scope)?, "at": at, "hours": read["hours"].as_i64().unwrap_or(6).clamp(1, 168), "metrics": metrics})
         }
+        "tls" => {
+            let target = if text(read, "target").is_empty() { String::new() } else { target_of(read, scope)? };
+            json!({"target": target, "hours": read["hours"].as_i64().unwrap_or(168).clamp(24, 720)})
+        }
         "health" | "expiry" | "unused" => json!({}),
-        _ => return Err(String::from("kind must be graph, get, metrics, activity, cost, logs, query, diagnose, cluster, path, backends, releases, before_after, boot, inside, service, calls, request, slow_queries, prometheus, kusto, group, networks, access, health, expiry or unused")),
+        _ => return Err(String::from("kind must be graph, get, metrics, activity, cost, logs, query, diagnose, cluster, path, backends, releases, before_after, boot, inside, service, calls, request, slow_queries, prometheus, kusto, tls, group, networks, access, health, expiry or unused")),
     };
     out["kind"] = json!(text(read, "kind"));
     out["title"] = json!(if title.trim().is_empty() { plain_title(&out) } else { title });
@@ -789,6 +793,7 @@ Each read has "kind", "title" (what it looks at, at most 10 words, in the answer
   For a pod that crashes read logs with previous, its events and the object by its name in the same step. Secrets and configuration maps are never read. When the cluster cannot be reached or does not allow it, use query with the cluster as target: KubePodInventory (TimeGenerated, Namespace, Name, PodStatus, ContainerStatusReason, ContainerRestartCount, ControllerName, Computer), KubeEvents (TimeGenerated, Namespace, Name, ObjectKind, Reason, Message, Count), ContainerLogV2 (TimeGenerated, PodNamespace, PodName, ContainerName, LogMessage, LogSource), KubeNodeInventory (Computer, Status). They hold data only where Container insights is on. Read diagnose too for the cluster itself. What the past looked like is only in these tables, because events stay in a cluster for one hour.
 - health: the health that Azure reports for every resource at this moment, with since when and why. The copy in healthresources is often hours old, so never use it for the present.
 - access: who holds which role at, above and below the subscriptions, with the names of managed identities, optional "roles" such as ["Owner","Contributor"]. Resource Graph does not show what is assigned above a subscription.
+- tls: which resources still allow TLS below 1.2 (storage accounts, Azure SQL, Redis, Service Bus, Event Hubs, Cosmos DB, Application Gateway, web and function apps), and for each whether a client still uses an old version, with its address, or whether it can be raised without cutting anybody off. Optional "target" for one resource, otherwise all; optional "hours" (168 without it, up to 720). Take it first for every question about TLS versions, old encryption or raising the minimum.
 - expiry: the end dates of all certificates, vault secrets and vault keys, and which have none.
 - group: "group", the name of one resource group. Its location, locks, the policies that apply to it from every level, and all its resources. Read it first for everything that shall be created in a group.
 - unused: disks, public addresses, interfaces, NSGs, route tables, NAT gateways and plans that nothing uses, broken private endpoints, and how many of each exist in all.

@@ -6546,8 +6546,42 @@ a.ov-ticker-pop-item:hover .ov-ticker-pop-action {
   box-shadow: 0 6px 26px rgba(15, 23, 42, 0.10);
 }
 
-.chat-pill-attach-chip {
-  width: fit-content;
+.chat-attached-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.chat-attached-files[hidden] {
+  display: none;
+}
+
+.chat-attached-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.chat-attached-file > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-attached-file > button {
+  flex: 0 0 auto;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .chat-pill-textarea {
@@ -10693,6 +10727,23 @@ details[open] > summary > .ed-chev {
 
 .ed-proposal-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
+/* The form that sends an answer by mail or to Teams. */
+.chat-action-more { display: contents; }
+.ed-send-place { flex: 1 1 100%; min-width: 0; }
+.ed-send-place:empty { display: none; }
+.ed-send, .ed-send-body, .ed-send-fields { display: grid; gap: 10px; min-width: 0; }
+.ed-send-fields { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.ed-send-fields[hidden] { display: none; }
+.ed-send-ways { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.ed-send-way { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; font-size: 13px; cursor: pointer; }
+.ed-send-way:has(:disabled) { color: var(--ed-ink-3); cursor: default; }
+.ed-send-field { display: grid; gap: 4px; min-width: 0; color: var(--ed-ink-2); font-size: 12px; }
+.ed-send-field .cs-input, .ed-send-field .cs-select { width: 100%; }
+.ed-send-error { margin: 0; color: var(--cs-danger, #b42318); font-size: 13px; line-height: 1.5; }
+.ed-send-error:empty { display: none; }
+.ed-send .ed-proposal-actions { margin-left: auto; }
+@container (max-width: 480px) { .ed-send-fields { grid-template-columns: minmax(0, 1fr); } }
+
 .ed-first-words { margin: 4px 0 12px; padding: 12px 14px; border: 1px solid var(--border-subtle, #d8dee9); border-radius: 8px; }
 .ed-first-words[hidden] { display: none; }
 .ed-first-words > strong { display: block; font-size: 13px; }
@@ -10730,6 +10781,12 @@ details[open] > summary > .ed-chev {
 .ed-order-status { flex: 1 1 200px; margin: 0; color: var(--ed-ink-2); font-size: 13px; line-height: 1.5; }
 .ed-order-status[data-tone="error"] { color: var(--cs-danger, #b42318); }
 .ed-order .ed-proposal-actions { margin-left: auto; }
+
+.ed-order-more > summary { color: var(--ed-ink-2); cursor: pointer; font-size: 12px; }
+.ed-order-more > .ed-order-fields { margin-top: 8px; }
+/* The form of a service stands inside the box that opened it. */
+.ed-outside-slot > .ed-order { margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+.ed-outside-slot > .ed-order > .ed-proposal-head { display: none; }
 
 /* What could not be read without a role. */
 /* Remarks on the Azure CLI commands of a code block. */
@@ -11512,6 +11569,7 @@ details.ed-rr-stepd[open] > .ed-rr-panel { animation: edFold 340ms var(--ed-out)
 /* ---- Turn footer: ghost actions ---- */
 .ed-turn > .ed-foot.sse-turn-foot {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   margin-top: 0 !important;
   padding-top: 0 !important;
@@ -17159,6 +17217,9 @@ tbody tr {
     right: 0 !important;
     width: auto !important;
   }
+  /* The bridge below the popover must not widen the page, or the page moves sideways. */
+  .fdai-ticker-popover::after,
+  .ov-ticker-popover::after { left: 0; right: 0; }
   .content-wrap,
   .content-scroll,
   .panel-view,

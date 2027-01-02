@@ -1612,12 +1612,62 @@ pub async fn check_azure_support_ticket_name_readonly(ticket_name: &str) -> Valu
     })
 }
 
+/// One write to the support service with its body in a file that only this user can read and that is gone afterwards.
+async fn support_write(method: &str, url: &str, body: &Value, seconds: u64) -> Result<Value, String> {
+    use std::io::Write as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let path = std::env::temp_dir().join(format!("fdai-support-body-{}.json", crate::repos::operations::investigations::new_id()));
+    struct TempFileGuard(std::path::PathBuf);
+    impl Drop for TempFileGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let mut file = options.open(&path).map_err(|e| format!("support_body_temp_open_error: {e}"))?;
+    let guard = TempFileGuard(path);
+    file.write_all(body.to_string().as_bytes()).map_err(|e| format!("support_body_temp_write_error: {e}"))?;
+    drop(file);
+    let body_arg = format!("@{}", guard.0.display());
+    let run = tokio::process::Command::new("az").kill_on_drop(true).args(["rest", "--method", method, "--url", url, "--body", &body_arg, "-o", "json"]).output();
+    let out = tokio::time::timeout(Duration::from_secs(seconds), run)
+        .await
+        .map_err(|_| String::from("azure_support_put_timeout"))?
+        .map_err(|e| format!("azure_support_put_spawn_error: {e}"))?;
+    if !out.status.success() {
+        let (safe_err, _) = redact_support_payload_secrets(&String::from_utf8_lossy(&out.stderr));
+        return Err(safe_err.chars().take(400).collect());
+    }
+    Ok(serde_json::from_slice(&out.stdout).unwrap_or_else(|_| json!({})))
+}
+
+/// A larger file would need several parts. The evidence of one answer never comes near it.
+const MAX_SUPPORT_FILE_BYTES: usize = 2_400_000;
+
+/// Puts the evidence into a workspace of the support service, which the request then names.
+async fn upload_support_evidence(workspace_url: &str, evidence: &[u8]) -> Result<(), String> {
+    use base64::Engine as _;
+    if evidence.is_empty() || evidence.len() > MAX_SUPPORT_FILE_BYTES {
+        return Err(String::from("evidence_size"));
+    }
+    let at = |path: &str| format!("{workspace_url}{path}?api-version={AZURE_SUPPORT_API_VERSION}");
+    let size = evidence.len();
+    support_write("put", &at(""), &json!({}), 15).await?;
+    support_write("put", &at("/files/fdai-evidence.pdf"), &json!({ "properties": { "chunkSize": size, "fileSize": size, "numberOfChunks": 1 } }), 15).await?;
+    let content = base64::engine::general_purpose::STANDARD.encode(evidence);
+    support_write("post", &at("/files/fdai-evidence.pdf/upload"), &json!({ "chunkIndex": 0, "content": content }), 60).await.map(|_| ())
+}
+
 /// Submit an Azure Support Ticket (`PUT Microsoft.Support/supportTickets/{name}`) ONLY when explicitly
 /// armed via `FDAI_ALLOW_AZURE_SUPPORT_SUBMIT=1`; otherwise performs a real read-only `checkNameAvailability`
-/// dry-run receipt so accidental test SR creation is impossible by default.
+/// dry-run receipt so accidental test SR creation is impossible by default. A request without its evidence is
+/// better than none, so a failed upload only shows in the receipt.
 pub async fn submit_azure_support_ticket_if_armed(
     ticket_name: &str,
     put_body: &Value,
+    evidence: Option<&[u8]>,
 ) -> Result<Value, String> {
     if !is_safe_cli_arg_token(ticket_name) {
         return Err(String::from("invalid_ticket_name"));
@@ -1631,6 +1681,7 @@ pub async fn submit_azure_support_ticket_if_armed(
             "submitted": false,
             "dry_run_verified": true,
             "live_submit_armed": false,
+            "evidence_ready": evidence.is_some(),
             "ticket_name": ticket_name,
             "name_check": name_check,
             "message_ko": "사전 검증(checkNameAvailability) 및 4단계 필수값 점검이 완료되었습니다. 실제 Azure SR 생성은 안전 스위치(FDAI_ALLOW_AZURE_SUPPORT_SUBMIT=1) 활성화 시 즉시 실행됩니다.",
@@ -1659,64 +1710,26 @@ pub async fn submit_azure_support_ticket_if_armed(
     let url = format!(
         "https://management.azure.com/subscriptions/{sub}/providers/Microsoft.Support/supportTickets/{ticket_name}?api-version={AZURE_SUPPORT_API_VERSION}"
     );
-    let body_str = serde_json::to_string(put_body).map_err(|e| e.to_string())?;
-    let ts_ns = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let support_body_temp = std::env::temp_dir().join(format!(
-        "fdai-support-body-{}-{ts_ns}.json",
-        std::process::id()
-    ));
-    struct TempFileGuard(std::path::PathBuf);
-    impl Drop for TempFileGuard {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
+    let mut put_body = put_body.clone();
+    let mut attached = false;
+    if let Some(evidence) = evidence {
+        let workspace_url = format!("https://management.azure.com/subscriptions/{sub}/providers/Microsoft.Support/fileWorkspaces/{ticket_name}");
+        match upload_support_evidence(&workspace_url, evidence).await {
+            Ok(()) if put_body["properties"].is_object() => {
+                put_body["properties"]["fileWorkspaceName"] = ticket_name.into();
+                attached = true;
+            }
+            Ok(()) => {}
+            // fdai-ignore: fdai-ql/rust-log-injection reason=line breaks and control characters of the error are escaped
+            Err(reason) => eprintln!("[fdai-console] the evidence was not added to a support request: {}", reason.escape_debug()),
         }
     }
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&support_body_temp)
-            .map_err(|e| format!("support_body_temp_open_error: {e}"))?;
-        f.write_all(body_str.as_bytes())
-            .map_err(|e| format!("support_body_temp_write_error: {e}"))?;
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::write(&support_body_temp, body_str.as_bytes())
-            .map_err(|e| format!("support_body_temp_write_error: {e}"))?;
-    }
-    let _temp_guard = TempFileGuard(support_body_temp.clone());
-    let body_arg = format!("@{}", support_body_temp.display());
-    let out = tokio::time::timeout(
-        Duration::from_secs(15),
-        tokio::process::Command::new("az")
-            .kill_on_drop(true)
-            .args([
-                "rest", "--method", "put", "--url", &url, "--body", &body_arg, "-o", "json",
-            ])
-            .output(),
-    )
-    .await
-    .map_err(|_| String::from("azure_support_put_timeout"))?
-    .map_err(|e| format!("azure_support_put_spawn_error: {e}"))?;
-
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let (safe_err, _) = redact_support_payload_secrets(&stderr);
-        return Err(safe_err.chars().take(400).collect());
-    }
-    let resp_val = serde_json::from_slice::<Value>(&out.stdout).unwrap_or_else(|_| json!({}));
+    let resp_val = support_write("put", &url, &put_body, 15).await?;
     Ok(json!({
         "submitted": true,
         "dry_run_verified": true,
         "live_submit_armed": true,
+        "evidence_attached": attached,
         "ticket_name": ticket_name,
         "support_ticket_id": resp_val.pointer("/properties/supportTicketId").and_then(Value::as_str).unwrap_or(""),
         "status": resp_val.pointer("/properties/status").and_then(Value::as_str).unwrap_or("Open"),

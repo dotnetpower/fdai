@@ -53,6 +53,7 @@ pub const SHARED_SHELL_JS: &str = concat!(
     include_str!("../assets/js/shell/02a-chat-side-panes.js"),
     include_str!("../assets/js/shell/02b-agent-mentions.js"),
     include_str!("../assets/js/shell/02c-screen-text.js"),
+    include_str!("../assets/js/shell/02d-attached-files.js"),
     include_str!("../assets/js/shell/02-chat-drawer.js"),
     include_str!("../assets/js/shell/03-ontology-graph.js"),
     include_str!("../assets/js/shell/04a-icon-catalog.js"),
@@ -123,7 +124,10 @@ pub const CHAT_ENGINE_JS: &str = concat!(
     include_str!("../assets/js/chat-engine/03b-support-case-opening.js"),
     include_str!("../assets/js/chat-engine/03c-missing-rights.js"),
     include_str!("../assets/js/chat-engine/03d-outside-consent.js"),
+    include_str!("../assets/js/chat-engine/03e-answer-delivery.js"),
+    include_str!("../assets/js/chat-engine/03f-outside-writes.js"),
     include_str!("../assets/js/chat-engine/04-ag-ui-and-stream.js"),
+    include_str!("../assets/js/chat-engine/04c-added-words.js"),
     include_str!("../assets/js/chat-engine/05-tail.js"),
 );
 pub const ADVISOR_INLINE_JS: &str = include_str!("../assets/js/fdai-advisor-inline.js");

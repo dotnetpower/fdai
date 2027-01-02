@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
     /* ── 7b. Code repositories: GitHub, GitLab and Azure DevOps on one screen ──
-       An owner connects a repository. FDAI reads its Markdown documents, and its code when that is allowed, and never changes it. */
+       An owner connects a repository. FDAI reads its Markdown documents, and its code when that is allowed. It makes
+       new issues there only when an owner allowed it and a person sends each one, and changes nothing else. */
     const REPO_SCREENS = {
       github: { name: "GitHub", sources: "github_sources", example: "owner/repository" },
       gitlab: { name: "GitLab", sources: "gitlab_sources", example: "group/project" },
@@ -22,7 +23,7 @@
       }));
       const own = (made || []).filter((r) => r.service === serviceId).map((r) => ({
         id: String(r.id), name: String(r.repository), service: serviceId, own: true, branch: String(r.read_branch || r.branch || ""), folder: String(r.folder || ""), commit: String(r.commit_sha || ""),
-        state: r.failure ? "failed" : "", failure: String(r.failure || ""), withToken: r.with_token === true, withCode: r.with_code === true, files: Array.isArray(r.files) ? r.files : [], leftOut: Number(r.left_out || 0), readMs: Number(r.read_at_ms || 0), by: String(r.connected_by || ""),
+        state: r.failure ? "failed" : "", failure: String(r.failure || ""), withToken: r.with_token === true, withCode: r.with_code === true, withIssues: r.with_issues === true, files: Array.isArray(r.files) ? r.files : [], leftOut: Number(r.left_out || 0), readMs: Number(r.read_at_ms || 0), by: String(r.connected_by || ""),
       }));
       const items = [...own, ...listed];
       const count = Math.max(items.length, Number(src.source_count || 0));
@@ -52,6 +53,7 @@
       const parts = window.FdaiParts;
       const s = REPO_SCREENS[r.service];
       const st = repoState(r);
+      const entry = r.service === "azure-devops" ? ["작업 항목", "work items"] : ["이슈", "issues"];
       const said = mkEl("p", { className: "gk-said", role: "status" });
       const act = (path, method, done, body) => async () => {
         said.textContent = "";
@@ -70,6 +72,7 @@
         tools.replaceChildren(
           parts.button({ label: knowTx("지금 다시 읽기", "Read again now"), onClick: act(`/${encodeURIComponent(r.id)}/read`, "POST", again) }),
           parts.button({ label: r.withCode ? knowTx("코드 읽기 끄기", "Stop reading the code") : knowTx("코드 읽기 켜기", "Let the chat read the code"), onClick: act(`/${encodeURIComponent(r.id)}/code`, "POST", () => { again(); window.fdaiToast?.(r.withCode ? knowTx("코드 읽기를 껐습니다.", "The chat no longer reads the code.") : knowTx("AI 채팅이 이 저장소의 코드를 읽을 수 있습니다.", "The AI chat can read the code of this repository.")); }, { allowed: !r.withCode }) }),
+          parts.button({ label: r.withIssues ? knowTx(`${entry[0]} 올리기 끄기`, `Stop posting ${entry[1]}`) : knowTx(`${entry[0]} 올리기 켜기`, `Let people post ${entry[1]}`), onClick: act(`/${encodeURIComponent(r.id)}/issues`, "POST", () => { again(); window.fdaiToast?.(r.withIssues ? knowTx(`${entry[0]} 올리기를 껐습니다.`, `Nobody can post ${entry[1]} from here now.`) : knowTx("AI 채팅 답변 아래의 '외부 서비스에 올리기'에서 이 저장소를 고를 수 있습니다.", "This repository can now be chosen under \"Post to another service\" below an answer of the AI chat.")); }, { allowed: !r.withIssues }) }),
           parts.button({ label: knowTx("연결 해제", "Disconnect"), onClick: askEnd }));
       }
       const box = mkEl("div");
@@ -78,13 +81,14 @@
         id: r.id, title: r.name, badge: st, meta: s.name,
         summary: r.failure ? repoProblem(r.failure) : st.bad
           ? knowTx(`${s.name}에서 이 저장소를 불러오지 못했습니다. 새 문서와 변경이 반영되지 않습니다.`, `${s.name} did not let FDAI read this repository. New documents and changes are missing.`)
-          : knowTx(`${s.name}에서 읽기 전용으로 연결한 저장소입니다. ${r.withCode ? "문서와 코드" : "문서"}를 읽기만 하고 바꾸지 않습니다.`, `A repository connected from ${s.name}, read only. Its documents${r.withCode ? " and code are" : " are"} only read and never changed.`),
+          : knowTx(`${s.name}에서 ${r.withIssues ? "" : "읽기 전용으로 "}연결한 저장소입니다. ${r.withCode ? "문서와 코드" : "문서"}를 읽기만 하고 바꾸지 않습니다.${r.withIssues ? ` 새 ${entry[0]}만 사람이 확인하고 올립니다.` : ""}`, `A repository connected from ${s.name}${r.withIssues ? "" : ", read only"}. Its documents${r.withCode ? " and code are" : " are"} only read and never changed.${r.withIssues ? ` Only new ${entry[1]} are posted, each one by a person.` : ""}`),
         facts: [
           [knowTx("브랜치", "Branch"), r.branch],
-          ...(r.own ? [[knowTx("폴더", "Folder"), r.folder || knowTx("전체", "All")], [knowTx("가져온 문서", "Documents read"), knowUnit(r.files.length)], [knowTx("코드 읽기", "Reading the code"), r.withCode ? knowTx("켜짐. 장애 원인을 물으면 관련 코드와 변경을 찾습니다", "On. Questions about a fault look up the code and its changes") : knowTx("꺼짐", "Off")]] : []),
+          ...(r.own ? [[knowTx("폴더", "Folder"), r.folder || knowTx("전체", "All")], [knowTx("가져온 문서", "Documents read"), knowUnit(r.files.length)], [knowTx("코드 읽기", "Reading the code"), r.withCode ? knowTx("켜짐. 장애 원인을 물으면 관련 코드, 변경, 파이프라인 실행을 찾습니다", "On. Questions about a fault look up the code, its changes and its pipeline runs") : knowTx("꺼짐", "Off")],
+            [knowTx(`${entry[0]} 올리기`, `Posting ${entry[1]}`), r.withIssues ? knowTx("켜짐. 답변을 확인하고 누를 때만 하나씩 올라갑니다", "On. One is posted each time a person checks an answer and presses the button") : knowTx("꺼짐", "Off")]] : []),
           [knowTx("마지막으로 읽은 커밋", "Last commit read"), r.commit.slice(0, 7), knowTx("아직 읽은 커밋이 없습니다", "No commit was read yet")],
           ...(r.own ? [[knowTx("마지막으로 읽은 시각", "Last read"), repoTime(r.readMs)]] : []),
-          [knowTx("권한", "Access"), r.withToken ? knowTx("읽기 전용 (저장된 토큰)", "Read only (saved token)") : knowTx("읽기 전용", "Read only")],
+          [knowTx("권한", "Access"), r.withIssues ? knowTx(`읽기, ${entry[0]} 만들기 (저장된 토큰)`, `Read, make ${entry[1]} (saved token)`) : r.withToken ? knowTx("읽기 전용 (저장된 토큰)", "Read only (saved token)") : knowTx("읽기 전용", "Read only")],
           ...(r.own ? [[knowTx("연결한 사람", "Connected by"), r.by]] : []),
         ],
         sections: r.own ? [
@@ -199,7 +203,9 @@
         { label: knowTx("연결된 저장소", "Connected repositories"), value: total, unit: knowTx("개", ""), note: all.length ? knowTx(`커밋까지 읽은 곳 ${all.filter((r) => r.commit).length}개`, `${all.filter((r) => r.commit).length} read up to a commit`) : "" },
         { label: knowTx("가져온 문서", "Documents read"), value: all.reduce((sum, r) => sum + (r.files?.length || 0), 0), unit: knowTx("건", ""), note: knowTx("AI 채팅이 근거로 찾아 씁니다", "The AI chat uses them as evidence") },
         { label: knowTx("읽지 못한 곳", "Could not be read"), value: total && !all.length ? null : bad, unit: knowTx("개", ""), alert: bad > 0 },
-        { label: knowTx("권한", "Access"), value: knowTx("읽기 전용", "Read only"), note: knowTx("저장소를 바꾸지 않습니다", "Repositories are never changed") },
+        all.some((r) => r.withIssues)
+          ? { label: knowTx("권한", "Access"), value: knowTx("읽기, 이슈", "Read, issues"), note: knowTx("코드와 문서는 바꾸지 않습니다", "Code and documents are never changed") }
+          : { label: knowTx("권한", "Access"), value: knowTx("읽기 전용", "Read only"), note: knowTx("저장소를 바꾸지 않습니다", "Repositories are never changed") },
       ]);
       const link = { label: knowTx("지식 관리로 이동", "Go to knowledge"), href: "/governance/knowledge" };
       if (!total) {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Real-browser check of the team procedures in the chat: start from an example, save it, look at the past incidents it
-// would catch, make a test question, switch it off, change and delete it. Then a learned fact is kept as a note. All data here is invented.
+// would catch, try it with a question and read the score, switch it off, change and delete it. Then a learned fact is kept as a note. All data here is invented.
 //
 // Run: node console_rs/tests/chat_procedures_browser.check.cjs [folder for pictures]. Exit codes: 0 = passed, 1 = failed.
 const assert = require("node:assert/strict");
@@ -23,11 +23,23 @@ async function check(browser, origin, [lang, theme, width, height]) {
     localStorage.setItem("fdai-mockup-theme", t);
   }, [lang, theme]);
   await page.route(/\/api\/v1\/chat\/(checks|queries)/, (route) => route.fulfill({ json: { items: [], most: 10, timezones: [], can_save: true } }));
+  let trials = null;
+  const STATES = [
+    { status: "running", at: "before" },
+    { status: "done", against: "none", fits: false, before: "The cause is **unknown**.", after: "| Look | Shown |\n|---|---|\n| Logs | 12 errors |",
+      score: { before: 20, after: 70, steps: ["Read the slowest calls of web-shop-with-a-very-long-name-0123456789", "Look at the database"], points: [["no", "fully"], ["no", "partly"], ["partly", "fully"], ["no", "fully"], ["fully", "fully"], ["no", "no"]] } },
+  ];
   await page.route(/\/api\/v1\/chat\/procedures/, (route) => {
     const request = route.request(), method = request.method(), body = request.postDataJSON();
     const id = new URL(request.url()).pathname.split("/")[5];
+    if (method === "GET" && id === "trials") return route.fulfill({ json: STATES[Math.min(trials.looks++, 1)] });
     if (method === "GET") return route.fulfill({ json: { items, most: 30, can_save: true, studies_on: false } });
     sent.push([method, id || "", body]);
+    if (id === "trials") {
+      if (body.question.includes("busy")) return route.fulfill({ status: 429, json: { error: "trial_running" } });
+      trials = { asked: body, looks: 0 };
+      return route.fulfill({ status: 202, json: { trial: "t-1" } });
+    }
     if (id === "past-incidents") {
       const found = [{ incident: "i-1", number: "INC-1", title: "Payment \"timeout\"", resource: "web-shop", severity: "high", opened_at: "2026-12-30T01:02:03Z" }];
       return route.fulfill({ json: { days: 30, looked_at: 42, count: body.words.includes("none") ? 0 : 1, items: body.words.includes("none") ? [] : found } });
@@ -51,6 +63,7 @@ async function check(browser, origin, [lang, theme, width, height]) {
 
   await page.goto(`${origin}/chat`);
   await page.waitForFunction(() => window.FdaiParts && window.fdaiTime);
+  await page.addScriptTag({ url: "/assets/fdai-chat-engine.js" });
   if (phone) await page.locator("#cdToggleLeftBtn").click();
   await page.locator("#cdProceduresBtn").click();
   await cards.first().waitFor();
@@ -67,9 +80,26 @@ async function check(browser, origin, [lang, theme, width, height]) {
   const draft = view.locator(".rc-card.is-draft");
   const words = draft.getByLabel(ko ? "질문이나 인시던트에 있는 단어" : "Words in the question or incident", { exact: true });
   assert.match(await words.inputValue(), /timeout/);
-  await draft.locator("summary").click();
+  await draft.locator(".pr-past > summary").click();
   await draft.locator(".pr-past li").waitFor();
-  assert.ok(await draft.locator(".pr-past li button").isDisabled());
+  await draft.locator(".pr-past li button").click();
+  const question = draft.getByLabel(ko ? "시험할 질문" : "Question for the trial", { exact: true });
+  assert.match(await question.inputValue(), ko ? /^이 인시던트의 원인을 조사해줘\. 리소스 web-shop, 제목 "Payment timeout"/ : /^Find the cause of this incident\. Resource web-shop, title "Payment timeout"/);
+  await question.fill("why is web-shop busy?");
+  await button(draft, ko ? "시험하기" : "Try it").click();
+  await draft.getByText(ko ? "다른 시험이 진행 중입니다" : "Another trial is running").waitFor();
+  await question.fill("why is web-shop slow?");
+  await button(draft, ko ? "시험하기" : "Try it").click();
+  await draft.locator(".pr-scores").waitFor();
+  assert.match(trials.asked.steps, /^1\. /);
+  assert.deepEqual([trials.asked.id, trials.asked.question], ["", "why is web-shop slow?"]);
+  assert.match(await draft.locator(".pr-verdict").innerText(), ko ? /^50점 좋아졌습니다\. 절차 없이 20, 이 절차로 70/ : /^Better by 50 points\. Without the procedure 20, with this procedure 70/);
+  assert.equal(await draft.locator(".pr-scores tbody tr").count(), 6);
+  await draft.locator(".pr-trial-result details summary").last().click();
+  assert.ok(await draft.locator(".pr-trial-result table").last().isVisible(), "the answer is drawn");
+  await fits("a trial");
+  await draft.locator(".pr-trial").scrollIntoViewIfNeeded();
+  await shot("trial");
   await words.fill("none");
   await draft.getByText(ko ? "인시던트 42건 중 0건이 맞습니다." : "0 of 42 incidents match.").waitFor();
   await words.fill(ko ? "느림, timeout" : "slow, timeout");
@@ -94,13 +124,11 @@ async function check(browser, origin, [lang, theme, width, height]) {
   await page.waitForFunction(() => document.querySelector("#cdProcedures .rc-card .cs-switch").getAttribute("aria-checked") === "false");
   assert.deepEqual(sent.filter(([method]) => method === "PATCH").at(-1), ["PATCH", "new", { on: false }]);
 
-  await first.locator(".pr-past li button:enabled").click();
-  assert.equal(await view.isVisible(), false);
-  const asked = await page.locator("#cdInput").inputValue();
-  assert.match(asked, ko ? /팀 절차 "느린 응답"대로 .*web-shop, 제목 "Payment timeout"/ : /team procedure "Slow responses" .*web-shop, title "Payment timeout"/);
+  await first.locator(".pr-past li button").click();
+  assert.match(await first.locator(".pr-trial textarea").inputValue(), /web-shop/, "a saved one is tried in its place");
+  assert.ok(await view.isVisible());
 
   if (!phone) {
-    await page.locator("#cdProceduresBtn").click();
     await page.locator("#cdQueriesBtn").click();
     assert.deepEqual([await view.isVisible(), await page.locator("#cdQueries").isVisible()], [false, true]);
     await page.goBack();
@@ -108,7 +136,8 @@ async function check(browser, origin, [lang, theme, width, height]) {
     await button(first, ko ? "지우기" : "Delete").first().click();
     await first.locator(".rc-sure button").first().click();
     await page.waitForFunction(() => document.querySelectorAll("#cdProcedures .rc-card").length === 1);
-    assert.deepEqual(sent.at(-1).slice(0, 2), ["DELETE", "new"]);
+    // The card that is left may look for its incidents at the same moment.
+    assert.deepEqual(sent.filter(([method]) => method === "DELETE").map(([, id]) => id), ["new"]);
   }
 
   // What a look taught is offered once, may be corrected, and is kept only when the person saves it.

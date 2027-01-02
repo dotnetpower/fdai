@@ -174,16 +174,7 @@ function startServer() {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
-function loadPlaywright() {
-  for (const name of ["playwright", "/node_modules/playwright", path.join(ROOT, "..", "console", "node_modules", "playwright")]) {
-    try {
-      return require(name);
-    } catch (_) {
-      // try the next known location
-    }
-  }
-  return null;
-}
+const { loadPlaywright } = require("./detail_panel_browser.check.cjs");
 
 /* Text movement between the first and the last change. */
 function motion(frames) {

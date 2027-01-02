@@ -366,8 +366,8 @@ pub fn is_scheduled_report(headers: &HeaderMap) -> bool {
 pub const SCHEDULED_QUESTION: (&str, &str) = ("x-fdai-purpose", "scheduled-question");
 
 /// What a repeated question may call. Each of them only lets a model read what the Console sends.
-const SCHEDULED_QUESTION_PATHS: [&str; 6] =
-    ["/chat/evidence-plan", "/chat/next-reads", "/chat/number-reading", "/chat/image-reading", "/chat/result-change", "/chat/stream"];
+const SCHEDULED_QUESTION_PATHS: [&str; 7] =
+    ["/chat/evidence-plan", "/chat/next-reads", "/chat/number-reading", "/chat/image-reading", "/chat/result-change", "/chat/procedure-score", "/chat/stream"];
 
 /// The reader that stands for a repeated question. It proves no person, so it opens the chat paths above and
 /// nothing else, and only with the service token of this installation.

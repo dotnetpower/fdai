@@ -51,7 +51,7 @@ mod retention;
 pub use retention::spawn_conversation_retention;
 mod shared_state;
 pub use shared_state::{
-    count_chat_request, read_sealed, share_sealed, take_sealed, SharedFocus,
+    count_chat_request, first_time, read_sealed, share_sealed, take_sealed, SharedFocus,
 };
 mod part1_cachedchatsnapshot;
 #[allow(unused_imports)]

@@ -1070,8 +1070,7 @@
   let currentPanelTitle = activeDomainLabel;
   let chatMode = "operator";
   let chatTier = "auto";
-  let stagedFile = null;
-  let stagedFileObj = null;
+  let stagedFiles = null;
   let isBusy = false;
   let lastDrawerTrigger = null;
 

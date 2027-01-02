@@ -32,6 +32,7 @@ mod links;
 mod request;
 mod service;
 mod slow_queries;
+mod tls;
 
 const DEADLINE: Duration = Duration::from_secs(22);
 /// Characters of one result.
@@ -926,6 +927,7 @@ impl Reader<'_> {
                 "calls" => self.calls(read).await,
                 "request" => self.request(read).await,
                 "slow_queries" => self.slow_queries(read).await,
+                "tls" => self.tls(read).await,
                 "prometheus" => self.prometheus(read).await,
                 "kusto" => self.kusto(read).await,
                 "access" => self.access(&strings(read, "roles")).await,

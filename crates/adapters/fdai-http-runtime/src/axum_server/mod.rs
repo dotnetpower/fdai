@@ -46,12 +46,14 @@ mod image_reading_route;
 mod model_reach;
 mod next_reads_route;
 mod number_reading_route;
+mod procedure_score_route;
 mod result_change_route;
 mod patient_model;
 use evidence_plan_route::handle_evidence_plan;
 use image_reading_route::handle_image_reading;
 use next_reads_route::handle_next_reads;
 use number_reading_route::handle_number_reading;
+use procedure_score_route::handle_procedure_score;
 use result_change_route::handle_result_change;
 mod part3_auth_me_payload;
 #[allow(unused_imports)]

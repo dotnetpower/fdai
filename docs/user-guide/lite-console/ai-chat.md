@@ -37,6 +37,9 @@ When an Owner has connected a code repository under **Code repositories** and le
 of a fault: "Why does the order API return 500 since yesterday?" The chat looks up the code and its latest changes and
 names the file and line. It reads only. Passwords and keys written in the code are hidden. For a repository on GitHub,
 the firewall must allow `api.github.com` and `codeload.github.com`.
+Ask also what was deployed: "Which pipelines ran shortly before the errors began?" The chat lists the runs of GitHub
+Actions, GitLab, or Azure Pipelines with their result, person and commit, and names the step that failed. The saved
+token then needs the right to read pipelines.
 
 The input box can do more:
 
@@ -44,7 +47,9 @@ The input box can do more:
 - Type `@` to ask a certain agent.
 - Type `#` and part of a name to choose a resource. The answer is about the one you choose, also when another resource
   has the same name. You can choose up to five.
-- Attach a file to ask about it.
+- Attach up to five files and ask about them together, such as a log and the metrics of the same hour.
+- Add words while FDAI is still looking: with **Add to this look** selected, what you type goes into the next step of the
+  same look. Under your words you see whether they were taken in. Words that come too late are asked after the answer.
 - Choose **Automatic**, **Quick summary**, or **Deep analysis**. Automatic is right for most questions.
 
 ## Check the evidence
@@ -94,6 +99,7 @@ the answer shows each step, with the blocked one in red.
 | Which part of an application calls which, and where a disturbance begins | Which calls of web-shop fail, and where does it start? |
 | Which queries slow a PostgreSQL or Azure SQL database down | Which queries make pg-orders slow? |
 | What a Prometheus metric of an AKS cluster shows | Show the restarts for each pod of aks-prod from Prometheus. |
+| Who still connects with an old TLS version, and where it can be raised | Which resources still allow TLS 1.0, and is anyone using it? |
 
 The boot record needs boot diagnostics on the VM. An answer that puts a release next to the start of errors shows the
 order of events, and that alone does not prove the cause. When you ask why something happened, a table below the
@@ -138,6 +144,32 @@ not prove that the change was the cause.
 
 The chat is **Read-only**. It does not change a resource, even if you ask for it.
 
+### Share an answer
+
+Select **More** below an answer.
+
+- **Download as Word** and **Download as PowerPoint** make a file with the tables and charts of the answer. Drawings that
+  only work in the chat, such as a connection map, are named in the file but not drawn.
+- **Send by mail or Teams** sends the question and the answer. Mail goes to the addresses you type, with a file if you
+  choose one. Teams goes to the channel that gets your alerts. You need the right to handle operations, and the audit log
+  records who sent it. An Owner first sets up mail or Teams under [Settings](settings.md).
+- **Post to another service** puts the question and the answer into a form for a connected service, such as a GitHub issue
+  or a Jira ticket. Check the text, remove names that must not leave your organization, and press the button. It is posted
+  once, and the link to the entry appears. You can also write "create a GitHub issue from this". An Owner first picks a
+  tool for writing under [Settings](settings.md#connect-outside-tools), or opens the repository under **Code repositories**
+  and selects **Let people post issues**. For Azure DevOps this makes a work item. The saved token then needs the right
+  to write issues or work items.
+- **Azure support request** fills in a request to Microsoft. With **Attach the findings as a PDF**, the question, the
+  answer, its tables and charts, and the sources go with it, and secret values are hidden. When Azure does not take the
+  file, the request is still made, and you can add the PDF in the Azure portal yourself.
+- **Save as report** keeps the answer under **Saved reports** in the chat list.
+
+### Keep a report up to date
+
+Open **Saved reports** in the chat list. **Refresh** asks the same question again with the same lookups, and the answer of
+before stays below the new one. A report can be downloaded as Word or PowerPoint, and deleted. Reports that were
+saved without their question, such as text you edited by hand, can't be refreshed.
+
 ## Repeat a question regularly
 
 Under **Regular checks**, above the list of conversations, FDAI asks the same question again at a time
@@ -154,6 +186,16 @@ All answers of one check are in one conversation. New results appear in the inbo
 A check can end on a day or after a number of runs. It only reads, with the least role. FDAI also stops
 it when the person who made it may no longer use FDAI or has not opened it for 60 days. One person can
 have up to 10 checks.
+
+### Let another tool start a look
+
+Set **How often** to **When another system calls** and save the check. FDAI shows an address and a signing key. Put both
+into the webhook of GitHub or the alert contact point of Grafana. Another tool signs its message in the way that **How to
+connect** shows.
+
+Each call asks the question of the check, with the received message as an attachment. The caller only learns that the call
+was accepted. The answer goes to the conversation of the check and to your inbox. A call without a correct signature is
+refused, one check runs up to 24 times a day, and the other tool must be able to reach the address of your Console.
 
 ## Save a log query that worked
 
@@ -182,10 +224,27 @@ Select **FDAI looks first when a matching incident opens** to have a study of su
 medium and low ones. This needs the switch for automatic studies on the **Root Cause Analysis** screen.
 
 **Check with the incidents of the last 30 days** shows which earlier incidents the procedure would have fitted. Select
-**Make a test question** next to one to try it in the chat before the next incident.
+**Make a test question** next to one to try the procedure before the next incident.
+
+**Try it with a question and see the score** asks a question twice, without and with the procedure as it stands on the
+screen, and compares both answers by up to 100 points. Your saved procedure stays as it is, and the answers are not kept
+in your conversations. A trial uses the AI model about three times as much as a question, so only one runs at a time.
 
 A procedure only says what to read and in which order. It gives no role, and a change still needs approval. Everyone
 who uses this Console shares up to 30 procedures, and every change of one is recorded.
+
+## Move checks, procedures and queries to another installation
+
+Select **Move to another installation** at the top of **Regular checks**, **Team procedures**, or **Saved queries**.
+
+1. Choose what to take along, and select **Export**. The file has no passwords, keys, people, or results. It does have your
+   questions and resource names, so mind who gets it.
+2. In the other installation, open the same place, select **Choose a file**, and look at the list. Something with a name
+   that is already there stays unticked. For a query, write the resource that holds the logs there.
+3. Select **Import**. Each entry says whether it was added, or why not.
+
+Checks and procedures arrive switched off, so nothing runs before you have looked at it. A check that another tool starts
+gets a new address and key.
 
 ## Keep what an answer learned
 

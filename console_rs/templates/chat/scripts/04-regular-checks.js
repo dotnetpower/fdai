@@ -48,10 +48,15 @@
         question: ["지난주보다 이번 주 비용이 많이 늘어난 곳은 어디야?", "Where did the cost of this week grow most compared with last week?"],
         why: ["지난주보다 늘어난 곳", "What grew since last week"],
       },
+      {
+        name: ["외부 경고 조사", "Alert of another tool"], cadence: "called", at: "09:00", only_changes: false,
+        question: ["첨부한 경고의 원인을 찾고, 영향받는 리소스와 먼저 할 일을 알려줘", "Find the cause of the attached alert, and tell me which resources are affected and what to do first"],
+        why: ["다른 도구가 부르면 바로 조사", "Starts when another tool calls"],
+      },
     ];
     const one = (pair) => t(pair[0], pair[1]);
 
-    const CADENCES = () => [["hourly", t("매시간", "Hourly")], ["daily", t("매일", "Daily")], ["weekdays", t("평일", "Weekdays")], ["weekly", t("매주", "Weekly")], ["monthly", t("매월", "Monthly")]];
+    const CADENCES = () => [["hourly", t("매시간", "Hourly")], ["daily", t("매일", "Daily")], ["weekdays", t("평일", "Weekdays")], ["weekly", t("매주", "Weekly")], ["monthly", t("매월", "Monthly")], ["called", t("외부에서 부를 때", "When another system calls")]];
     const DAYS = () => [["1", t("월요일", "Monday")], ["2", t("화요일", "Tuesday")], ["3", t("수요일", "Wednesday")], ["4", t("목요일", "Thursday")], ["5", t("금요일", "Friday")], ["6", t("토요일", "Saturday")], ["0", t("일요일", "Sunday")]];
     const DATES = () => Array.from({ length: 28 }, (_, i) => [String(i + 1), t(`${i + 1}일`, `Day ${i + 1}`)]);
     const ZONES = { "Asia/Seoul": ["한국 시간", "Korea time"], UTC: ["UTC", "UTC"], "Asia/Tokyo": ["일본 시간", "Japan time"], "America/New_York": ["뉴욕 시간", "New York time"], "America/Los_Angeles": ["로스앤젤레스 시간", "Los Angeles time"], "Europe/London": ["런던 시간", "London time"] };
@@ -77,6 +82,7 @@
       invalid_time: ["시각을 골라 주세요.", "Choose a time."],
       check_already_running: ["이미 실행 중입니다.", "It is already running."],
       check_not_found: ["이미 지워진 점검입니다.", "This check was already deleted."],
+      no_signing_secret: ["이 설치에는 서명에 쓸 비밀값이 없어 외부에서 부를 수 없습니다. FDAI를 업데이트하면 만들어집니다.", "This installation has no secret to sign with, so nothing can call it. An update of FDAI creates it."],
       db_writes_disabled: ["이 콘솔은 저장이 꺼져 있습니다.", "Saving is switched off in this Console."],
     };
     const errorText = (status, code) => (ERRORS[code] ? one(ERRORS[code])
@@ -93,7 +99,7 @@
       return data;
     }
 
-    const RESULTS = { first: ["첫 결과", "First result", "neutral"], changed: ["달라짐", "Changed", "sre"], same: ["그대로", "Same", "neutral"], failed: ["실패", "Failed", "critical"] };
+    const RESULTS = { answered: ["답함", "Answered", "neutral"], first: ["첫 결과", "First result", "neutral"], changed: ["달라짐", "Changed", "sre"], same: ["그대로", "Same", "neutral"], failed: ["실패", "Failed", "critical"] };
     function resultBadge(run) {
       const [ko, en, tone] = RESULTS[run.status] || RESULTS.failed;
       return parts().badge(t(ko, en), tone);
@@ -141,6 +147,7 @@
       const until = input("date", "", t("마지막 날", "Last day"));
       const runs = input("number", "", t("실행 횟수", "Number of runs"));
       Object.assign(runs, { min: "1", max: "1000", step: "1", placeholder: "10" });
+      const call = el("div", "rc-call");
       const error = el("p", "rc-error");
       error.setAttribute("role", "alert");
       const thumb = el("span", "cs-switch-thumb");
@@ -160,21 +167,22 @@
         parts().button({ label: t("취소", "Cancel"), kind: "quiet", onClick: () => { sure.hidden = true; } }));
       sure.hidden = true;
       const changes = el("div", "rc-save", save, undo);
+      const tellField = labeled(t("알림", "Notification"), tell);
       const card = el("article", "fp-card rc-card",
         el("div", "rc-head", onoff, name, el("div", "rc-actions", run, open, remove)),
         sure,
         question,
         el("div", "rc-fields",
           labeled(t("주기", "How often"), el("span", "rc-when", cadence, weekday, date, at, minute, zone)),
-          labeled(t("알림", "Notification"), tell),
+          tellField,
           labeled(t("끝", "End"), el("span", "rc-when", end, until, runs))),
-        error, changes, status, history);
+        call, error, changes, status, history);
 
       function values() {
         const isHourly = cadence.value === "hourly";
         return {
           name: name.value.trim(), question: question.value.trim(), cadence: cadence.value, weekday: Number(weekday.value), day_of_month: Number(date.value),
-          at: isHourly ? `00:${minute.value.padStart(2, "0")}` : at.value, only_changes: tell.value === "true",
+          at: isHourly ? `00:${minute.value.padStart(2, "0")}` : at.value, only_changes: tell.value === "true" && cadence.value !== "called",
           until: end.value === "date" ? until.value || "-" : "", max_runs: end.value === "runs" ? Number(runs.value) || -1 : 0,
         };
       }
@@ -201,9 +209,12 @@
       function show() {
         weekday.hidden = cadence.value !== "weekly";
         date.hidden = cadence.value !== "monthly";
-        at.hidden = cadence.value === "hourly";
-        minute.hidden = !at.hidden;
+        const isCalled = cadence.value === "called";
+        at.hidden = isCalled || cadence.value === "hourly";
+        minute.hidden = cadence.value !== "hourly";
         zone.hidden = at.hidden;
+        tellField.hidden = isCalled;
+        showCall(isCalled);
         until.hidden = end.value !== "date";
         runs.hidden = end.value !== "runs";
         changes.hidden = !isDirty();
@@ -219,6 +230,7 @@
         const [last, ...older] = item.runs;
         const when = (ms) => window.fdaiTime.short(ms);
         const next = item.running ? el("span", "rc-next is-running", t("실행 중입니다. 몇 분 걸릴 수 있습니다.", "It is running. This can take a few minutes."))
+          : item.enabled && item.address ? el("span", "rc-next", t("부르기를 기다리는 중입니다. 하루 24번까지 실행합니다.", "It waits for a call. It runs up to 24 times a day."))
           : item.enabled ? el("span", "rc-next", t("다음 실행 ", "Next run "), el("b", "", when(item.next_run_ms)))
             : el("span", "rc-next", item.paused ? reasonText(item.paused) : t("꺼져 있습니다.", "It is off."));
         status.replaceChildren(next, last
@@ -229,6 +241,57 @@
           el("ul", "", ...older.map((past) => el("li", "", resultBadge(past), el("small", "", when(past.ended_ms || past.at_ms)), el("span", "", resultText(past), past.by_hand ? el("small", "", t(" · 직접 실행", " · by hand")) : "")))));
         history.open = wasOpen;
         history.hidden = older.length === 0;
+      }
+      /** The address and the key for the other system. The key is fetched only when somebody asks for it. */
+      function showCall(isCalled) {
+        call.hidden = !isCalled;
+        const state = !isCalled ? "" : item.address ? `saved ${item.id}` : "draft";
+        if (!isCalled || call.dataset.state === state) return;
+        call.dataset.state = state;
+        if (!item.address) {
+          call.replaceChildren(el("p", "", t("저장하면 부를 주소와 서명 키가 나옵니다. 보낸 내용은 질문에 첨부한 파일처럼 쓰입니다.", "After saving you get the address and the signing key. What the system sends is used like an attached file.")));
+          return;
+        }
+        const address = new URL(item.address, window.location.origin).href;
+        const copy = (label, text, done) => parts().button({ label, onClick: async () => {
+          try {
+            await window.navigator.clipboard.writeText(await text());
+            window.fdaiToast(done);
+          } catch (err) { error.textContent = err instanceof DOMException ? t("복사하지 못했습니다. 직접 골라 복사해 주세요.", "It was not copied. Please select it and copy it yourself.") : err.message; }
+        } });
+        const keyOf = async (renew) => (await send("POST", `/${item.id}/key`, { renew })).key;
+        const sample = [
+          `body='{"title":"CPU 97%","resource":"vm-example"}'`,
+          `sign=$(printf %s "$body" | openssl dgst -sha256 -hmac "$FDAI_KEY" | sed 's/^.* //')`,
+          `curl -X POST '${address}' -H 'content-type: application/json' -H "x-hub-signature-256: sha256=$sign" -d "$body"`,
+        ].join("\n");
+        const code = el("pre", "", sample);
+        code.tabIndex = 0;
+        const sureKey = el("span", "rc-sure", t("새 키를 만들까요? 지금 키로 보내는 곳은 더 이상 부를 수 없습니다.", "Make a new key? Systems that use the present key can no longer call."),
+          parts().button({ label: t("새 키 만들기", "New key"), kind: "danger", onClick: async () => {
+            try {
+              await keyOf(true);
+              sureKey.hidden = true;
+              window.fdaiToast(t("새 키를 만들었습니다. \"서명 키 복사\"로 가져가세요.", "The new key is ready. Use \"Copy the signing key\"."));
+            } catch (err) { error.textContent = err.message; }
+          } }),
+          parts().button({ label: t("취소", "Cancel"), kind: "quiet", onClick: () => { sureKey.hidden = true; } }));
+        sureKey.hidden = true;
+        const where = input("text", address, t("부를 주소", "Address to call"));
+        where.readOnly = true;
+        where.addEventListener("focus", () => where.select());
+        call.replaceChildren(
+          labeled(t("부를 주소 (POST)", "Address to call (POST)"), where),
+          el("div", "rc-call-acts",
+            copy(t("주소 복사", "Copy the address"), () => address, t("주소를 복사했습니다.", "The address was copied.")),
+            copy(t("서명 키 복사", "Copy the signing key"), () => keyOf(false), t("서명 키를 복사했습니다. 보내는 쪽의 비밀 값 칸에 넣으세요.", "The signing key was copied. Put it into the secret field of the sender.")),
+            parts().button({ label: t("새 키로 바꾸기", "Change the key"), kind: "quiet", onClick: () => { sureKey.hidden = false; sureKey.querySelector("button").focus(); } })),
+          sureKey,
+          el("details", "rc-history", el("summary", "", t("연결하는 방법", "How to connect")),
+            el("p", "", t("GitHub 웹훅과 Grafana 알림은 주소와 키만 넣으면 됩니다. 다른 도구는 아래처럼 본문에 서명해 보냅니다. Standard Webhooks 서명도 받습니다.", "A GitHub webhook and a Grafana alert only need the address and the key. Other tools sign the body as shown. Standard Webhooks signatures work too.")),
+            code,
+            copy(t("예시 복사", "Copy the example"), () => sample, t("예시를 복사했습니다.", "The example was copied.")),
+            el("p", "", t("부른 쪽은 답을 받지 않습니다. 답은 이 점검의 대화와 알림함에 남습니다. 이 콘솔 주소에 닿을 수 있는 곳에서만 부를 수 있습니다.", "The caller gets no answer. It stays in the conversation of this check and in your inbox. The caller has to be able to reach this Console."))));
       }
       function accept(next) {
         item = next;
@@ -410,6 +473,7 @@
       if (new URLSearchParams(window.location.search).get("view") === "checks") window.history.replaceState(null, "", "/chat");
     }
 
+    window.addEventListener("fdai:chat-carried", () => { if (!page.hidden) read(); });
     window.addEventListener("fdai:chat-view", (ev) => { if (ev.detail !== "checks") hideView(); });
     window.addEventListener("beforeunload", (ev) => {
       if ([...cards.values()].some((card) => card.isDirty())) ev.preventDefault();

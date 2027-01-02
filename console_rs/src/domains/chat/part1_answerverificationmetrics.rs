@@ -1136,6 +1136,8 @@ pub(super) struct ParsedStreamRequest {
     pub(super) selected_node: String,
     pub(super) busy_mode: String,
     pub(super) attachments: Vec<String>,
+    /// The name of this answer while it runs, for words that are added to it.
+    pub(super) run_id: Option<String>,
     pub(super) attachment_analysis_token: Option<String>,
     /// Token and name of the file that an earlier question of this conversation came with.
     pub(super) kept_attachment: Option<(String, String)>,
@@ -1152,6 +1154,8 @@ pub(super) struct ParsedStreamRequest {
     pub(super) viewer: PrivateDataViewer,
     /// The plan of the last time, when FDAI asks a question again.
     pub(super) plan_again: Option<Value>,
+    /// The team procedures to follow instead of the saved ones, when somebody tries one.
+    pub(super) trial_procedures: Option<Vec<crate::repos::chat::procedures::Procedure>>,
     /// Calls to outside tools that the person agreed to for this question.
     pub(super) agreed_calls: Vec<Value>,
     /// Virtual machines in which the person let the fixed commands run, each with `target` and `service`.
@@ -1371,6 +1375,14 @@ pub fn router() -> Router<AppState> {
             "/api/v1/chat/reports",
             get(api_chat_reports_list).post(api_chat_reports_save),
         )
+        .route("/api/v1/chat/reports/{id}", delete(super::living_reports::api_report_delete))
+        .route("/api/v1/chat/reports/{id}/refresh", post(super::living_reports::api_report_refresh))
+        .route("/api/v1/chat/reports/{id}/file", get(super::living_reports::api_report_file))
+        .route("/api/v1/chat/answer-channels", get(super::answer_delivery::api_answer_channels))
+        .route("/api/v1/chat/sessions/{id}/turns/{turn}/file", get(super::answer_delivery::api_answer_file))
+        .route("/api/v1/chat/sessions/{id}/turns/{turn}/outside-forms", get(super::outside_writes::api_outside_forms))
+        .route("/api/v1/chat/outside-writes", post(super::outside_writes::api_outside_write))
+        .route("/api/v1/chat/sessions/{id}/turns/{turn}/send", post(super::answer_delivery::api_answer_send))
         .route(
             "/api/v1/chat/distill-rule",
             get(api_chat_distill_rules_list).post(api_chat_distill_rule_create),
@@ -1406,6 +1418,8 @@ pub fn router() -> Router<AppState> {
                 MAX_CHAT_ATTACHMENT_BYTES,
             )),
         )
+        .route("/api/v1/chat/steer", post(super::steering::api_chat_steer))
+        .route("/api/v1/chat/join-attachments", post(super::chat_attachment_together::api_chat_join_attachments))
         .route(
             "/api/v1/chat/attachments/{token}/export.xlsx",
             get(api_chat_attachment_export_xlsx),
@@ -1436,7 +1450,11 @@ pub fn router() -> Router<AppState> {
             axum::routing::patch(super::regular_checks::api_check_change).delete(super::regular_checks::api_check_delete),
         )
         .route("/api/v1/chat/checks/{id}/run", post(super::regular_checks::api_check_run))
+        .route("/api/v1/chat/checks/{id}/key", post(super::regular_checks::api_check_key))
+        .route(super::outside_calls::PATH, post(super::outside_calls::api_outside_call))
         .route("/api/v1/chat/procedures", get(super::procedures::api_procedures).post(super::procedures::api_procedure_create))
+        .route("/api/v1/chat/procedures/trials", post(super::procedure_trials::api_procedure_trial))
+        .route("/api/v1/chat/procedures/trials/{id}", get(super::procedure_trials::api_procedure_trial_state))
         .route("/api/v1/chat/procedures/past-incidents", post(super::procedures::api_procedure_past))
         .route(
             "/api/v1/chat/procedures/{id}",
@@ -1713,14 +1731,13 @@ pub(super) async fn api_chat_reports_list(State(state): State<AppState>, headers
     // A saved answer may quote a private conversation. Older reports have no owner and stay visible
     // to the Owner role only, like older conversations.
     reports.retain(|r| viewer.may_access(persisted_session_owner(r)));
-    for rep in &mut reports {
-        redact_live_report_entry(rep);
-    }
+    let reports: Vec<Value> = reports.into_iter().map(super::living_reports::shown).collect();
     secure_json_response(
         StatusCode::OK,
         json!({
             "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
             "count": reports.len(),
+            "can_save": state.db.mutations_allowed(),
             "reports": reports
         }),
     )
@@ -1728,6 +1745,7 @@ pub(super) async fn api_chat_reports_list(State(state): State<AppState>, headers
 
 pub(super) async fn api_chat_reports_save(
     State(state): State<AppState>,
+    Extension(store): Extension<SharedChatStore>,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
@@ -1817,21 +1835,22 @@ pub(super) async fn api_chat_reports_save(
         "session_id": session_id,
         "turn_index": turn_index,
         "source_url": format!("/chat/sessions/{session_id}#turn-{turn_index}"),
-        "reports_href": "/evidence/reports",
+        "reports_href": "/chat?view=reports",
         "verification_status": v_status,
         "recorded_at": now_iso,
         "recorded_at_kst": format_iso_utc_to_kst(&now_iso),
         "owner": private_data_viewer(&state, &headers).await.owner_id(),
         "read_only_boundary": true
     });
+    let payload = super::living_reports::with_question(&state, &store, &headers, payload, &parsed).await;
     match save_chat_live_report(&state.db, &report_id, &payload).await {
         Ok(saved) => secure_json_response(
             StatusCode::OK,
             json!({
                 "saved": true,
                 "report_id": report_id,
-                "reports_href": "/evidence/reports",
-                "report": saved
+                "reports_href": "/chat?view=reports",
+                "report": super::living_reports::shown(saved)
             }),
         ),
         Err(reason) => secure_json_response(
@@ -1839,7 +1858,7 @@ pub(super) async fn api_chat_reports_save(
             json!({
                 "saved": false,
                 "reason": reason,
-                "reports_href": "/evidence/reports"
+                "reports_href": "/chat?view=reports"
             }),
         ),
     }

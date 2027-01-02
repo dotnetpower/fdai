@@ -102,7 +102,12 @@ On the **Outside tools** tab an Owner can connect a tool server that speaks the 
 2. Select **Save and check**. FDAI reads the list of tools and nothing else.
 3. Pick the tools you want, and turn the connection on. It stays off until you do.
 
-Only tools that the server marks as read only can be picked. When a picked tool changes later, FDAI stops counting it until you look at it and pick it again.
+The chat uses only tools that the server marks as read only. Other tools stand under **Tools that write**, for example to
+create a GitHub issue or a Jira ticket. The chat never uses those by itself. They become a form under **Post to another
+service** below an answer: a person checks the text and presses the button, it runs once, and the audit log records who
+sent it. Tools that the server marks as able to delete or overwrite can't be picked. When the server
+does not say it, a note stands beside the tool. For GitHub, turn on **Also allow
+creating issues** while you connect it. The token then also needs the right to write issues. When a picked tool changes later, FDAI stops counting it until you look at it and pick it again.
 
 FDAI checks each connection that is on every 30 minutes. When a server cannot be reached three times in a row, no longer
 accepts the token, or changed a picked tool, Owners see it in the inbox behind the bell. The line leaves by itself when

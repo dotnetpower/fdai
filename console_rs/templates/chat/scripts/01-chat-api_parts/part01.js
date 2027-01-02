@@ -370,9 +370,9 @@
       lastTurnCount: 0,
       lastEvidence: null,
       lastTrajectory: null,
-      stagedFile: null,
+      stagedFiles: null,
       lastSubmittedPrompt: "",
-      lastSubmittedAttachments: [],
+      lastSubmittedAttached: null,
       promptHistory: [],
       promptHistoryIdx: -1,
       promptHistoryDraft: "",
@@ -1313,9 +1313,24 @@
     const slashPopoverEl = document.getElementById("cdSlashPopover");
     const attachBtnEl = document.getElementById("cdAttachBtn");
     const fileInputEl = document.getElementById("cdFileInput");
-    const attachmentChipEl = document.getElementById("cdAttachmentChip");
-    const attachmentNameEl = document.getElementById("cdAttachmentName");
-    const attachmentRemoveEl = document.getElementById("cdAttachmentRemove");
+    /* Made on first use, because the shared script of the shell runs after this one. */
+    const attachedFiles = () => {
+      if (!state.stagedFiles && window.fdaiAttachedFiles) {
+        state.stagedFiles = window.fdaiAttachedFiles(document.getElementById("cdAttachedFiles"), {
+          say: (text) => showMicroToast(text),
+          changed: () => inputEl?.focus(),
+          big: (info) => {
+            turnsContainerEl?.appendChild(window.fdaiChatEngine.buildCliOffloadGuidanceCard(info, (node) => node.remove()));
+            if (transcriptEl) transcriptEl.scrollTop = transcriptEl.scrollHeight;
+            showMicroToast(chatT(
+              "대용량/압축 로그 감지 (" + info.sizeLabel + ") — 로컬 fdai-log CLI 안내를 표시했습니다",
+              "Large/compressed log detected (" + info.sizeLabel + ") — showing local fdai-log CLI instructions"
+            ));
+          },
+        });
+      }
+      return state.stagedFiles;
+    };
     const readinessGridEl = document.getElementById("readinessGrid");
     const drawerBackdropEl = document.getElementById("fdaiDrawerBackdrop");
     const drawerTitleEl = document.getElementById("fdaiDrawerTitle");

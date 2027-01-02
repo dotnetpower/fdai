@@ -1159,7 +1159,7 @@
       ]),
     ];
     if (Array.isArray(attachments) && attachments.length) {
-      kids.push(el("div", { className: "chat-turn-meta ed-attach" }, `첨부: ${attachments.join(", ")}`));
+      kids.push(el("div", { className: "chat-turn-meta ed-attach" }, `${document.documentElement.lang === "en" ? "Attached" : "첨부"}: ${attachments.join(", ")}`));
     }
     kids.push(el("div", { className: "chat-bubble-user", "data-i18n-skip": "" }, text));
     const editBtn = el("button", { type: "button", className: "chat-ghost-action ed-edit-question" }, tUi("고쳐서 다시 묻기", "Edit and ask again"));

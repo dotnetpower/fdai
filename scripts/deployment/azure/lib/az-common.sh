@@ -609,7 +609,8 @@ FDAI_MAIL_APPROVAL_PATH="/setup/mail-approval"
 # sign-in page instead, the tab and the shortcuts keep the Microsoft icon. They hold nothing but the logo.
 # /teams is the start page of the chat inside Teams. It holds no data and does not exist until an
 # administrator turns it on. The Microsoft sign-in page refuses to open inside Teams, so this page must come first.
-FDAI_CONSOLE_OPEN_PATHS=(/favicon.ico /apple-touch-icon.png /brand/fdai-favicon.svg /teams)
+# /api/v1/outside-calls starts a check that a person set up. It takes signed requests only and answers no question.
+FDAI_CONSOLE_OPEN_PATHS=(/favicon.ico /apple-touch-icon.png /brand/fdai-favicon.svg /teams /api/v1/outside-calls)
 
 # fdai_easy_auth_allows_path <path...> - reads the authConfigs JSON from stdin; true when all of them are open.
 fdai_easy_auth_allows_path() {

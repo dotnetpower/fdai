@@ -168,6 +168,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
         && norm_path != "/chat/number-reading"
         && norm_path != "/chat/next-reads"
         && norm_path != "/chat/result-change"
+        && norm_path != "/chat/procedure-score"
         && norm_path != "/chat/image-reading"
         && norm_path != "/ontology/causal/intervene"
         && norm_path != "/ontology/causal/counterfactual"
@@ -218,6 +219,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
         ("POST", "/chat/next-reads") => handle_next_reads(req.into_body()).await,
         ("POST", "/chat/image-reading") => handle_image_reading(req.into_body()).await,
         ("POST", "/chat/result-change") => handle_result_change(req.into_body()).await,
+        ("POST", "/chat/procedure-score") => handle_procedure_score(req.into_body()).await,
         ("POST", "/chat/number-reading") => handle_number_reading(req.into_body()).await,
         ("POST", "/chat/question-form") => {
             static ACTIVE_QF_REQUESTS: std::sync::atomic::AtomicUsize =

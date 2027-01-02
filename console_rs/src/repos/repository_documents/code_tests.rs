@@ -156,7 +156,7 @@ fn a_tag_names_a_commit_or_a_version() {
 /// Asks the real services for well-known public repositories, without a token.
 #[tokio::test]
 #[ignore = "asks public code services on the internet"]
-async fn a_real_public_repository_answers_all_three_reads() {
+async fn a_real_public_repository_answers_every_read() {
     let _turn = TURN.lock().await;
     let hub = place("github", "Azure-Samples/azure-voting-app-redis");
     for (at, service, asked, wanted) in [
@@ -164,6 +164,9 @@ async fn a_real_public_repository_answers_all_three_reads() {
         (&hub, "github", json!({"kind": "code_changes", "from": "", "to": "", "hours": 0, "before": "", "path": ""}), ": "),
         (&place("gitlab", "gitlab-org/gitlab-shell"), "gitlab", json!({"kind": "code_search", "text": "Failed to get username", "path": ""}), ".go:"),
         (&place("gitlab", "gitlab-org/gitlab-shell"), "gitlab", json!({"kind": "code_changes", "from": "v14.30.0", "to": "v14.31.0", "hours": 0, "before": "", "path": ""}), ".go"),
+        (&place("github", "cli/cli"), "github", json!({"kind": "code_runs", "hours": 72, "before": "", "path": ""}), "ended "),
+        (&place("gitlab", "gitlab-org/gitlab-shell"), "gitlab", json!({"kind": "code_runs", "hours": 336, "before": "", "path": ""}), "ended "),
+        (&place("azure-devops", "dnceng-public/public/dnceng-public"), "azure-devops", json!({"kind": "code_runs", "hours": 24, "before": "", "path": ""}), "pipeline runs from"),
     ] {
         let found = read_at(at, &at.service.address(), false, &asked).await;
         println!("== {service} {asked}\n{}", found.as_ref().map_or_else(|e| format!("ERROR {e}"), |f| format!("{} of {}; {}\n{}", f.lines.len(), f.total, f.note, all(f).chars().take(1800).collect::<String>())));

@@ -66,6 +66,7 @@
                 <button type="button" class="rc-open" id="cdChecksBtn" data-action-surface="none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8.5" r="5.5"/><path d="M8 5.5v3l2 1.5M3 2.5 1.5 4M13 2.5 14.5 4"/></svg><span>정기 점검</span><small></small></button>
                 <button type="button" class="rc-open" id="cdProceduresBtn" data-action-surface="none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 4h7M6.5 8h7M6.5 12h7M2.5 4l.8.8L4.8 3M2.5 8l.8.8L4.8 7M2.5 12l.8.8 1.5-1.8"/></svg><span>팀 절차</span><small></small></button>
                 <button type="button" class="rc-open" id="cdQueriesBtn" data-action-surface="none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.5h8v11l-4-2.5-4 2.5z"/></svg><span>저장한 쿼리</span><small></small></button>
+                <button type="button" class="rc-open" id="cdReportsBtn" data-action-surface="none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 1.5h5.5L12.5 4.5v10H4zM9.5 1.5v3h3M6.5 8h4M6.5 11h4"/></svg><span>저장한 보고서</span><small></small></button>
                 <button type="button" class="rc-open" id="cdUsageBtn" data-action-surface="none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V3.5M11.5 11V6"/></svg><span>사용량과 점수</span><small></small></button>
                 <div class="cd-rail-controls">
                   <input type="search" class="cs-input cd-rail-search" id="cdSessionSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="대화 검색 (⌘K)" aria-label="대화 검색">
@@ -101,7 +102,10 @@
                   <div class="rc-body">
                     <header class="rc-title">
                       <h1 id="cdChecksTitle" tabindex="-1">정기 점검</h1>
-                      <button type="button" class="cs-btn" id="cdChecksBack" data-action-surface="none">대화로 돌아가기</button>
+                      <span class="rc-actions">
+                        <button type="button" class="cs-btn" data-carry-over data-action-surface="none" aria-expanded="false">다른 설치로 옮기기</button>
+                        <button type="button" class="cs-btn" id="cdChecksBack" data-action-surface="none">대화로 돌아가기</button>
+                      </span>
                     </header>
                     <p class="rc-lead">정한 시각마다 질문을 다시 실행해 한 대화에 모으고 알림함으로 알립니다. 조회만 합니다.</p>
                     <div class="rc-starters" id="cdChecksStarters" role="group" aria-label="새 점검"></div>
@@ -114,6 +118,7 @@
                     <header class="rc-title">
                       <h1 id="cdProceduresTitle" tabindex="-1">팀 절차</h1>
                       <span class="rc-actions">
+                        <button type="button" class="cs-btn" data-carry-over data-action-surface="none" aria-expanded="false">다른 설치로 옮기기</button>
                         <button type="button" class="cs-btn" id="cdProceduresBack" data-action-surface="none">대화로 돌아가기</button>
                       </span>
                     </header>
@@ -129,12 +134,26 @@
                       <h1 id="cdQueriesTitle" tabindex="-1">저장한 쿼리</h1>
                       <span class="rc-actions">
                         <button type="button" class="cs-btn" id="cdQueriesNew" data-action-surface="none">직접 추가</button>
+                        <button type="button" class="cs-btn" data-carry-over data-action-surface="none" aria-expanded="false">다른 설치로 옮기기</button>
                         <button type="button" class="cs-btn" id="cdQueriesBack" data-action-surface="none">대화로 돌아가기</button>
                       </span>
                     </header>
                     <p class="rc-lead">좋은 답을 준 로그 쿼리를 모아 두면 채팅이 비슷한 질문에 다시 씁니다. 모든 사용자가 함께 씁니다.</p>
                     <p class="rc-note" id="cdQueriesNote" role="status" hidden></p>
                     <div class="rc-list" id="cdQueriesList"></div>
+                  </div>
+                </section>
+                <section class="rc-view" id="cdReports" data-parts aria-labelledby="cdReportsTitle" hidden>
+                  <div class="rc-body">
+                    <header class="rc-title">
+                      <h1 id="cdReportsTitle" tabindex="-1">저장한 보고서</h1>
+                      <span class="rc-actions">
+                        <button type="button" class="cs-btn" id="cdReportsBack" data-action-surface="none">대화로 돌아가기</button>
+                      </span>
+                    </header>
+                    <p class="rc-lead">저장한 답변을 새로 고치면 같은 질문으로 같은 기록을 다시 조회합니다. 바로 전 내용도 함께 남습니다.</p>
+                    <p class="rc-note" id="cdReportsNote" role="status" hidden></p>
+                    <div class="rc-list" id="cdReportsList"></div>
                   </div>
                 </section>
                 <section class="rc-view" id="cdUsage" data-parts aria-labelledby="cdUsageTitle" hidden>
@@ -329,11 +348,8 @@
                     </div>
 
                     <form class="chat-pill-box" id="cdComposerForm" autocomplete="off" novalidate>
-                      <div class="cd-attachment-chip" id="cdAttachmentChip" hidden>
-                        <span id="cdAttachmentName"></span>
-                        <button type="button" id="cdAttachmentRemove" data-action-surface="none" aria-label="첨부 파일 제거" data-ut-title="첨부 제거" data-ut-body="첨부된 참고 파일을 제거합니다.">×</button>
-                      </div>
-                      <input type="file" id="cdFileInput" accept=".csv,.tsv,.xlsx,.json,.jsonl,.gz,.gzip,.zip,.tar,.tgz,.zst,.bz2,.xz" hidden>
+                      <div class="chat-attached-files" id="cdAttachedFiles" hidden></div>
+                      <input type="file" id="cdFileInput" multiple accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.docx,.pptx,.txt,.md,.log,.out,.err,.yaml,.yml,.tf,.bicep,.xml,.ini,.conf,.cfg,.config,.toml,.properties,.sh,.ps1,.kql,.sql,.py,.js,.ts,.go,.rs,.java,.cs,.diff,.csv,.tsv,.xlsx,.json,.jsonl,.gz,.gzip,.zip,.tar,.tgz,.zst,.bz2,.xz" hidden>
                       <textarea class="chat-pill-textarea" id="cdInput" data-agent-mentions="chips" rows="1" placeholder="리소스, 인시던트, 운영 이력에 대해 질문하세요" aria-label="질문 입력" aria-controls="cdSlashPopover" aria-expanded="false" aria-autocomplete="list"></textarea>
                       <div class="chat-pill-bar">
                         <div class="chat-pill-left">
@@ -354,7 +370,8 @@
                         </div>
                         <div class="chat-pill-right">
                           <span class="cd-char-counter" id="cdCharCounter" hidden aria-live="polite">0 / 4,000자</span>
-                          <select class="chat-ghost-select" id="cdBusyMode" aria-label="응답 중 새 질문 처리" data-ut-title="응답 중 새 질문 처리" data-ut-body="완료 후 이어 묻기는 현재 답변을 끝까지 본 뒤 다음 질문을 실행하고, 중단 후 바로 묻기는 즉시 새 질문으로 전환합니다." hidden>
+                          <select class="chat-ghost-select" id="cdBusyMode" aria-label="응답 중 새 질문 처리" data-ut-title="응답 중 새 질문 처리" data-ut-body="지금 조사에 덧붙이기는 조사하는 중에 쓴 말을 다음 조회에 반영합니다. 완료 후 이어 묻기는 답변이 끝난 뒤에 묻고, 중단 후 바로 묻기는 지금 답변을 멈춥니다." hidden>
+                            <option value="add">지금 조사에 덧붙이기</option>
                             <option value="queue">완료 후 이어 묻기</option>
                             <option value="steer">중단 후 바로 묻기</option>
                           </select>
@@ -549,6 +566,8 @@
 /* @include: chat/scripts/05-saved-queries.js */
 /* @include: chat/scripts/06-usage.js */
 /* @include: chat/scripts/07-procedures.js */
+/* @include: chat/scripts/08-saved-reports.js */
+/* @include: chat/scripts/09-carry-over.js */
   </script>
 </body>
 </html>

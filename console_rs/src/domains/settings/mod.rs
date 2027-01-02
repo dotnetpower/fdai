@@ -163,6 +163,7 @@ use part5b_slack_direct_tokens::{
     SlackDirectTokensRequest, SlackLiveChannelMeta, SlackSendTestRequest,
 };
 mod part5c_teams_setup;
+pub(crate) use part5c_teams_setup::{has_teams_address, send_teams_card};
 #[allow(unused_imports)]
 use part5c_teams_setup::{
     api_settings_a1_teams_config_post, api_settings_a1_teams_parse_link_post,

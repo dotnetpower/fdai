@@ -159,7 +159,7 @@ has "the previous ones were restored" "reason"; same '.properties == $b.properti
 icons() { bash -c 'source "$1/lib/az-common.sh"; fdai_easy_auth_allow_path https://arm.example/current "${FDAI_CONSOLE_OPEN_PATHS[@]}"' _ "$SD" > "$T/out" 2>&1; }
 jq '.properties.globalValidation.excludedPaths += ["/favicon.ico"]' <<<"$BEFORE" > "$T/auth.json"; : > "$T/az.log"
 icons || fail "the icon exceptions were not added"
-same '.properties == ($b.properties | .globalValidation.excludedPaths += ["/favicon.ico", "/apple-touch-icon.png", "/brand/fdai-favicon.svg", "/teams"])' "each icon must be added once"
+same '.properties == ($b.properties | .globalValidation.excludedPaths += ["/favicon.ico", "/apple-touch-icon.png", "/brand/fdai-favicon.svg", "/teams", "/api/v1/outside-calls"])' "each icon must be added once"
 [[ "$(puts)" == "1" ]] || fail "all icons belong in one write"
 for icon in favicon.ico apple-touch-icon.png fdai-favicon.svg; do [[ -s "$WEB_SRC/assets/brand/$icon" ]] || fail "the Console has no $icon"; done
 echo "$BEFORE" > "$T/auth.json"

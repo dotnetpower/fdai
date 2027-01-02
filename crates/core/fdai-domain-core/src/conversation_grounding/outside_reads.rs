@@ -67,7 +67,8 @@ impl OutsideTool {
 }
 
 /// The types of values that can be checked. Nothing else is ever sent.
-fn kind_of(about: &Value) -> Option<&'static str> {
+#[must_use]
+pub fn kind_of(about: &Value) -> Option<&'static str> {
     let named = |kind: &Value| -> Option<&'static str> {
         ["string", "integer", "number", "boolean", "array"].into_iter().find(|known| kind == known)
     };

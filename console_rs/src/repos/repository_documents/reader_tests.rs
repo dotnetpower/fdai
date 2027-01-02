@@ -17,14 +17,19 @@ type Answers = HashMap<String, (u16, Vec<u8>)>;
 pub struct Fake {
     pub base: String,
     pub asked: Arc<Mutex<Vec<String>>>,
+    /// What came with a POST.
+    pub sent: Arc<Mutex<Vec<String>>>,
     answers: Arc<Mutex<Answers>>,
 }
 
-type Shared = (Arc<Mutex<Answers>>, Arc<Mutex<Vec<String>>>);
+type Shared = (Arc<Mutex<Answers>>, Arc<Mutex<Vec<String>>>, Arc<Mutex<Vec<String>>>);
 
-async fn reply(State((answers, asked)): State<Shared>, OriginalUri(uri): OriginalUri, headers: HeaderMap) -> Response {
+async fn reply(State((answers, asked, sent_bodies)): State<Shared>, OriginalUri(uri): OriginalUri, headers: HeaderMap, body: String) -> Response {
     let sent = ["authorization", "private-token"].iter().find_map(|name| headers.get(*name)?.to_str().ok()).unwrap_or("-");
     asked.lock().expect("lock").push(format!("{uri} {sent}"));
+    if !body.is_empty() {
+        sent_bodies.lock().expect("lock").push(body);
+    }
     let found = answers.lock().expect("lock").get(&uri.to_string()).cloned();
     let (status, body) = found.unwrap_or((404, Vec::new()));
     let status = StatusCode::from_u16(status).expect("status");
@@ -36,12 +41,12 @@ async fn reply(State((answers, asked)): State<Shared>, OriginalUri(uri): Origina
 
 impl Fake {
     pub async fn start() -> Self {
-        let (answers, asked) = <Shared>::default();
-        let app = Router::new().fallback(reply).with_state((answers.clone(), asked.clone()));
+        let (answers, asked, sent) = <Shared>::default();
+        let app = Router::new().fallback(reply).with_state((answers.clone(), asked.clone(), sent.clone()));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("port");
         let base = format!("http://{}", listener.local_addr().expect("address"));
         tokio::spawn(async move { axum::serve(listener, app).await });
-        Self { base, asked, answers }
+        Self { base, asked, sent, answers }
     }
 
     pub fn answer(&self, path: &str, status: u16, body: impl ToString) {

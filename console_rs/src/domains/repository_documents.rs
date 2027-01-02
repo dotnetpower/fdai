@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 use crate::{
     mutation_auth::{verify_mutation_actor, MutationActor, MutationAuthPolicy},
-    repos::repository_documents::{self as repositories, NewConnection, Refusal},
+    repos::repository_documents::{self as repositories, NewConnection, Refusal, Right},
     AppState,
 };
 
@@ -24,6 +24,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/governance/repositories", post(connect.layer(DefaultBodyLimit::max(4 * 1024))))
         .route("/api/v1/governance/repositories/{id}/read", post(read_again))
         .route("/api/v1/governance/repositories/{id}/code", post(allow_code))
+        .route("/api/v1/governance/repositories/{id}/issues", post(allow_issues))
         .route("/api/v1/governance/repositories/{id}", delete(disconnect))
 }
 
@@ -61,13 +62,21 @@ async fn read_again(State(state): State<AppState>, headers: HeaderMap, Path(id):
     answer(saved.await)
 }
 
-async fn allow_code(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(form): Json<Value>) -> Response {
+async fn allow(state: &AppState, headers: &HeaderMap, id: &str, form: &Value, right: Right) -> Response {
     let saved = async {
-        let actor = owner(&state, &headers).await?;
+        let actor = owner(state, headers).await?;
         let allowed = form["allowed"].as_bool().ok_or((400, "repository_not_saved"))?;
-        repositories::allow_code(&state.db, &id, allowed, &actor.id, repositories::now_ms()).await
+        repositories::allow(&state.db, id, right, allowed, &actor.id, repositories::now_ms()).await
     };
     answer(saved.await)
+}
+
+async fn allow_code(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(form): Json<Value>) -> Response {
+    allow(&state, &headers, &id, &form, Right::Code).await
+}
+
+async fn allow_issues(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(form): Json<Value>) -> Response {
+    allow(&state, &headers, &id, &form, Right::Issues).await
 }
 
 async fn disconnect(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {

@@ -8,8 +8,11 @@
 
   const API = "/api/v1/settings/mcp-connections";
   const GITHUB = "https://api.githubcopilot.com/mcp/readonly";
+  // The same tools together with those that write. Which of them count is the choice of the Owner.
+  const GITHUB_WRITES = "https://api.githubcopilot.com/mcp/";
   // GitHub fills its form from the address: read-only rights for what the default tools read.
   const TOKEN_PAGE = "https://github.com/settings/personal-access-tokens/new?name=FDAI&expires_in=90&contents=read&issues=read&pull_requests=read";
+  const tokenPage = (writes) => (writes ? TOKEN_PAGE.replace("issues=read", "issues=write") : TOKEN_PAGE);
   // The public documentation of Microsoft needs no account, so one click connects it.
   const LEARN = { name: "Microsoft Learn", address: "https://learn.microsoft.com/api/mcp" };
   const LEARN_TOOLS = ["microsoft_docs_search", "microsoft_docs_fetch", "microsoft_code_sample_search"];
@@ -111,11 +114,12 @@
     changed: () => [t("바뀜", "Changed"), t("고른 뒤 설명이나 입력 값이 바뀌어 꺼졌습니다. 확인하고 다시 고르세요.", "Its description or inputs changed after you picked it, so it is off. Look at it and pick it again.")],
     gone: () => [t("없어짐", "Gone"), t("서버에 더는 없는 도구입니다.", "The server no longer has this tool.")],
     not_read_only: () => [t("바뀜", "Changed"), t("서버가 이제 조회 전용이라고 하지 않아 꺼졌습니다.", "The server no longer says that it only reads, so it is off.")],
+    destructive: () => [t("바뀜", "Changed"), t("서버가 이제 삭제하거나 덮어쓸 수 있다고 표시해 꺼졌습니다.", "The server now says that it can delete or overwrite, so it is off.")],
     suspicious: () => [t("바뀜", "Changed"), t("설명에 의심스러운 지시가 생겨 꺼졌습니다.", "Its description now holds a suspicious instruction, so it is off.")],
     untested: () => [t("확인 전", "Not checked"), ""],
   };
   const BLOCKED = {
-    not_read_only: () => t("서버가 조회 전용이라고 표시하지 않음", "The server does not mark it as read only"),
+    destructive: () => t("삭제하거나 덮어쓸 수 있다고 표시됨", "It is marked as able to delete or overwrite"),
     suspicious: () => t("설명에 의심스러운 지시가 있음", "Its description holds a suspicious instruction"),
   };
   const CHANGES = {
@@ -251,19 +255,26 @@
   const isGithub = (address) => hostOf(address).host === "api.githubcopilot.com";
   const changed = (c, d) => !c.id || Boolean(d.token) || ["name", "address"].some((k) => d[k] !== undefined && d[k].trim() !== c[k]);
 
-  function tokenLink() {
+  function tokenLink(writes) {
     const link = el("a", "cs-btn cs-btn-sm", t("GitHub에서 토큰 만들기", "Create the token on GitHub"));
-    Object.assign(link, { href: TOKEN_PAGE, target: "_blank", rel: "noopener noreferrer" });
+    Object.assign(link, { href: tokenPage(writes), target: "_blank", rel: "noopener noreferrer" });
     return link;
   }
 
   /** The way to a GitHub token for somebody who has never made one. */
-  function githubSteps() {
+  function githubSteps(d) {
+    const writes = d.address === GITHUB_WRITES;
+    const box = el("input");
+    Object.assign(box, { type: "checkbox", checked: writes, disabled: !known.may_change || Boolean(d.busy), id: "slMcp-new-writes" });
+    box.addEventListener("change", () => { d.address = box.checked ? GITHUB_WRITES : GITHUB; draw(); byId("slMcp-new-writes")?.focus(); });
+    const choice = el("label", "sl-check", box, el("span", "sl-two-line", el("strong", "", t("이슈 만들기도 허용", "Also allow creating issues")), el("small", "", t("채팅이 스스로 만들지 않습니다. 답변 아래 버튼에서 사람이 내용을 확인하고 누를 때만 올립니다.", "The chat never creates one by itself. A person checks the text below an answer and presses the button."))));
     const step = (title, text, ...more) => el("li", "", el("strong", "", title), el("span", "", text), ...more);
-    return el("ol", "sl-mcp-steps",
-      step(t("토큰 만들기", "Create a token"), t("GitHub에 로그인하면 읽기 권한만 미리 골라진 화면이 열립니다.", "After you sign in, GitHub opens a form with only read permissions already chosen."), tokenLink()),
+    return el("div", "sl-mcp-kit", choice, el("ol", "sl-mcp-steps",
+      step(t("토큰 만들기", "Create a token"), writes
+        ? t("GitHub에 로그인하면 읽기 권한과 이슈 쓰기 권한만 미리 골라진 화면이 열립니다.", "After you sign in, GitHub opens a form with read permissions and the right to write issues already chosen.")
+        : t("GitHub에 로그인하면 읽기 권한만 미리 골라진 화면이 열립니다.", "After you sign in, GitHub opens a form with only read permissions already chosen."), tokenLink(writes)),
       step(t("저장소 고르기", "Choose the repositories"), t("Repository access에서 FDAI가 볼 저장소만 고르고, 맨 아래 Generate token을 누르세요. 조직의 저장소는 조직 관리자의 승인이 필요할 수 있습니다.", "Under Repository access, choose only the repositories that FDAI may see, then press Generate token at the bottom. Repositories of an organization may need the approval of its administrator.")),
-      step(t("토큰 붙여넣기", "Paste the token"), t("만든 토큰을 아래 토큰 칸에 붙여넣고 저장하세요. 연결되면 쓸 도구를 고르고 켜세요.", "Paste the token into the field below and save. Once it is connected, pick the tools and turn the connection on.")));
+      step(t("토큰 붙여넣기", "Paste the token"), t("만든 토큰을 아래 토큰 칸에 붙여넣고 저장하세요. 연결되면 쓸 도구를 고르고 켜세요.", "Paste the token into the field below and save. Once it is connected, pick the tools and turn the connection on."))));
   }
 
   function pageLink(kit) {
@@ -300,17 +311,20 @@
   function form(c, d) {
     const box = el("div", "sl-mcp-form");
     const firstGithub = !c.id && isGithub(d.address ?? c.address);
-    if (firstGithub) box.append(githubSteps());
+    if (firstGithub) box.append(githubSteps(d));
     if (!c.id && KITS[d.kit]) box.append(kitSteps(d));
     box.append(el("div", "sl-iam-form-grid",
       field(c, d, "name", t("이름", "Name"), { maxLength: 40 }),
       field(c, d, "address", t("서버 주소", "Server address"), { type: "url", maxLength: 300, placeholder: "https://tools.example.com/mcp" }),
       field(c, d, "token", t("토큰", "Token"), { type: "password", autocomplete: "new-password", maxLength: 4096, placeholder: c.has_token ? t("저장됨. 바꿀 때만 입력하세요", "Saved. Enter one only to replace it") : "" })));
     const github = isGithub(d.address ?? c.address);
-    const hint = el("p", "wb-item-sub", github
+    const writes = (d.address ?? c.address) === GITHUB_WRITES;
+    const hint = el("p", "wb-item-sub", writes
+      ? t("이슈도 만들 수 있는 주소입니다. 토큰에는 읽기 권한과 이슈 쓰기 권한만 주세요. ", "This address can also create issues. Give the token only read permissions and the right to write issues. ")
+      : github
       ? t("조회 전용 주소입니다. 토큰도 읽기 권한만 준 개인 액세스 토큰을 쓰세요. ", "This address only reads. Use a personal access token that may only read, too. ")
-      : t("토큰은 읽기 권한만 있는 것을 쓰세요. 서버가 요구하지 않으면 비워 두세요.", "Use a token that may only read. Leave it empty when the server does not ask for one."));
-    if (github) hint.append(tokenLink());
+      : t("토큰은 읽기 권한만 있는 것을 쓰세요. 답변을 올리는 데도 쓸 때만 그 쓰기 권한을 더하세요. 서버가 요구하지 않으면 비워 두세요.", "Use a token that may only read. Add a right to write only when answers are posted there. Leave it empty when the server does not ask for one."));
+    if (github) hint.append(tokenLink(writes));
     if (!firstGithub && !(!c.id && KITS[d.kit])) box.append(hint);
 
     const main = el("button", "cs-btn cs-btn-accent");
@@ -368,7 +382,8 @@
     box.setAttribute("data-action-risk", "write");
     const name = el("strong", "", x.name);
     if (mark) name.append(" ", badge({ text: mark[0], tone: x.picked === "untested" ? "neutral" : "sre" }));
-    const label = el("label", "sl-check", box, el("span", "sl-two-line", name, el("small", "", mark?.[1]), el("small", "", x.description || x.title)));
+    const label = el("label", "sl-check", box, el("span", "sl-two-line", name, el("small", "", mark?.[1]), el("small", "", x.description || x.title),
+      x.unsaid && !x.blocked ? el("small", "sl-mcp-unsaid", t("서버가 삭제하거나 덮어쓸 수 있는지 알려 주지 않습니다. 무엇을 하는 도구인지 확인하고 고르세요.", "The server does not say whether it can delete or overwrite. Make sure you know what it does before you pick it.")) : null));
     const row = el("div", "sl-mcp-tool", label);
     row.dataset.tool = x.name;
     const pick = (on) => change(c.id, "/tool", { tool: x.name, hash: x.hash, on });
@@ -376,7 +391,7 @@
       box.disabled = true;
       void pick(box.checked).then(() => byId(`slMcp-${c.id}`)?.querySelector(`[data-tool="${CSS.escape(x.name)}"] input`)?.focus({ preventScroll: true }));
     });
-    if (x.picked === "ready") {
+    if (x.picked === "ready" && !x.write) {
       const how = el("select", "cs-select", ...[[false, t("바로 사용", "Use at once")], [true, t("물어보고 사용", "Ask first")]].map(([ask, words]) => { const one = el("option", "", words); one.value = String(ask); return one; }));
       Object.assign(how, { value: String(Boolean(x.ask)), disabled: !known.may_change, title: t("물어보고 사용: 질문한 사람이 보낼 내용을 보고 누를 때만 씁니다", "Ask first: used only after the person who asked has seen what is sent and agreed") });
       how.setAttribute("aria-label", t(`${x.name} 사용 방법`, `How to use ${x.name}`));
@@ -392,10 +407,13 @@
   function tools(c, d) {
     if (!c.tools.length) return null;
     // What changed comes first. Otherwise the order of the server stays, so that a tick moves nothing.
-    const usable = [...lost(c), ...c.tools.filter((x) => !x.blocked && (!x.picked || x.picked === "ready"))];
+    const all = [...lost(c), ...c.tools.filter((x) => !x.blocked && (!x.picked || x.picked === "ready"))];
+    const usable = all.filter((x) => !x.write);
+    const writing = all.filter((x) => x.write);
+    const chosen = (list) => list.filter((x) => x.picked === "ready").length;
     const there = usable.filter((x) => x.picked !== "gone" && !x.blocked).length;
     const blocked = c.tools.filter((x) => x.blocked && !x.picked);
-    const box = el("div", "sl-mcp-tools", el("div", "sl-mcp-tools-head", el("strong", "", t("쓸 도구", "Tools to use")), el("span", "fp-count", t(`${num(there)}개 중 ${num(c.ready_tools)}개 선택`, `${num(c.ready_tools)} of ${num(there)} picked`))));
+    const box = el("div", "sl-mcp-tools", el("div", "sl-mcp-tools-head", el("strong", "", t("쓸 도구", "Tools to use")), el("span", "fp-count", t(`${num(there)}개 중 ${num(chosen(usable))}개 선택`, `${num(chosen(usable))} of ${num(there)} picked`))));
     const rows = usable.map((x) => toolRow(c, x));
     if (usable.length > SEARCH_FROM) {
       const search = el("input", "cs-input");
@@ -410,7 +428,12 @@
       filter();
       box.append(search);
     }
-    box.append(rows.length ? el("div", "sl-mcp-list", ...rows) : el("p", "wb-item-sub", t("고를 수 있는 도구가 없습니다. 조회 전용으로 표시된 도구만 고를 수 있습니다.", "There is no tool to pick. Only tools marked as read only can be picked.")));
+    box.append(rows.length ? el("div", "sl-mcp-list", ...rows) : el("p", "wb-item-sub", t("조회하는 도구가 없습니다.", "There is no tool that only reads.")));
+    if (writing.length) {
+      box.append(fold(t(`쓰기 도구 ${count(writing.length)} (선택 ${num(chosen(writing))})`, `Tools that write: ${count(writing.length)} (${num(chosen(writing))} picked)`), el("div", "",
+        el("p", "wb-item-sub", t("채팅이 스스로 쓰지 않습니다. 답변 아래 '외부 서비스에 올리기'에서 사람이 내용을 확인하고 누를 때 한 번 실행하고, 감사 기록에 남깁니다.", "The chat never uses these by itself. Under Post to another service below an answer, a person checks the text and presses the button. It then runs once and is written to the audit log.")),
+        el("div", "sl-mcp-list", ...writing.map((x) => toolRow(c, x))))));
+    }
     if (blocked.length) box.append(fold(t(`고를 수 없는 도구 ${count(blocked.length)}`, `Tools that cannot be picked: ${count(blocked.length)}`), el("div", "sl-mcp-list", ...blocked.map((x) => el("div", "sl-two-line sl-mcp-tool", el("strong", "", x.name), el("small", "", BLOCKED[x.blocked]?.()), el("small", "", x.description || x.title))))));
     return box;
   }
