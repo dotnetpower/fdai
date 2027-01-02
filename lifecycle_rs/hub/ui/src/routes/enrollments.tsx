@@ -311,6 +311,7 @@ function EnrollmentDetail({ installationId }: { installationId: string }) {
   // verified through an independent, out-of-band channel. Auto-submitting the id the request
   // already claims for itself would make the check a no-op (it would always match itself).
   const [keyId, setKeyId] = useState("");
+  const [policy, setPolicy] = useState<"auto" | "manual">("auto");
   const [busy, setBusy] = useState<"accept" | "reject" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -437,11 +438,46 @@ function EnrollmentDetail({ installationId }: { installationId: string }) {
             <p class="note">
               {tr(
                 locale,
-                "Accepting enrolls this installation; it does not manage its Entities or deploy a release.",
-                "수락하면 이 설치 환경이 등록되지만, 엔티티가 즉시 관리 상태로 전환되거나 릴리스가 배포되지는 않습니다.",
+                "Accepting enrolls this installation. Choose how it takes new releases first.",
+                "수락하면 이 설치 환경이 등록됩니다. 먼저 새 릴리스를 받는 방식을 고르세요.",
               )}
             </p>
             <fieldset disabled={busy !== null} class="decision-fields">
+              <fieldset class="update-choice">
+                <legend>{tr(locale, "Update method", "업데이트 방식")}</legend>
+                <label>
+                  <input type="radio" name="update-policy" checked={policy === "auto"} onChange={() => setPolicy("auto")} />
+                  <span>
+                    <strong>{tr(locale, "Automatic (default)", "자동(기본)")}</strong>
+                    <span class="soft">
+                      {request.starts_release_id
+                        ? tr(
+                            locale,
+                            `The update to ${request.starts_release_id} starts right after you accept. Later releases are installed automatically too.`,
+                            `수락하면 바로 ${request.starts_release_id} 업데이트를 시작합니다. 이후 새 릴리스도 자동으로 설치합니다.`,
+                          )
+                        : tr(
+                            locale,
+                            "No update starts right now. Later releases are installed automatically.",
+                            "지금 바로 시작하는 업데이트는 없습니다. 이후 새 릴리스는 자동으로 설치합니다.",
+                          )}
+                    </span>
+                  </span>
+                </label>
+                <label>
+                  <input type="radio" name="update-policy" checked={policy === "manual"} onChange={() => setPolicy("manual")} />
+                  <span>
+                    <strong>{tr(locale, "Manual approval", "직접 승인")}</strong>
+                    <span class="soft">
+                      {tr(
+                        locale,
+                        "No update starts until you approve a release on the page of this installation.",
+                        "설치 환경 화면에서 릴리스를 승인할 때까지 업데이트를 시작하지 않습니다.",
+                      )}
+                    </span>
+                  </span>
+                </label>
+              </fieldset>
               <div class="form-row">
                 <label class="lbl" for="approver">
                   {tr(locale, "Approver", "승인자")}
@@ -552,7 +588,7 @@ function EnrollmentDetail({ installationId }: { installationId: string }) {
                 class="btn primary"
                 disabled={busy !== null || !isValidApprover(approver) || keyId.trim().length === 0}
                 onClick={() =>
-                  decide("accept", (who) => hubApi.approveEnrollment(installationId, who, keyId.trim()))
+                  decide("accept", (who) => hubApi.approveEnrollment(installationId, who, keyId.trim(), policy))
                 }
               >
                 {busy === "accept" && <span class="spinner" aria-hidden="true" />}

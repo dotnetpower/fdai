@@ -157,11 +157,14 @@ the key ID out of band, then accept.
    object ID, or **Requested by operator** for a file you uploaded.
 4. Obtain the installation key ID independently of this screen (for example, from the key
    custodian) and compare it with the request's key ID.
-5. Enter **Approver**, type the independently verified ID into **Verified key id**, leave
+5. Choose the **Update method**. With **Automatic (default)**, the newest allowed release starts
+   right after the approval, and the page names it. With **Manual approval**, nothing starts until
+   you approve a release on the page of the installation. You can change the method there later.
+6. Enter **Approver**, type the independently verified ID into **Verified key id**, leave
    **Rejection reason** empty, and click **Accept enrollment** only if identity matches. The
    Agent cannot accept or reject its own request.
-6. Verify the installation appears in **Installations**. No managed Entity, no current release,
-   and no Plan are expected before ownership, configuration and planning are ready.
+7. Verify the installation appears in **Installations**. With automatic updates, a Plan is there
+   at once when the page named a release.
 
 The Agent submission is available only when the deployment binds the installation to its Agent
 identity. The submit-before time is the five-minute freshness limit for the signed request, not
