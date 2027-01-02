@@ -271,6 +271,45 @@ pub(super) async fn resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
     matching_resources(db, lookup).await
 }
 
+/// From where a container app can be reached. Its own setting does not tell: "external" means outside of its
+/// environment, and an environment can be closed to the Internet.
+fn way_in(app: &Value, environment: Option<&Value>) -> String {
+    let ingress = &app["properties"]["configuration"]["ingress"];
+    if !ingress.is_object() {
+        return String::from("reachable from nowhere: it has no ingress");
+    }
+    if ingress["external"] != true {
+        return String::from("reachable only from apps of its own environment");
+    }
+    let allowed = if ingress["ipSecurityRestrictions"].as_array().is_some_and(|all| !all.is_empty()) { ", and its list of IP rules limits who" } else { "" };
+    let Some(environment) = environment.map(|e| &e["properties"]).filter(|e| e.is_object()) else {
+        return String::from("its ingress is external, but whether its environment is open to the Internet is not recorded: say that this is unknown");
+    };
+    if environment["vnetConfiguration"]["internal"] == true {
+        return format!("NOT reachable from the Internet: its environment is internal, so external=true means only from its virtual network and networks connected to it{allowed}");
+    }
+    if environment["publicNetworkAccess"].as_str().is_some_and(|access| access.eq_ignore_ascii_case("disabled")) {
+        return format!("NOT reachable from the Internet: public access of its environment is off, only private endpoints reach it{allowed}");
+    }
+    format!("reachable from the Internet by its settings{allowed}")
+}
+
+async fn ways_in(db: &DbHandle, rows: &[Vec<Option<String>>]) -> HashMap<String, String> {
+    let apps: Vec<String> = rows.iter().filter(|r| cell_str(r, 2) == "compute.container-app").map(|r| pg_quote_literal(&cell_str(r, 0))).collect();
+    if apps.is_empty() {
+        return HashMap::new();
+    }
+    let sql = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        "SELECT r.id, (r.properties->'properties')::text, (SELECT (e.properties->'properties')::text FROM ontology_link l \
+         JOIN ontology_resource e ON e.id = l.to_id AND e.properties->>'type' = 'compute.container-app-environment' \
+         WHERE l.from_id = r.id LIMIT 1) FROM ontology_resource r WHERE r.id IN ({})",
+        apps.join(", ")
+    );
+    let read = |row: &[Option<String>], at: usize| serde_json::from_str::<Value>(&cell_str(row, at)).ok();
+    db.query_single_readonly(&sql).await.map(|r| r.rows.iter().filter_map(|row| Some((cell_str(row, 0), way_in(&read(row, 1)?, read(row, 2).as_ref())))).collect()).unwrap_or_default()
+}
+
 async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
     let mut what = Vec::new();
     if !lookup.names.is_empty() {
@@ -486,6 +525,7 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
     // A row is written only when the resource changes, so its own time is no time of a check.
     let reads = StateReads::load(db).await;
     let mut oldest_check = String::new();
+    let ways = ways_in(db, &rows).await;
     for (i, r) in rows.iter().enumerate() {
         let (id, name, kind, place, group, state, at) = (
             cell_str(r, 0), cell_str(r, 1), cell_str(r, 2), cell_str(r, 3),
@@ -506,7 +546,7 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
             ),
         };
         result.lines.push(format!(
-            "{}. {name} | {kind} | resource group {} | {place} | state {state}{}{}{observed}",
+            "{}. {name} | {kind} | resource group {} | {place} | state {state}{}{}{}{observed}",
             after + 1 + i64::try_from(i).unwrap_or(0),
             if group.is_empty() { "-" } else { &group },
             late_note(&reads, &id),
@@ -515,6 +555,7 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
                 Some(values) if values.is_empty() => String::from(" | settings not recorded"),
                 Some(values) => format!(" | {}", values.join(", ")),
             },
+            ways.get(&id).map(|way| format!(" | {way}")).unwrap_or_default(),
         ));
         for x in [&name, &kind, &group, &id] {
             result.identifier(x);
@@ -548,6 +589,39 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
 mod tests {
     use super::*;
     use crate::repos::test_graph::TestGraph;
+
+    #[test]
+    fn an_external_app_in_an_internal_environment_is_closed_to_the_internet() {
+        let app = |ingress: Value| serde_json::json!({"properties": {"configuration": {"ingress": ingress}}});
+        let environment = |properties: Value| serde_json::json!({"properties": properties});
+        let external = app(serde_json::json!({"external": true}));
+        let internal = environment(serde_json::json!({"vnetConfiguration": {"internal": true}}));
+        assert!(way_in(&external, Some(&internal)).starts_with("NOT reachable from the Internet"));
+        assert!(way_in(&external, Some(&environment(serde_json::json!({"publicNetworkAccess": "Disabled"})))).starts_with("NOT reachable"));
+        assert!(way_in(&external, Some(&environment(serde_json::json!({"publicNetworkAccess": "Enabled"})))).starts_with("reachable from the Internet"));
+        assert!(way_in(&external, None).contains("unknown"));
+        assert!(way_in(&app(serde_json::json!({"external": false})), Some(&internal)).contains("only from apps"));
+        assert!(way_in(&app(Value::Null), None).contains("no ingress"));
+        let limited = app(serde_json::json!({"external": true, "ipSecurityRestrictions": [{"action": "Allow"}]}));
+        assert!(way_in(&limited, Some(&environment(serde_json::json!({})))).contains("IP rules"));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn the_way_in_comes_from_the_environment_of_the_app() {
+        let graph = TestGraph::create("chat_way_in", &["web compute.container-app", "env compute.container-app-environment"], &["web depends_on env"]).await;
+        graph
+            .run(
+                "UPDATE ontology_resource SET properties = properties || jsonb_build_object('properties', jsonb_build_object('properties', \
+                   CASE id WHEN 'scope-1/web' THEN '{\"configuration\": {\"ingress\": {\"external\": true}}}'::jsonb \
+                     ELSE '{\"vnetConfiguration\": {\"internal\": true}}'::jsonb END))",
+            )
+            .await;
+        for lookup in [EvidenceLookup { names: vec![String::from("web")], ..EvidenceLookup::default() }, EvidenceLookup { types: vec![String::from("compute.container-app")], ..EvidenceLookup::default() }] {
+            let found = resources(&graph.db, &EvidenceLookup { source: String::from("resource"), ..lookup }).await;
+            assert!(found.lines.iter().any(|line| line.contains("NOT reachable from the Internet")), "{:?}", found.lines);
+        }
+    }
 
     #[tokio::test]
     #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]

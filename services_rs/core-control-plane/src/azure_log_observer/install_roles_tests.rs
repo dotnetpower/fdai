@@ -10,6 +10,7 @@ use fdai_http_runtime::serde_json::json;
 
 pub(in crate::azure_log_observer) const SUB: &str = "00000000-0000-0000-0000-0000000000aa";
 pub(in crate::azure_log_observer) const INSTALLER: &str = "00000000-0000-0000-0000-0000000000a1";
+pub(in crate::azure_log_observer) const AGENT_ID: &str = "00000000-0000-0000-0000-0000000000c4";
 const CONSOLE: &str = "00000000-0000-0000-0000-0000000000c1";
 pub(in crate::azure_log_observer) const CORE: &str = "00000000-0000-0000-0000-0000000000c2";
 pub(in crate::azure_log_observer) const STRANGER: &str = "00000000-0000-0000-0000-0000000000e1";
@@ -63,7 +64,7 @@ impl Grant {
 }
 
 fn accounts() -> String {
-    format!("installer={INSTALLER},console={CONSOLE},core={CORE}")
+    format!("installer={INSTALLER},console={CONSOLE},core={CORE},agent={AGENT_ID}")
 }
 
 pub(in crate::azure_log_observer) fn installation() -> Installation {

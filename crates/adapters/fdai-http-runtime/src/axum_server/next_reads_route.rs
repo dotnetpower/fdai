@@ -128,7 +128,7 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
     let started = std::time::Instant::now();
     let judged = request["judge"] == true;
     let (system, user) = if judged {
-        build_judgement_prompts(text("question"), text("history"), text("records"), text("results"), text("now"), &scope)
+        build_judgement_prompts(text("question"), text("history"), text("records"), text("results"), text("unfinished"), text("now"), &scope)
     } else {
         let steps_left = request["steps_left"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0).min(MAX_STEPS);
         build_next_reads_prompts(text("question"), text("history"), text("records"), text("results"), text("now"), &scope, steps_left)
@@ -141,8 +141,7 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
     };
     let cache_key = fdai_adapter_cloud::derive_prompt_cache_key("nextreads", &config.deployment, &system);
     let proposal = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
-        // The next read is a small choice. The verdict over all of them is the hard part.
-        Some(if judged { "medium" } else { "low" }),
+        Some(thinking_of_step(&request)),
         with_patience(&config, PATIENCE, None, |_| {
             adapter.complete_chat_with_history_usage_capped_and_cache_key(
                 &config,
@@ -171,10 +170,12 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
         "refused": next.as_ref().map(refused),
         "settled": next.as_ref().map(|n| n.settled.clone()),
         "gaps": next.as_ref().map(|n| n.gaps.clone()),
+        "missing": next.as_ref().map(|n| n.missing.clone()),
         "points": next.as_ref().map(|n| n.points.clone()),
         "causes": next.as_ref().map(|n| n.causes.clone()),
         "lesson": next.as_ref().map(|n| n.lesson.clone()),
         "fact": next.as_ref().is_some_and(|n| n.fact),
+        "why": next.as_ref().is_some_and(|n| n.why),
         "model": answer.model,
         "duration_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
         "usage": {
@@ -187,6 +188,25 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
         "prompt_version": if judged { judgement_prompt_version() } else { next_reads_prompt_version() }
     });
     json_api_response(StatusCode::OK, &body, &[], false)
+}
+
+/// The next read is a small choice. Causes that compete are the hard part. A Console that does not say
+/// whether the question asks for a cause gets the long thinking.
+fn thinking_of_step(request: &serde_json::Value) -> &'static str {
+    if request["judge"] == true && request["why"] != false { "medium" } else { "low" }
+}
+
+/// After a look into Azure the verdict is mostly worked out before the answer is written, and thinking it out a
+/// second time took most of a minute. Without a verdict, the answer has to find it.
+pub(super) fn thinking_of_answer(request: &serde_json::Value, asked_for_depth: bool, precise: bool) -> &'static str {
+    let after_a_look = request["long_answer"] == true;
+    if asked_for_depth || after_a_look && request["verdict_known"] != true {
+        "medium"
+    } else if after_a_look || precise {
+        "low"
+    } else {
+        "minimal"
+    }
 }
 
 /// Which calculations over the rows of an attached table answer the question. The Console carries them
@@ -311,6 +331,26 @@ mod tests {
         }
         let large = format!(r#"{{"question":"{}"}}"#, "x".repeat(MAX_BODY_BYTES));
         assert_eq!(handle_next_reads(Body::from(large)).await.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[test]
+    fn only_causes_that_compete_take_the_long_thinking() {
+        let of = |request: serde_json::Value| thinking_of_step(&request);
+        assert_eq!(of(serde_json::json!({"steps_left": 3})), "low");
+        assert_eq!(of(serde_json::json!({"judge": true, "why": false})), "low");
+        assert_eq!(of(serde_json::json!({"judge": true, "why": true})), "medium");
+        assert_eq!(of(serde_json::json!({"judge": true})), "medium");
+    }
+
+    #[test]
+    fn a_known_verdict_is_not_thought_out_again() {
+        let of = |request: serde_json::Value| thinking_of_answer(&request, false, false);
+        assert_eq!(of(serde_json::json!({"long_answer": true, "verdict_known": true})), "low");
+        assert_eq!(of(serde_json::json!({"long_answer": true, "verdict_known": false})), "medium");
+        assert_eq!(of(serde_json::json!({"long_answer": true})), "medium");
+        assert_eq!(of(serde_json::json!({"verdict_known": true})), "minimal");
+        assert_eq!(thinking_of_answer(&serde_json::json!({"long_answer": true, "verdict_known": true}), true, false), "medium");
+        assert_eq!(thinking_of_answer(&serde_json::json!({}), false, true), "low");
     }
 
     #[tokio::test]

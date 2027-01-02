@@ -9,13 +9,13 @@ use super::application_log_lines::ask_core;
 use super::planned_evidence::{asked_in_english, clean_line, iso_dates, planned_payload, post_to_operator, records_step, show_words, sound_lines, PlannedEvidence, PriorTurns};
 use super::*;
 use crate::repos::chat::LookupResult;
-use fdai_domain_core::conversation_grounding::azure_reads::MAX_STEPS;
+use fdai_domain_core::conversation_grounding::azure_reads::{asked_part, MAX_STEPS};
 use fdai_domain_core::conversation_grounding::code_reads::{is_code_read, CodeRepository};
 use fdai_domain_core::conversation_grounding::evidence_plan::EvidenceLookup;
 
 pub(super) const SOURCE: &str = "azure";
-/// No new step starts after this time. A step takes 5 to 20 seconds.
-const LAST_START: Duration = Duration::from_secs(75);
+/// No new step starts after this time. A step takes 5 to 20 seconds, and the answer still has to be written.
+const LAST_START: Duration = Duration::from_secs(50);
 /// What the model sees of one stored record. It has to see that the record answers the question.
 const RECORD_CHARS: usize = 7_000;
 /// What the model sees of all results when it proposes the next step.
@@ -100,7 +100,14 @@ pub(super) fn leaves_open(lookup: &EvidenceLookup, record: &LookupResult) -> boo
             "cost" => true,
             _ => false,
         };
-    record.source == lookup.source && (is_unread(record) || never_seen || record.settings_unheld)
+    record.source == lookup.source && (is_unread(record) || never_seen || record.settings_unheld || lacks_its_metric(lookup))
+}
+
+/// The question asks for a measured value of a named resource that FDAI does not collect. Other values of the resource
+/// answer nothing, and Azure often has the asked one.
+pub(super) fn lacks_its_metric(lookup: &EvidenceLookup) -> bool {
+    lookup.source == "metric" && !lookup.names.is_empty() && lookup.metrics.is_empty()
+        && lookup.unmatched.iter().any(|word| !word.starts_with("period ") && !word.starts_with("subscription "))
 }
 
 /// What was read live after all stands for the stored record that could not be read.
@@ -183,6 +190,17 @@ fn korean_times_of_model(line: &str, seen: &str) -> String {
 /// All that was read so far, with every time as `2026-12-28 10:02:03 KST`.
 fn seen_text(planned: &PlannedEvidence) -> String {
     iso_dates(&planned.results.iter().flat_map(|r| r.lines.iter().map(String::as_str).chain([r.what.as_str()])).collect::<Vec<_>>().join("\n"))
+}
+
+/// Resource Graph lacks most parts of a resource. A search that finds none of them has measured nothing.
+fn without_false_zero(read: &Value, found: &Value) -> Value {
+    let mut found = found.clone();
+    let empty = found["ok"] == true && found["lines"].as_array().is_none_or(Vec::is_empty);
+    if let Some(part) = asked_part(text(read, "query")).filter(|_| empty && text(read, "kind") == "graph") {
+        found["ok"] = json!(false);
+        found["error"] = json!(format!("Resource Graph mostly does not hold {part}, so that nothing was found is no zero: whether one exists is unknown. Read it with kind get, at the address of the resource itself"));
+    }
+    found
 }
 
 /// One read as a record of the answer.
@@ -314,9 +332,16 @@ async fn investigate(
     let mut read_at = String::new();
     let mut code_read = false;
     let mut fact = false;
+    let mut why = Value::Null;
+    // What still was open when the look ended, and whether the model itself ended it.
+    let mut missing = String::new();
+    let mut ended = "the number of steps was used up, and nobody looked at the results of the last one";
+    let mut cut = false;
+    let gaps_before = planned.gaps.len();
     for step in 1..=MAX_STEPS {
         if started.elapsed() > LAST_START {
-            planned.gaps.push(String::from("the look into Azure ended because of its time limit"));
+            ended = "the look into Azure ended because of its time limit";
+            planned.gaps.push(String::from(ended));
             break;
         }
         steering::take_up(state, req, planned, progress).await;
@@ -327,12 +352,22 @@ async fn investigate(
         });
         let next = post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, PROPOSAL_DEADLINE).await;
         let Some(next) = next.filter(|next| next["available"] == true) else {
-            planned.gaps.push(String::from("the look into Azure ended early, because the model gave no next step"));
+            ended = "the look into Azure ended early, because the model gave no next step";
+            planned.gaps.push(String::from(ended));
             break;
         };
         add_usage(&mut planned.usage, &next["usage"]);
-        if let Some(tx) = progress.filter(|_| !read_at.is_empty() || code_read) {
-            show_words(&sound_words(req, planned, &[text(&next, "settled").to_string()]), true, tx).await;
+        why = next["why"].clone();
+        missing = text(&next, "missing").to_string();
+        if !read_at.is_empty() || code_read {
+            let settled = sound_words(req, planned, &[text(&next, "settled").to_string()]);
+            if let Some(tx) = progress {
+                show_words(&settled, true, tx).await;
+            }
+            // Kept for the case that the connection to the model breaks before anything is weighed or written.
+            if !settled.is_empty() {
+                planned.sound_points = settled;
+            }
         }
         // Only the next step needs them, to put the read right. The answer is about Azure, not about this.
         refusals.clear();
@@ -367,6 +402,7 @@ async fn investigate(
             planned.points = points_of(&next, planned);
             fact = next["fact"] == true && !planned.points.is_empty();
             planned.gaps.extend(next["gaps"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from));
+            ended = "";
             break;
         }
         never_corrected = false;
@@ -383,7 +419,8 @@ async fn investigate(
         let runs_inside = inside_machines::runs(&req.agreed_inside, &reads);
         // Without a record of who let them run, no command runs.
         if runs_inside && !inside_machines::record(state, req, None).await {
-            planned.gaps.push(String::from("the commands inside the machine did not run, because the record of it could not be kept"));
+            ended = "the commands inside the machine did not run, because the record of it could not be kept";
+            planned.gaps.push(String::from(ended));
             break;
         }
         let answer = code_of_repositories::read_step(state, auth, &reads, of_place).await;
@@ -391,13 +428,16 @@ async fn investigate(
             inside_machines::record(state, req, Some(answer.as_ref().unwrap_or(&Value::Null))).await;
         }
         let Some(answer) = answer else {
-            planned.gaps.push(String::from("a step of the look into Azure gave no answer"));
+            ended = "a step of the look into Azure gave no answer";
+            planned.gaps.push(String::from(ended));
             break;
         };
         let times: Vec<String> = answer["results"].as_array().into_iter().flatten().map(|r| format!("{} {} ms", text(r, "kind"), r["ms"])).collect();
         eprintln!("chat evidence: step {step} of a look into Azure at {} s: {}", started.elapsed().as_secs(), times.join(", "));
         for (read, found) in reads.iter().zip(answer["results"].as_array().into_iter().flatten()) {
+            let found = &without_false_zero(read, found);
             results.push(result_text(step, read, found));
+            cut |= is_cut(found);
             planned.access.as_person += usize::from(found["as_person"] == true);
             planned.access.person_lacks |= found["person_lacks"] == true;
             for right in found["denied"].as_array().into_iter().flatten() {
@@ -438,30 +478,19 @@ async fn investigate(
     if never_corrected {
         planned.gaps.push(String::from("a part of the look into Azure could not be asked in a valid way, so that part was not checked"));
     }
-    // A fact that the results show directly needs no judge. Everything else is weighed once as a whole before the answer is written.
-    if (code_read || !read_at.is_empty()) && !fact && (results.len() > 1 || planned.points.len() != 1) {
+    let open = unfinished(ended, &missing, &failed, refused_rights.len(), &planned.gaps[gaps_before..], cut);
+    // A fact that a whole look shows directly needs no judge. Everything else is weighed once before the answer is written.
+    planned.verdict_known = fact && open.is_empty();
+    if (code_read || !read_at.is_empty()) && !planned.verdict_known && (results.len() > 1 || planned.points.len() != 1 || !open.is_empty()) {
         if let Some(tx) = progress {
             let label = if english { "Weighing what was found" } else { "찾은 내용을 종합해 판단하는 중" };
             let _ = tx.send(make_sse_event("status", &json!({ "label": label }))).await;
         }
         let ask = json!({
             "question": steering::question_with(&req.raw_prompt, &planned.added), "history": history, "records": records, "results": within_limit(&results), "scope": scope,
-            "now": now_utc_iso(), "judge": true,
+            "now": now_utc_iso(), "judge": true, "why": why, "unfinished": open,
         });
-        if let Some(last) = post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, JUDGE_DEADLINE).await {
-            add_usage(&mut planned.usage, &last["usage"]);
-            let points = points_of(&last, planned);
-            if !points.is_empty() {
-                // The answer takes most of a minute to write. The verdict and its first reasons are known now.
-                planned.sound_points = sound_words(req, planned, &points);
-                if let Some(tx) = progress {
-                    show_words(&planned.sound_points[..planned.sound_points.len().min(POINTS_SHOWN)], true, tx).await;
-                }
-                planned.points = points;
-                planned.causes = sound_causes(req, planned, &last["causes"]);
-                planned.lesson = sound_lesson(req, planned, &last["lesson"]);
-            }
-        }
+        weigh(state, auth, req, planned, &ask, progress).await;
     }
     if !refused_rights.is_empty() {
         let needs = crate::domains::settings::access_needs_for_chat(state, refused_rights);
@@ -479,6 +508,52 @@ async fn investigate(
         planned.results.push(places_of(&scope, &read_at, english));
     }
     fact
+}
+
+/// Has the results weighed once as a whole. Without an answer the verdict stays to be found while the answer is written.
+async fn weigh(state: &AppState, auth: &SafeAuthHeaders, req: &ParsedStreamRequest, planned: &mut PlannedEvidence, ask: &Value, progress: Option<&tokio::sync::mpsc::Sender<Event>>) {
+    if let Some(last) = post_to_operator(&state.upstream, auth, "/chat/next-reads", ask, JUDGE_DEADLINE).await {
+        add_usage(&mut planned.usage, &last["usage"]);
+        let points = points_of(&last, planned);
+        planned.verdict_known = !points.is_empty();
+        if planned.verdict_known {
+            // The answer takes most of a minute to write. The verdict and its first reasons are known now.
+            planned.sound_points = sound_words(req, planned, &points);
+            if let Some(tx) = progress {
+                show_words(&planned.sound_points[..planned.sound_points.len().min(POINTS_SHOWN)], true, tx).await;
+            }
+            planned.points = points;
+            planned.causes = sound_causes(req, planned, &last["causes"]);
+            planned.lesson = sound_lesson(req, planned, &last["lesson"]);
+        }
+    }
+}
+
+/// Only a part of what a read found is shown.
+fn is_cut(found: &Value) -> bool {
+    let shown = found["lines"].as_array().map_or(0, Vec::len);
+    found["ok"] == true && (!text(found, "note").is_empty() || found["total"].as_u64().is_some_and(|total| total > shown as u64))
+}
+
+/// What keeps a look from being whole, for the one who weighs its results. Empty when nothing does, and only then
+/// may the word of the model that the results show the answer directly stand alone.
+fn unfinished(ended: &str, missing: &str, failed: &[(Value, String)], refused_rights: usize, gaps: &[String], cut: bool) -> String {
+    let mut open: Vec<String> = Vec::new();
+    if !ended.is_empty() {
+        open.push(format!("{ended}."));
+        if !missing.is_empty() {
+            open.push(format!("Still wanted before the last reads: {missing}."));
+        }
+    }
+    open.extend(gaps.iter().filter(|gap| gap.as_str() != ended).map(|gap| format!("Not known: {gap}.")));
+    open.extend(failed.iter().take(6).map(|(_, why)| format!("Not read: {}.", why.chars().take(200).collect::<String>())));
+    if refused_rights > 0 {
+        open.push(String::from("FDAI lacks the right to read a part, so nothing is known about that part."));
+    }
+    if cut {
+        open.push(String::from("At least one result shows only a part of its rows."));
+    }
+    open.join(" ")
 }
 
 /// Lines of the model over what Azure has shown so far, as a person may read them. Only those that pass
@@ -642,6 +717,57 @@ mod tests {
     fn the_places_that_were_read_are_named() {
         let places = places_of(&json!([{"name": "prod", "subscription": "0000-1"}]), "2026-12-28T17:00:00Z", false);
         assert_eq!((places.total, places.lines), (Some(1), vec![String::from("subscription prod | id 0000-1")]));
+    }
+
+    #[test]
+    fn a_look_cut_by_time_says_what_was_still_wanted() {
+        let limit = "the look into Azure ended because of its time limit";
+        let open = unfinished(limit, "the error lines of shop", &[], 0, &[String::from(limit)], false);
+        assert!(open.contains("time limit") && open.contains("the error lines of shop"));
+        assert_eq!(open.matches("time limit").count(), 1);
+        assert!(unfinished("a step of the look into Azure gave no answer", "", &[], 0, &[], false).contains("no answer"));
+    }
+
+    #[tokio::test]
+    async fn only_a_weighing_that_answered_gives_a_known_verdict() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let operator = format!("http://{}", listener.local_addr().expect("address"));
+        let reply = |axum::Json(ask): axum::Json<Value>| async move {
+            let points = if ask["question"] == "answers" { json!(["서버가 꺼져 있습니다."]) } else { json!([]) };
+            axum::Json(json!({"available": ask["question"] == "answers", "points": points}))
+        };
+        let server = tokio::spawn(async move { axum::serve(listener, axum::Router::new().route("/chat/next-reads", axum::routing::post(reply))).await });
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let state = AppState::from_repo_root(root, operator);
+        let req = parse_stream_request(&json!({"message": "왜 느려?", "request_id": "req-1", "session_id": "conv-1"}));
+        for (question, known) in [("fails", false), ("answers", true)] {
+            let mut planned = PlannedEvidence { points: vec![String::from("from the last step")], ..PlannedEvidence::unread() };
+            weigh(&state, &SafeAuthHeaders::default(), &req, &mut planned, &json!({"question": question, "judge": true}), None).await;
+            assert_eq!(planned.verdict_known, known, "{question}");
+            assert_eq!(planned.points.len(), 1);
+        }
+        server.abort();
+    }
+
+    #[test]
+    fn a_yes_or_no_over_a_part_that_was_refused_or_cut_is_weighed() {
+        assert_eq!(unfinished("", "", &[], 0, &[], false), "");
+        assert!(unfinished("", "", &[(json!({}), String::from("stores: HTTP 403"))], 0, &[], false).contains("HTTP 403"));
+        assert!(unfinished("", "", &[], 1, &[], false).contains("lacks the right"));
+        assert!(!unfinished("", "", &[], 0, &[String::from("one subscription did not answer")], false).is_empty());
+        assert!(!unfinished("", "", &[], 0, &[], true).is_empty());
+        let found = |total: u64, note: &str| json!({"ok": true, "lines": ["a"], "total": total, "note": note});
+        assert!(is_cut(&found(4, "")) && is_cut(&found(1, "only a part")) && !is_cut(&found(1, "")));
+    }
+
+    #[test]
+    fn a_part_that_resource_graph_lacks_is_unknown_and_not_zero() {
+        let of = |query: &str, lines: Value| without_false_zero(&json!({"kind": "graph", "query": query}), &json!({"ok": true, "total": 0, "title": "x", "lines": lines}));
+        let policy = of("resources | where type =~ 'microsoft.storage/storageAccounts/managementPolicies'", json!([]));
+        assert!(policy["ok"] == false && result_text(1, &json!({}), &policy).contains("is unknown"));
+        assert_eq!(of("resources | where type =~ 'microsoft.storage/storageaccounts'", json!([]))["ok"], true);
+        assert_eq!(of("resources | where type =~ 'microsoft.sql/servers/databases'", json!(["name: a"]))["ok"], true);
+        assert_eq!(of("dnsresources | where type =~ 'microsoft.network/privatednszones/a'", json!([]))["ok"], true);
     }
 
     #[test]

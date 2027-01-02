@@ -513,14 +513,8 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                     .ok()
                     .and_then(|raw| fdai_adapter_cloud::llm_governor::normalize_reasoning_effort(&raw))
                     .or_else(|| {
-                        // With "low" the model used no thinking at all for an answer after a look into Azure.
-                        if long_answer || !req_busy_mode && (req_tier == "deep" || req_mode == "discussion") {
-                            Some("medium")
-                        } else if req_tier == "precise" {
-                            Some("low")
-                        } else {
-                            Some("minimal")
-                        }
+                        let asked_for_depth = !req_busy_mode && (req_tier == "deep" || req_mode == "discussion");
+                        Some(super::next_reads_route::thinking_of_answer(&parsed_req, asked_for_depth, req_tier == "precise"))
                     });
             fn sanitize_history_content(raw: &str) -> String {
                 let deobf = fdai_domain_core::korean_text::strip_invisible_obfuscation(raw);

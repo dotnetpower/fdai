@@ -240,6 +240,7 @@ mod tests {
             failed_reads: Vec::new(),
             access: Default::default(),
             points: Vec::new(),
+            verdict_known: false,
             sound_points: Vec::new(),
             causes: Vec::new(),
             lesson: Value::Null,

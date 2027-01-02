@@ -235,6 +235,11 @@ impl Installation {
         is_place_in(&self.group, place, scope)
     }
 
+    /// Object ID of the account of the update agent, as the installer noted it.
+    pub(super) fn update_agent(&self) -> Option<&str> {
+        self.accounts.iter().find(|(_, part)| *part == "agent").map(|(id, _)| id.as_str())
+    }
+
     /// The name of the role when `request` gives an account of FDAI what FDAI needs.
     fn role_of(&self, path: &str, request: &str) -> Option<&'static str> {
         let (scope, id) = path.split_once(ASSIGNMENT)?;
