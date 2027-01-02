@@ -244,6 +244,7 @@ mod tests {
                     fingerprint: format!("fp-{i}"),
                     updated_recently: false,
                     has_properties: true,
+                    settings: None,
                     being_deleted: false,
             state: String::new(),
             revision: None,

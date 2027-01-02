@@ -613,7 +613,7 @@ pub(super) fn build_chat_turn_bundle_with_timings_and_focus(
     } else {
         answer_text
     };
-    let mut answer_text = without_input_marks(&redact_sensitive_text(&answer_text), is_en_ans)
+    let mut answer_text = without_input_marks(&redact_sensitive_text(&req.answer_with_azure_ids(&answer_text, is_en_ans)), is_en_ans)
         .replace(
             "V-CLAIM",
             if is_en_ans {

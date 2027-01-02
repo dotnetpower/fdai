@@ -38,14 +38,11 @@ fn combine(named: &[(String, String)], saved_scope: &Value) -> Vec<Value> {
         .collect()
 }
 
-pub async fn fetch_subscription_names(db: &DbHandle) -> Value {
-    let (named, saved, products) = tokio::join!(
-        db.query_single_readonly(NAMES_SQL),
-        db.query_single_readonly(EFFECTIVE_AZURE_SCOPE_SELECT),
-        crate::icon_catalog::load_image_products(db),
-    );
+/// The subscriptions that FDAI should read, also one that it never could. `None` when nothing could be read.
+pub(crate) async fn connected_subscriptions(db: &DbHandle) -> Option<Vec<Value>> {
+    let (named, saved) = tokio::join!(db.query_single_readonly(NAMES_SQL), db.query_single_readonly(EFFECTIVE_AZURE_SCOPE_SELECT));
     if named.is_err() && saved.is_err() {
-        return json!({ "measurement_status": "not-measured", "subscriptions": [], "execution_authority": false });
+        return None;
     }
     let named: Vec<(String, String)> = named
         .map(|res| res.rows.iter().map(|row| (cell_str(row, 0), cell_str(row, 1))).collect())
@@ -55,9 +52,17 @@ pub async fn fetch_subscription_names(db: &DbHandle) -> Value {
         .and_then(|res| res.rows.first().map(|row| cell_str(row, 0)))
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or(Value::Null);
+    Some(combine(&named, &saved))
+}
+
+pub async fn fetch_subscription_names(db: &DbHandle) -> Value {
+    let (found, products) = tokio::join!(connected_subscriptions(db), crate::icon_catalog::load_image_products(db));
+    let Some(found) = found else {
+        return json!({ "measurement_status": "not-measured", "subscriptions": [], "execution_authority": false });
+    };
     json!({
         "measurement_status": "measured",
-        "subscriptions": combine(&named, &saved),
+        "subscriptions": found,
         // Virtual machines that run the image of another company, for their icon and name.
         "products": products,
         "execution_authority": false,

@@ -110,15 +110,33 @@ therefore sends the text of that panel with the question
 #### Looking into Azure for one question
 
 The ontology instance comes first. FDAI collects resources, settings, relations, changes, and measurements all the
-time, so whatever the stored records hold is answered from them, together with the time of their observation. Neither
-the age of a record nor a word such as "now" starts a look into Azure.
+time, so whatever the stored records hold is answered from them, together with the time of their observation. A word
+such as "now" alone starts no look into Azure.
+
+For a question about what exists, how it is set, and what belongs together, code decides after the records were read:
+
+| The stored records | What happens |
+|--------------------|--------------|
+| Hold every asked setting or connection and are fresh | The answer comes from them. Nothing is read live |
+| Are late: a state older than 3 minutes or settings older than 15 minutes | Azure is read live |
+| Hold only a part, or their age isn't recorded | The fast model described below checks them |
+
+The person gets a live read at once by asking for the value directly from Azure. Who uses a disk, a public IP, a
+network security group, or an identity, which networks a DNS zone reaches, overlapping address ranges, and free addresses
+of a subnet are worked out from the stored records.
+
+Three limits keep these answers honest. A subscription in the scope of the question that FDAI never read completely is
+named, and the records then settle nothing. FDAI says that nothing uses a resource only when every subscription was read
+lately and all links were stored and fit into the answer. A machine counts as one without a backup only for the
+subscriptions that FDAI reads. For the secrets of a key vault the database holds the next end dates and counts, and never
+a name.
 
 Only what the stored records can't answer is read live, such as the text of log lines, whether a port can be reached,
-quota, backups, or the end date of a certificate. Then the evidence plan sets `live`, and the Console looks into Azure
+quota, the records of a DNS zone, or the end date of a certificate. Then the evidence plan sets `live`, and the Console looks into Azure
 step by step (`console_rs/src/domains/chat/azure_investigation.rs`). It also does so when the record that carries the
 answer couldn't be read, names a resource that isn't in the ontology, or was never measured. Before every other answer from
 stored records, a fast model checks whether they hold the asked fact at all. If they don't, the look starts. Costs are stored per service
-and day, so a question about costs by resource group or resource starts it without that check. In the first step the model sees the stored records. When they answer the question after all, it reads nothing.
+and day, so a question about costs by resource group or resource starts it without that check. In the first step the model sees the stored records. When they answer the question after all, it reads nothing. Otherwise it asks for everything that is missing in one step, because every further step makes the person wait.
 
 A question from a detail panel for the present state, the evidence, and what to do needs no look. The records of the
 resource, its changes, and its measurements answer it, and the answer names the question that starts a look into the

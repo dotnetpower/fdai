@@ -6,7 +6,7 @@
 use super::properties::{asked_settings, setting_lines};
 use super::*;
 use std::collections::HashMap;
-use crate::repos::{governance::access_rights, overview::state_reads::StateReads, resource_kinds};
+use crate::repos::{governance::access_rights, overview::{connected_subscriptions, state_reads::{SettingsReads, StateReads}}, resource_kinds};
 
 /// Resources shown with every setting. More matches are listed one line each.
 const DETAILED: usize = 3;
@@ -50,6 +50,51 @@ fn late_note(reads: &StateReads, id: &str) -> &'static str {
     } else {
         ""
     }
+}
+
+/// How many resources with an asked setting are listed out of a longer list.
+const NAMED_HOLDERS: usize = 80;
+
+/// Settings that do not come with the resource itself.
+const HOURLY: [&str; 9] = [
+    "backup_enabled", "expiry_next", "expiry_never_count", "diagnostic_settings", "blob_soft_delete_enabled", "blob_versioning_enabled",
+    "tde_enabled", "audit_enabled", "age_days",
+];
+
+/// Settings older than this can have changed without a trace here.
+pub(super) const SETTINGS_LATE_SECS: i64 = 15 * 60;
+
+/// The subscriptions that a count stands for when the question names no resource. One that FDAI could never
+/// read has no row, so the rows alone do not show that it is missing.
+async fn subscriptions_in_scope(db: &DbHandle, lookup: &EvidenceLookup) -> Vec<PlanSubscription> {
+    if !lookup.names.is_empty() || !lookup.resource_groups.is_empty() {
+        return Vec::new();
+    }
+    if !lookup.subscriptions.is_empty() {
+        return lookup.subscriptions.clone();
+    }
+    subscriptions_of(&Value::Array(connected_subscriptions(db).await.unwrap_or_default()))
+}
+
+/// Notes how old the records of `scopes` are, the subscriptions of every counted row, and of those the question
+/// is about. A record that holds all that was asked is settled only when all of it is known to be fresh.
+pub(super) async fn mark_age(db: &DbHandle, result: &mut LookupResult, whole: bool, scopes: &[String], asked: &[PlanSubscription]) {
+    let all: BTreeSet<&str> = scopes.iter().map(String::as_str).chain(asked.iter().map(|one| one.scope.as_str())).collect();
+    if all.is_empty() {
+        return;
+    }
+    let (reads, states) = tokio::join!(SettingsReads::load(db), StateReads::load(db));
+    let never: Vec<&str> = asked.iter().filter(|one| reads.never_read(&one.scope)).map(|one| one.name.as_str()).collect();
+    if !never.is_empty() {
+        result.lines.push(format!(
+            "FDAI has not read these subscriptions completely so far, so what lies there is missing in the numbers and lists above: {}. Say so.", never.join(", ")
+        ));
+        never.iter().for_each(|name| result.identifier(name));
+    }
+    let age = reads.age(all.iter().copied());
+    result.is_late |= age.is_some_and(|secs| secs > SETTINGS_LATE_SECS) || all.iter().any(|scope| states.is_late(scope));
+    result.all_read = age.is_some() && !result.is_late;
+    result.settled = whole && result.all_read;
 }
 
 /// The resource that a name is, not a child whose path contains it.
@@ -379,12 +424,19 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
         right = resource_kinds::of("r", resource_kinds::RIGHT_SQL),
         counted = resource_kinds::of("r", resource_kinds::COUNTED_SQL)
     );
-    let Ok(read) = db.query_many_readonly(&[&rows_sql, &groups_sql, &by_group_sql, &left_out_sql]).await else {
+    let scopes_sql = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        "SELECT DISTINCT split_part(r.id, '/', 1) FROM ontology_resource r WHERE r.object_type = 'Resource' AND {condition}"
+    );
+    let Ok(read) = db.query_many_readonly(&[&rows_sql, &groups_sql, &by_group_sql, &left_out_sql, &scopes_sql]).await else {
         return result.failed();
     };
     let left_out = |i: usize| read.get(3).and_then(|r| r.rows.first()).and_then(|r| cell_i64(r, i)).unwrap_or(0);
     let (rights, parts) = (left_out(0), left_out(1));
     let rows = read.first().map(|r| r.rows.clone()).unwrap_or_default();
+    // A long list shows only a part of the counted rows, and another part can be older.
+    let scopes: Vec<String> = read.get(4).map(|r| r.rows.iter().map(|row| cell_str(row, 0)).collect()).unwrap_or_default();
+    let asked = subscriptions_in_scope(db, lookup).await;
     // The groups are never cut or skipped, so their sum is the total also past the end of the list.
     let total: i64 = read.get(1).map_or(0, |r| r.rows.iter().filter_map(|g| cell_i64(g, 2)).sum());
     result.total = Some(total);
@@ -420,6 +472,7 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
             }
             result.identifier(name);
         }
+        mark_age(db, &mut result, false, &scopes, &asked).await;
         return result;
     }
     let same_name = !lookup.names.is_empty() && {
@@ -487,6 +540,8 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
         }
     }
     let mut held = std::collections::BTreeMap::new();
+    let (mut hourly, mut holders_listed) = (false, false);
+    let mut counted = total <= i64::try_from(rows.len()).unwrap_or(0);
     if !lookup.settings.is_empty() {
         let sql = format!(
             // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
@@ -503,16 +558,42 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
             "Settings that were read for each resource: {}. \"not recorded\" means that FDAI did not collect it there, never that it is off or on.",
             lookup.settings.join(", ")
         ));
+        // Azure keeps them apart from the resource, so the collector reads them less often.
+        hourly = lookup.settings.iter().any(|name| HOURLY.contains(&name.as_str())) && held.values().any(|values| !values.is_empty());
+        if hourly {
+            result.lines.push(format!("Of these settings, {} are read about once an hour. They can be up to some hours older than the time of the check: say so when it matters.", HOURLY.join(", ")));
+        }
+        let asks = |name: &str| lookup.settings.iter().any(|one| one == name);
+        if asks("backup_enabled") {
+            result.lines.push(String::from("backup_enabled=false means: no backup in the subscriptions that FDAI reads. A vault in another place is not seen, so say it in these words."));
+        }
+        if asks("expiry_next") {
+            result.lines.push(String::from("expiry_next holds dates only. FDAI does not store the names of secrets, so which secret ends on a date is read in Azure."));
+        }
         if total > i64::try_from(rows.len()).unwrap_or(0) {
             // Counting a setting in the listed part would give a number that is too small.
             let sql = format!(
                 // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
-                "SELECT r.properties::text FROM ontology_resource r WHERE r.object_type = 'Resource' AND {condition} LIMIT {COUNTED_SETTINGS}"
+                "SELECT r.properties::text, r.id, {NAME_SQL}, COALESCE(r.properties->>'type', '') FROM ontology_resource r \
+                 WHERE r.object_type = 'Resource' AND {condition} ORDER BY 4, 3, 2 LIMIT {COUNTED_SETTINGS}"
             );
             let Ok(read) = db.query_single_readonly(&sql).await else { return result.failed() };
-            if i64::try_from(read.rows.len()).unwrap_or(0) == total {
+            counted = i64::try_from(read.rows.len()).unwrap_or(0) == total;
+            if counted {
                 let all: Vec<Value> = read.rows.iter().map(|r| serde_json::from_str(&cell_str(r, 0)).unwrap_or(Value::Null)).collect();
                 result.lines.extend(lookup.settings.iter().map(|name| setting_counts(&all, name)));
+                // The first rows of a long list often are of types that have no such setting.
+                let holders: Vec<(usize, Vec<String>)> = all.iter().map(|one| asked_settings(one, &lookup.settings)).enumerate().filter(|(_, values)| !values.is_empty()).collect();
+                result.settings_unheld = holders.is_empty();
+                if (1..=NAMED_HOLDERS).contains(&holders.len()) {
+                    result.lines.push(format!("The {} of them that hold such a setting, complete. The others hold none of it, so nothing is known about them:", holders.len()));
+                    for (at, values) in &holders {
+                        let (id, name, kind) = (cell_str(&read.rows[*at], 1), cell_str(&read.rows[*at], 2), cell_str(&read.rows[*at], 3));
+                        result.lines.push(format!("- {} | {kind} | {}", short_target(&id), values.join(", ")));
+                        result.identifier(&name);
+                    }
+                    (result.listed, holders_listed) = (holders.len(), true);
+                }
             }
         }
     }
@@ -525,7 +606,15 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
     // A row is written only when the resource changes, so its own time is no time of a check.
     let reads = StateReads::load(db).await;
     let mut oldest_check = String::new();
-    let ways = ways_in(db, &rows).await;
+    let of_rows: Vec<(String, String)> = rows.iter().map(|r| (cell_str(r, 0), cell_str(r, 2))).collect();
+    // Who uses something is no part of a question about everything.
+    let of_rows = if everything { Vec::new() } else { of_rows };
+    let (ways, used) = tokio::join!(ways_in(db, &rows), usage::of(db, &condition, &of_rows, !lookup.names.is_empty()));
+    let used = used.unwrap_or_default();
+    result.links_hold = used.is_whole;
+    result.lines.extend(used.lines);
+    // The way in and the users often are the answer, also when a setting was asked by a wrong name.
+    result.settings_unheld &= !rows.iter().all(|r| ways.contains_key(&cell_str(r, 0)) || used.of.contains_key(&cell_str(r, 0)));
     for (i, r) in rows.iter().enumerate() {
         let (id, name, kind, place, group, state, at) = (
             cell_str(r, 0), cell_str(r, 1), cell_str(r, 2), cell_str(r, 3),
@@ -534,6 +623,7 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
         let name = who.get(&id).cloned().unwrap_or(name);
         let state = if state.is_empty() { String::from("not recorded") } else { state.replace("PowerState/", "") };
         let checked = reads.checked_at(&id).unwrap_or_default();
+        result.is_late |= reads.is_late(&id);
         if !checked.is_empty() && (oldest_check.is_empty() || checked < oldest_check.as_str()) {
             oldest_check = checked.to_string();
         }
@@ -545,7 +635,7 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
                 format_iso_utc_to_kst(checked), format_iso_utc_to_kst(&at)
             ),
         };
-        result.lines.push(format!(
+        let line = format!(
             "{}. {name} | {kind} | resource group {} | {place} | state {state}{}{}{}{observed}",
             after + 1 + i64::try_from(i).unwrap_or(0),
             if group.is_empty() { "-" } else { &group },
@@ -555,8 +645,9 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
                 Some(values) if values.is_empty() => String::from(" | settings not recorded"),
                 Some(values) => format!(" | {}", values.join(", ")),
             },
-            ways.get(&id).map(|way| format!(" | {way}")).unwrap_or_default(),
-        ));
+            ways.get(&id).or_else(|| used.of.get(&id)).map(|said| format!(" | {said}")).unwrap_or_default(),
+        );
+        result.lines.extend((!holders_listed).then_some(line));
         for x in [&name, &kind, &group, &id] {
             result.identifier(x);
         }
@@ -568,6 +659,11 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
     if !oldest_check.is_empty() {
         result.observed_at = oldest_check;
     }
+    // The names of a private endpoint stand in a zone that is a resource of its own. Without a type or name,
+    // other kinds can have the setting under another name.
+    let elsewhere = everything || rows.iter().any(|r| cell_str(r, 2) == "network.private-endpoint");
+    let whole = counted && result.links_hold && !hourly && !elsewhere && !held.is_empty() && held.values().all(|values| values.len() == lookup.settings.len());
+    mark_age(db, &mut result, whole, &scopes, &asked).await;
     if !lookup.names.is_empty() && rows.len() <= DETAILED {
         let sql = format!(
             // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals

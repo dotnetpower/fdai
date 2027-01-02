@@ -1135,6 +1135,7 @@ pub(super) fn parse_stream_request(val: &Value) -> ParsedStreamRequest {
         plan_again: None,
         trial_procedures: None,
         agreed_inside: super::inside_machines::agreed(val),
+        azure_ids: super::azure_ids::AzureIds::default(),
         agreed_calls: val["agreed_calls"].as_array().into_iter().flatten().take(4).cloned().collect(),
     }
 }

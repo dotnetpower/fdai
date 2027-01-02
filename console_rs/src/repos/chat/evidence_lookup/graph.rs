@@ -5,19 +5,20 @@
 
 use super::properties::setting_lines;
 use super::*;
+use crate::repos::overview::state_reads::StateReads;
 use std::collections::{BTreeMap, VecDeque};
 
 /// A network path of a machine is: machine, interface, subnet, network. More steps add only noise.
 const IMPACT_HOPS: usize = 4;
 const NEIGHBOURS: usize = 30;
 const PATH_HOPS: usize = 8;
-const RIGHT: &str = "authorization.role-assignment";
+pub(super) const RIGHT: &str = "authorization.role-assignment";
 
 /// One link read as "`user` stops working when `used` fails".
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Link {
-    user: String,
-    used: String,
+pub(super) struct Link {
+    pub(super) user: String,
+    pub(super) used: String,
     kind: String,
 }
 
@@ -81,9 +82,44 @@ fn path(links: &[Link], from: &str, to: &str) -> Option<Vec<String>> {
     Some(chain)
 }
 
+/// More links than one answer works with.
+pub(super) const MOST_LINKS: usize = 50_000;
+
+/// Every recorded link between two resources, the type of each end, and whether really all fitted into `most`.
+pub(super) async fn load_links(db: &DbHandle, most: usize) -> Option<(Vec<Link>, BTreeMap<String, String>, bool)> {
+    // A group or a subscription does not fail, so being in the same one connects nothing.
+    let sql = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=a number
+        "SELECT l.from_id, l.link_type, l.to_id, a.properties->>'type', b.properties->>'type' \
+         FROM ontology_link l JOIN ontology_resource a ON a.id = l.from_id AND a.object_type = 'Resource' \
+         JOIN ontology_resource b ON b.id = l.to_id AND b.object_type = 'Resource' \
+         WHERE l.link_type IN ('contains', 'attached_to', 'depends_on', 'routes_to', 'emits_to', 'peered_with') \
+         AND COALESCE(a.properties->>'type', '') NOT IN ('resource-group', 'subscription') \
+         AND COALESCE(b.properties->>'type', '') NOT IN ('resource-group', 'subscription') LIMIT {}",
+        most + 1
+    );
+    let read = db.query_single_readonly(&sql).await.ok()?;
+    let mut kinds: BTreeMap<String, String> = BTreeMap::new();
+    let mut links = Vec::new();
+    for r in read.rows.iter().take(most) {
+        let (from, to) = (cell_str(r, 0), cell_str(r, 2));
+        links.extend(dependencies(&from, &cell_str(r, 1), &to));
+        kinds.insert(from, cell_str(r, 3));
+        kinds.insert(to, cell_str(r, 4));
+    }
+    Some((links, kinds, read.rows.len() <= most))
+}
+
 pub(super) async fn relations(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
     let mut result =
         LookupResult::new(lookup, format!("dependencies of {}", lookup.names.join(", ")));
+    if lookup.names.is_empty() && !lookup.types.is_empty() {
+        // Without a name there is no start of a chain. Each resource of the type says what uses it.
+        let all = estate::resources(db, &EvidenceLookup { source: String::from("resource"), ..lookup.clone() }).await;
+        // A list that is cut, or types for which no use is worked out, leave something open.
+        let settled = all.total.is_some_and(|total| total > 0) && all.all_read && all.links_hold && all.is_complete() && usage::covers(&lookup.types);
+        return LookupResult { source: lookup.source.clone(), what: format!("what uses each resource of type {}", lookup.types.join(", ")), settled, ..all };
+    }
     let found = estate::targets(db, lookup).await;
     if found.is_empty() {
         let near = estate::resources(db, &EvidenceLookup { source: String::from("resource"), ..lookup.clone() }).await;
@@ -92,27 +128,12 @@ pub(super) async fn relations(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
         result.identifiers = near.identifiers;
         return result;
     }
-    // A group or a subscription does not fail, so being in the same one connects nothing.
-    let links_sql = "SELECT l.from_id, l.link_type, l.to_id, a.properties->>'type', b.properties->>'type' \
-         FROM ontology_link l JOIN ontology_resource a ON a.id = l.from_id AND a.object_type = 'Resource' \
-         JOIN ontology_resource b ON b.id = l.to_id AND b.object_type = 'Resource' \
-         WHERE l.link_type IN ('contains', 'attached_to', 'depends_on', 'routes_to', 'emits_to', 'peered_with') \
-         AND COALESCE(a.properties->>'type', '') NOT IN ('resource-group', 'subscription') \
-         AND COALESCE(b.properties->>'type', '') NOT IN ('resource-group', 'subscription') LIMIT 50000";
     let newest = "SELECT to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
          FROM ontology_resource WHERE object_type = 'Resource'";
-    let Ok(read) = db.query_many_readonly(&[links_sql, newest]).await else {
+    let (Ok(read), Some((links, kinds, all_fitted))) = tokio::join!(db.query_single_readonly(newest), load_links(db, MOST_LINKS)) else {
         return result.failed();
     };
-    let mut kinds: BTreeMap<String, String> = BTreeMap::new();
-    let mut links = Vec::new();
-    for r in &read[0].rows {
-        let (from, to) = (cell_str(r, 0), cell_str(r, 2));
-        links.extend(dependencies(&from, &cell_str(r, 1), &to));
-        kinds.insert(from, cell_str(r, 3));
-        kinds.insert(to, cell_str(r, 4));
-    }
-    result.observed_at = read[1].rows.first().map(|r| cell_str(r, 0)).unwrap_or_default();
+    result.observed_at = read.rows.first().map(|r| cell_str(r, 0)).unwrap_or_default();
     let kind_of = |id: &str| kinds.get(id).map_or("", String::as_str);
     let name = |result: &mut LookupResult, id: &str| {
         result.identifier(id.rsplit('/').next().unwrap_or(id));
@@ -277,6 +298,22 @@ pub(super) async fn relations(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
     for t in &found {
         result.identifier(&t.name);
         result.resource_ids.push(t.id.clone());
+    }
+    let kinds_found: Vec<(String, String)> = found.iter().map(|t| (t.id.clone(), kind_of(&t.id).to_string())).collect();
+    let of_found = format!("r.id IN ({})", found.iter().map(|t| pg_quote_literal(&t.id)).collect::<Vec<_>>().join(", "));
+    if let Some(usage) = usage::of(db, &of_found, &kinds_found, true).await {
+        result.lines.extend(found.iter().filter_map(|t| Some(format!("{}: {}", short_target(&t.id), usage.of.get(&t.id)?))));
+        result.lines.extend(usage.lines);
+    }
+    if !all_fitted {
+        result.lines.push(format!("Only {MOST_LINKS} links were read and there are more. A connection that is not listed here is not proven to be missing."));
+    }
+    let scopes: Vec<String> = found.iter().filter_map(|t| t.id.split('/').next().map(String::from)).collect();
+    estate::mark_age(db, &mut result, false, &scopes, &[]).await;
+    let reads = StateReads::load(db).await;
+    result.is_late |= found.iter().any(|t| reads.is_late(&t.id));
+    if let Some(checked) = found.iter().filter_map(|t| reads.checked_at(&t.id)).min() {
+        result.observed_at = checked.to_string();
     }
     result
 }

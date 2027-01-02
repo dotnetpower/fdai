@@ -78,7 +78,8 @@ fn inline(value: &Value) -> String {
             }
             content
                 .into_iter()
-                .filter(|(k, _)| !matches!(k.as_str(), "type" | "provisioningState"))
+                // The type of a part is the name of its Azure type. Other types, such as the one of an encryption, say something.
+                .filter(|(k, v)| k.as_str() != "provisioningState" && !(k.as_str() == "type" && v.as_str().is_some_and(|kind| kind.contains('/'))))
                 .map(|(k, v)| match (k.as_str(), v) {
                     ("properties", Value::Object(_)) => inline(v),
                     _ => format!("{k}={}", inline(v)),
@@ -191,6 +192,13 @@ mod tests {
             ["properties.publicnetworkaccess=Disabled", "networkAcls.defaultAction=Deny", "ipRules=none", "enabled=false"]
         );
         assert!(ask(&["adminPassword", "minimumTlsVersion", "networkAcls.bypass"]).is_empty());
+    }
+
+    #[test]
+    fn the_kind_of_an_encryption_is_shown_and_the_azure_type_of_a_part_is_not() {
+        let disk = json!({"properties": {"properties": {"encryption": {"type": "EncryptionAtRestWithPlatformKey"},
+            "subnet": {"name": "a", "type": "Microsoft.Network/virtualNetworks/subnets"}}}});
+        assert_eq!(asked_settings(&disk, &[String::from("encryption"), String::from("subnet")]), ["encryption=type=EncryptionAtRestWithPlatformKey", "subnet=name=a"]);
     }
 
     #[test]

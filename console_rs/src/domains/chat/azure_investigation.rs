@@ -82,7 +82,7 @@ Use only commands and options that you are sure of. A command that fails is wors
 
 /// The kinds of records that come from Azure, so Azure can fill in what they do not hold.
 pub(super) fn is_from_azure(source: &str) -> bool {
-    matches!(source, "resource" | "relation" | "change" | "metric" | "log" | "health" | "cost")
+    matches!(source, "resource" | "relation" | "change" | "metric" | "forecast" | "log" | "health" | "cost")
 }
 
 fn is_unread(record: &LookupResult) -> bool {
@@ -96,7 +96,7 @@ pub(super) fn leaves_open(lookup: &EvidenceLookup, record: &LookupResult) -> boo
     let never_seen = record.total == Some(0)
         && match record.source.as_str() {
             "resource" | "access" => !lookup.names.is_empty(),
-            "metric" => record.observed_at.is_empty(),
+            "metric" | "forecast" => record.observed_at.is_empty(),
             "cost" => true,
             _ => false,
         };
@@ -106,7 +106,7 @@ pub(super) fn leaves_open(lookup: &EvidenceLookup, record: &LookupResult) -> boo
 /// The question asks for a measured value of a named resource that FDAI does not collect. Other values of the resource
 /// answer nothing, and Azure often has the asked one.
 pub(super) fn lacks_its_metric(lookup: &EvidenceLookup) -> bool {
-    lookup.source == "metric" && !lookup.names.is_empty() && lookup.metrics.is_empty()
+    matches!(lookup.source.as_str(), "metric" | "forecast") && !lookup.names.is_empty() && lookup.metrics.is_empty()
         && lookup.unmatched.iter().any(|word| !word.starts_with("period ") && !word.starts_with("subscription "))
 }
 
@@ -326,6 +326,8 @@ async fn investigate(
     let mut asked: Vec<Value> = Vec::new();
     let mut again: Vec<Value> = Vec::new();
     let mut failed: Vec<(Value, String)> = Vec::new();
+    // Machines and pods whose inside the card under the answer offers to read.
+    let mut offered: Vec<String> = Vec::new();
     let mut refused_rights: Vec<Value> = Vec::new();
     planned.access.lent_by_other = auth.lent_by_other;
     let repositories = crate::repos::repository_documents::code::readable(&state.db).await;
@@ -389,6 +391,7 @@ async fn investigate(
             }
             new
         });
+        inside_machines::offer_once(&req.agreed_inside, &mut offered, &mut reads);
         if reads.is_empty() {
             // Only refused reads: the model sees the reasons and proposes again.
             never_corrected = !refusals.is_empty();
@@ -406,8 +409,10 @@ async fn investigate(
             break;
         }
         never_corrected = false;
-        if let Some(tx) = progress {
-            let titles = reads.iter().map(|read| text(read, "title")).collect::<Vec<_>>().join(", ");
+        let is_offer = |read: &Value| inside_machines::is_offer(&req.agreed_inside, read);
+        let only_offers = reads.iter().all(is_offer);
+        if let Some(tx) = progress.filter(|_| !only_offers) {
+            let titles = reads.iter().filter(|read| !is_offer(read)).map(|read| text(read, "title")).collect::<Vec<_>>().join(", ");
             let (ko, en) = match (reads.iter().any(is_code_read), reads.iter().all(is_code_read)) {
                 (_, true) => ("코드 저장소", "Code"),
                 (true, _) => ("Azure와 코드 저장소", "Azure and code"),
@@ -436,7 +441,8 @@ async fn investigate(
         eprintln!("chat evidence: step {step} of a look into Azure at {} s: {}", started.elapsed().as_secs(), times.join(", "));
         for (read, found) in reads.iter().zip(answer["results"].as_array().into_iter().flatten()) {
             let found = &without_false_zero(read, found);
-            results.push(result_text(step, read, found));
+            let waits = is_offer(read) && found["denied"].as_array().is_some_and(|denied| !denied.is_empty());
+            results.push(if waits { inside_machines::offer_text(step, read) } else { result_text(step, read, found) });
             cut |= is_cut(found);
             planned.access.as_person += usize::from(found["as_person"] == true);
             planned.access.person_lacks |= found["person_lacks"] == true;
@@ -450,6 +456,8 @@ async fn investigate(
             if found["ok"] == true && is_code_read(read) {
                 code_read = true;
                 planned.results.push(LookupResult { source: String::from(code_of_repositories::SOURCE), ..record_of(found, &now_utc_iso()) });
+            } else if waits {
+                // Nothing was tried and nothing failed.
             } else if found["ok"] == true {
                 read_at = text(&answer, "read_at").to_string();
                 let mut record = record_of(found, &read_at);
@@ -474,11 +482,16 @@ async fn investigate(
             so_far["status"] = json!("running");
             let _ = tx.send(make_sse_event("trajectory", &so_far)).await;
         }
+        if only_offers && !read_at.is_empty() {
+            // Azure has shown what it can. Only the person can open the rest, so another step would bring nothing.
+            ended = "";
+            break;
+        }
     }
     if never_corrected {
         planned.gaps.push(String::from("a part of the look into Azure could not be asked in a valid way, so that part was not checked"));
     }
-    let open = unfinished(ended, &missing, &failed, refused_rights.len(), &planned.gaps[gaps_before..], cut);
+    let open = unfinished(ended, &missing, &failed, refused_rights.iter().filter(|right| !right["detail"].is_object()).count(), &planned.gaps[gaps_before..], cut);
     // A fact that a whole look shows directly needs no judge. Everything else is weighed once before the answer is written.
     planned.verdict_known = fact && open.is_empty();
     if (code_read || !read_at.is_empty()) && !planned.verdict_known && (results.len() > 1 || planned.points.len() != 1 || !open.is_empty()) {
@@ -693,6 +706,9 @@ mod tests {
         assert!(!leaves_open(&lookup("resource", ""), &seen("resource", Some(0), "2026-12-01T00:00:00Z")));
         assert!(leaves_open(&lookup("resource", ""), &LookupResult { settings_unheld: true, ..seen("resource", Some(3), "") }));
         assert!(!leaves_open(&lookup("audit", ""), &seen("audit", None, "")));
+        // A forecast rests on values too, and Azure may hold the ones that FDAI does not collect.
+        assert!(leaves_open(&lookup("forecast", "psql-a"), &seen("forecast", Some(0), "")));
+        assert!(leaves_open(&EvidenceLookup { unmatched: vec!["storage".into()], ..lookup("forecast", "psql-a") }, &seen("forecast", Some(4), "2026-12-01T00:00:00Z")));
         // No stored day of costs is no cost of zero.
         assert!(leaves_open(&lookup("cost", ""), &seen("cost", Some(0), "")) && !leaves_open(&lookup("cost", ""), &seen("cost", Some(4), "")));
         // Nothing was collected, or the read failed.

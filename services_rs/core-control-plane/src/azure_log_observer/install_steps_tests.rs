@@ -1,7 +1,7 @@
 // Copyright (c) 2026 FDAI contributors
 // SPDX-License-Identifier: BUSL-1.1
 
-use super::super::install_roles::tests::{installation, AGENT_ID, INSTALLER, STRANGER, SUB};
+use super::super::install_roles::tests::{installation, licensed, AGENT_ID, INSTALLER, STRANGER, SUB};
 use super::*;
 use crate::mandatory_monitoring_observer::collectors::format_iso_utc;
 use fdai_http_runtime::serde_json::json;
@@ -201,5 +201,39 @@ fn a_reading_of_the_update_agent_belongs_to_its_update() {
         ("a job that the agent never creates", good.clone(), Request { path: own("Microsoft.App/jobs", UPDATE_JOBS[0]), ..job }),
     ] {
         assert_eq!(read(reading, job), 0, "{what}");
+    }
+}
+
+#[test]
+fn a_reading_of_the_agent_belongs_to_the_license_that_core_accepted() {
+    let core = own("Microsoft.App/containerApps", "fdai-ca-core");
+    let good = by_agent(&[Request { path: core.clone(), ..reading(LATER) }, Request { path: core, ..write(LATER) }]);
+    let proven = |requests: &[Request], app: &str, accepted: Option<i64>| {
+        let records: Vec<InstallRecord> = requests.iter().flat_map(Request::records).collect();
+        licensed(app, accepted.map(at)).confirm(&records.iter().collect::<Vec<_>>()).len()
+    };
+    let soon = Some(LATER + 2);
+    assert_eq!(proven(&good, "fdai-ca-core", soon), 1);
+
+    for (what, app, accepted) in [
+        ("no license was accepted", "fdai-ca-core", None),
+        ("it was accepted before", "fdai-ca-core", Some(LATER - 1)),
+        ("it was accepted much later", "fdai-ca-core", Some(LATER + 11)),
+        ("another app than Core", "fdai-ca-web", soon),
+    ] {
+        assert_eq!(proven(&good, app, accepted), 0, "{what}");
+    }
+    let with = |reading: Request, write: Request| proven(&[reading, write], "fdai-ca-core", soon);
+    let (reading, write) = (good[0].clone(), good[1].clone());
+    for (what, reading, write) in [
+        ("another account reads", Request { by: STRANGER, ..reading.clone() }, write.clone()),
+        ("another account writes", reading.clone(), Request { by: STRANGER, ..write.clone() }),
+        ("another account does both", Request { by: STRANGER, ..reading.clone() }, Request { by: STRANGER, ..write.clone() }),
+        ("the installer does both", Request { by: INSTALLER, ..reading.clone() }, Request { by: INSTALLER, ..write.clone() }),
+        ("another address", Request { ip: HERE, ..reading.clone() }, write.clone()),
+        ("a minute before the write", Request { minute: LATER - 1, ..reading.clone() }, write.clone()),
+        ("after the write", Request { minute: LATER + 1, ..reading }, write),
+    ] {
+        assert_eq!(with(reading, write), 0, "{what}");
     }
 }

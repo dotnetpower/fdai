@@ -257,6 +257,41 @@ fn may_lack_something(plan: &EvidencePlan) -> bool {
         && plan.lookups.iter().any(|l| azure_investigation::is_from_azure(&l.source) || matches!(l.source.as_str(), "alert" | "incident" | "finding"))
 }
 
+/// What the stored records are worth for a question that is only about what exists, how it is set and what
+/// belongs together. `None` for every other question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Standing {
+    /// Everything that was asked is there and was read from Azure lately.
+    Settled,
+    /// It was not read lately, so it can have changed.
+    Late,
+    Unsure,
+}
+
+fn standing(plan: &EvidencePlan, results: &[LookupResult]) -> Option<Standing> {
+    let of_settings = |source: &str| matches!(source, "resource" | "relation" | "access");
+    if plan.intent != "answer" || !plan.clarify.is_empty() || plan.lookups.is_empty() || !plan.lookups.iter().all(|l| of_settings(&l.source)) {
+        return None;
+    }
+    let records: Vec<&LookupResult> = results.iter().filter(|r| of_settings(&r.source)).collect();
+    if !records.iter().any(|r| r.total.is_some_and(|total| total > 0)) {
+        return None;
+    }
+    let all_settled = records.len() >= plan.lookups.len() && records.iter().all(|r| r.settled && r.total.is_some_and(|total| total > 0));
+    Some(if records.iter().any(|r| r.is_late) { Standing::Late } else if all_settled { Standing::Settled } else { Standing::Unsure })
+}
+
+/// Whether the person wants the value as it is in Azure at this moment. "Now" alone does not say that: the
+/// stored value carries its time.
+fn asks_azure_itself(question: &str) -> bool {
+    const WORDS: [&str; 17] = [
+        "실시간으로 조회", "실시간으로 확인", "실시간으로 읽", "실시간 조회", "실시간 값", "실시간 상태", "azure에서 직접", "애저에서 직접", "azure에 직접", "애저에 직접",
+        "지금 이 순간", "live value", "live state", "live from azure", "directly from azure", "directly in azure", "at this very moment",
+    ];
+    let question = question.to_lowercase();
+    WORDS.iter().any(|word| question.contains(word))
+}
+
 /// Whether an item of a screen was only looked for as an Azure resource and is none, such as a job, an agent
 /// or a policy of FDAI. Its panel can still hold the answer.
 fn is_no_resource(req: &ParsedStreamRequest, planned: &PlannedEvidence) -> bool {
@@ -591,6 +626,16 @@ async fn plan_and_read_all(
         planned.plan.live = false;
     } else if !req.agreed_inside.is_empty() || is_unknown || firewall_order.is_none() && left_open && !no_resource || follows || planned.plan.intent == "answer" && (about_code || saved_queries::of_question(state, &req.raw_prompt).await.1) {
         planned.plan.live = true;
+    } else if let Some(standing) = standing(&planned.plan, &planned.results).filter(|_| firewall_order.is_none() && !no_resource) {
+        // The plan is made before the records are read, so it cannot know that they answer.
+        let planned_live = planned.plan.live;
+        planned.plan.live = match standing {
+            _ if asks_azure_itself(&req.raw_prompt) => true,
+            Standing::Late => true,
+            Standing::Settled if !planned_live => false,
+            _ => records_lack_the_answer(state, auth, req, &turns, &mut planned).await.unwrap_or(planned_live),
+        };
+        std::eprintln!("chat evidence: the stored settings are {standing:?}, the plan {} Azure, read live: {}", if planned_live { "wanted" } else { "did not want" }, planned.plan.live);
     } else if firewall_order.is_none() && (left_open || may_lack_something(&planned.plan)) {
         planned.plan.live = records_lack_the_answer(state, auth, req, &turns, &mut planned).await.unwrap_or(left_open);
     }
@@ -1075,7 +1120,8 @@ pub(super) fn planned_payload(
         .chain(&names_read(&planned.points, &planned.results))
         .chain(prior.identifiers)
     {
-        let id: String = id.chars().take(120).collect();
+        // A full ID of Azure is long, and a cut one would be written into a command.
+        let id: String = id.chars().take(400).collect();
         if allowed.len() < MAX_VCLAIM_ALLOWED_IDENTIFIERS && known.insert(id.to_ascii_lowercase())
         {
             allowed.push(id);
@@ -1636,6 +1682,29 @@ mod tests {
             scope: chat_scope::AppliedScope::default(),
             asked_plan: None,
             outside_asks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn fresh_records_settle_a_question_about_settings_and_old_ones_do_not() {
+        let lookup = |source: &str| EvidenceLookup { source: source.into(), ..EvidenceLookup::default() };
+        let plan = |sources: &[&str]| EvidencePlan { intent: String::from("answer"), lookups: sources.iter().map(|s| lookup(s)).collect(), ..EvidencePlan::default() };
+        let record = |source: &str, settled: bool, is_late: bool| LookupResult { source: source.into(), total: Some(2), settled, is_late, ..LookupResult::default() };
+        let settled = record("resource", true, false);
+        assert_eq!(standing(&plan(&["resource"]), &[settled.clone()]), Some(Standing::Settled));
+        assert_eq!(standing(&plan(&["resource", "relation"]), &[settled.clone()]), Some(Standing::Unsure));
+        assert_eq!(standing(&plan(&["resource", "relation"]), &[settled.clone(), record("relation", false, false)]), Some(Standing::Unsure));
+        assert_eq!(standing(&plan(&["resource", "relation"]), &[settled.clone(), record("relation", true, true)]), Some(Standing::Late));
+        // A cause or a value over time is no setting, and no record is no answer.
+        assert_eq!(standing(&plan(&["resource", "metric"]), &[settled.clone()]), None);
+        assert_eq!(standing(&plan(&["resource"]), &[LookupResult { total: Some(0), ..settled.clone() }]), None);
+        assert_eq!(standing(&EvidencePlan { intent: String::from("change_resource"), ..plan(&["resource"]) }, &[settled]), None);
+
+        for asked in ["vm-a 크기를 Azure에서 직접 읽어줘", "지금 이 순간 값을 실시간으로 조회해줘", "Read the live state of vm-a"] {
+            assert!(asks_azure_itself(asked), "{asked}");
+        }
+        for stored in ["지금 켜져 있는 VM은?", "Which VMs run right now?", "현재 NSG 규칙 알려줘"] {
+            assert!(!asks_azure_itself(stored), "{stored}");
         }
     }
 

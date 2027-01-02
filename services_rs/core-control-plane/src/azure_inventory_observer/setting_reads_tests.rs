@@ -94,13 +94,16 @@ async fn settings_are_added_once_azure_answered_and_kept_until_they_are_due() {
         row(&format!("{GROUP}/Microsoft.Compute/disks/os1"), "microsoft.compute/disks"),
         row(&format!("{GROUP}/Microsoft.Compute/disks/stopped"), "microsoft.compute/disks"),
         row(&format!("{GROUP}/Microsoft.Compute/disks/node"), "microsoft.compute/disks"),
+        row(&format!("{GROUP}/Microsoft.Compute/virtualMachines/vm1"), "microsoft.compute/virtualmachines"),
+        row(&format!("{GROUP}/Microsoft.Compute/virtualMachines/vm2"), "microsoft.compute/virtualmachines"),
+        row(SUB, "microsoft.resources/subscriptions"),
     ];
     let collected = rows.clone();
     let cache = SettingReadCache::default();
     read(&cache, &base, &mut rows).await;
 
     let expected = [
-        json!({ "diagnostic_settings": [{ "name": "to-law" }], "blob_soft_delete_enabled": true, "blob_soft_delete_days": 7, "blob_versioning_enabled": false }),
+        json!({ "diagnostic_settings": [{ "name": "to-law", "workspace": "w" }], "blob_soft_delete_enabled": true, "blob_soft_delete_days": 7, "blob_versioning_enabled": false }),
         json!({ "diagnostic_settings": [], "ssl_enforcement": "disabled" }),
         json!({ "diagnostic_settings": [], "tde_enabled": true, "audit_enabled": true }),
         Value::Null,
@@ -109,13 +112,16 @@ async fn settings_are_added_once_azure_answered_and_kept_until_they_are_due() {
         json!({ "snapshot_policy_present": true }),
         json!({ "snapshot_policy_present": false }),
         Value::Null,
+        json!({ "backup_enabled": true }),
+        json!({ "backup_enabled": false }),
+        Value::Null,
     ];
     for (row, expected) in rows.iter().zip(&expected) {
         assert_eq!(observed(row), expected, "{}", row["id"]);
         assert_eq!(row["properties"]["kept"], 1);
     }
 
-    // The next cycle reads no setting again: only the two disk queries repeat.
+    // The next cycle reads no setting again: only the two backup queries repeat.
     let before = calls.load(Ordering::SeqCst);
     let mut again = collected;
     read(&cache, &base, &mut again).await;
@@ -196,6 +202,7 @@ async fn an_incomplete_listing_never_becomes_evidence() {
         row(&format!("{GROUP}/Microsoft.KeyVault/vaults/kv1"), "microsoft.keyvault/vaults"),
         row(&format!("{GROUP}/Microsoft.Sql/servers/sql1/databases/db1"), "microsoft.sql/servers/databases"),
         row(&format!("{GROUP}/Microsoft.Compute/disks/os1"), "microsoft.compute/disks"),
+        row(&format!("{GROUP}/Microsoft.Compute/virtualMachines/vm1"), "microsoft.compute/virtualmachines"),
         row(SUB, "microsoft.resources/subscriptions"),
         json!({ "id": "https://elsewhere.invalid/", "type": "microsoft.keyvault/vaults" }),
     ];
@@ -222,7 +229,7 @@ fn secret_age_counts_the_oldest_enabled_secret() {
     let secret = |created: i64, enabled: bool| {
         json!({ "properties": { "attributes": { "created": created, "enabled": enabled } } })
     };
-    let age = |rows: &[Value]| secret_age(rows, MILLIS_PER_DAY * 100);
+    let age = |rows: &[Value]| secret_age(rows, MILLIS_PER_DAY * 100).map(|answer| json!({ "age_days": answer["age_days"] }));
     assert_eq!(age(&[]), Some(json!({ "age_days": 0 })));
     assert_eq!(
         age(&[secret(day(95), true), secret(day(5), true), secret(day(1), false)]),
@@ -230,6 +237,42 @@ fn secret_age_counts_the_oldest_enabled_secret() {
     );
     // A secret without a creation time could be the oldest one.
     assert_eq!(age(&[secret(day(95), true), json!({ "properties": {} })]), None);
+}
+
+#[test]
+fn the_next_end_dates_are_kept_and_no_name_of_a_secret() {
+    let secret = |name: &str, end: Value, enabled: bool| {
+        json!({ "name": name, "properties": { "attributes": { "created": 86_400, "enabled": enabled, "exp": end } } })
+    };
+    let mut rows: Vec<Value> = (1..=KEPT_ENDS as i64 + 2).rev().map(|n| secret(&format!("hidden-{n:02}"), json!(n * 86_400), true)).collect();
+    rows.extend([secret("hidden-forever", Value::Null, true), secret("hidden-off", json!(86_400), false)]);
+    let answer = secret_age(&rows, MILLIS_PER_DAY * 100).expect("answer");
+    assert_eq!(answer["expiry_next"][0], "1970-01-02");
+    assert_eq!(answer["expiry_next"].as_array().map(Vec::len), Some(KEPT_ENDS));
+    assert_eq!((&answer["expiry_later_count"], &answer["expiry_never_count"]), (&json!(2), &json!(1)));
+    assert!(!answer.to_string().contains("hidden"), "{answer}");
+}
+
+#[tokio::test]
+async fn a_machine_has_no_backup_only_when_every_subscription_was_returned() {
+    let covered = format!("{GROUP}/microsoft.compute/virtualmachines/vm1").to_lowercase();
+    let (base, _) = azure(move |path, body| {
+        path.contains("Microsoft.ResourceGraph").then(|| {
+            let rows = if body.contains("RecoveryServicesResources") { json!([{ "id": "b1", "source": covered, "state": "Protected" }]) } else { json!([]) };
+            json!({ "data": rows })
+        })
+    })
+    .await;
+    let machine = |name: &str| row(&format!("{GROUP}/Microsoft.Compute/virtualMachines/{name}"), "microsoft.compute/virtualmachines");
+    for (returned, expected) in [(false, Value::Null), (true, json!({ "backup_enabled": false }))] {
+        let mut rows = vec![machine("vm1"), machine("vm2")];
+        if returned {
+            rows.push(row(SUB, "microsoft.resources/subscriptions"));
+        }
+        read(&SettingReadCache::default(), &base, &mut rows).await;
+        assert_eq!(observed(&rows[0]), &json!({ "backup_enabled": true }));
+        assert_eq!(observed(&rows[1]), &expected);
+    }
 }
 
 #[test]

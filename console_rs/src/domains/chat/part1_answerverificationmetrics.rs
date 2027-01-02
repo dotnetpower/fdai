@@ -1160,6 +1160,8 @@ pub(super) struct ParsedStreamRequest {
     pub(super) agreed_calls: Vec<Value>,
     /// Virtual machines in which the person let the fixed commands run, each with `target` and `service`.
     pub(super) agreed_inside: Vec<Value>,
+    /// The IDs of Azure for the subscriptions in stored IDs.
+    pub(super) azure_ids: super::azure_ids::AzureIds,
 }
 
 #[derive(Debug)]

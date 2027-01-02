@@ -75,7 +75,13 @@ pub(in crate::azure_log_observer) fn installation() -> Installation {
         group: String::new(),
         database_since_ms: 0,
         declared: Vec::new(),
+        core_app: None,
+        license_accepted_ms: None,
     })
+}
+
+pub(in crate::azure_log_observer) fn licensed(core_app: &str, accepted_ms: Option<i64>) -> Installation {
+    Installation { core_app: Some(core_app.to_string()), license_accepted_ms: accepted_ms, ..installation() }
 }
 
 fn read(records: &[Value]) -> ActivityLogOutcome {
@@ -232,6 +238,14 @@ async fn one_low_alert_is_stored_and_the_start_of_the_database_is_read() {
         assert_eq!(database_since(&mut client).await, None, "no step is no time");
         db.query("INSERT INTO public.fdai_schema_migrations VALUES ('a', '2026-12-30T10:20:00Z'), ('b', '2026-12-31T10:20:00Z')").await;
         assert_eq!(database_since(&mut client).await, parse_iso8601_utc_ms("2026-12-30T10:20:00Z"));
+
+        db.query("DROP TABLE IF EXISTS licensing_accepted_carrier").await;
+        assert_eq!(license_accepted(&mut client).await, None, "an older database");
+        db.query(include_str!("../../../../migrations/0009_licensing_accepted_carrier.sql").split("REVOKE").next().unwrap_or_default()).await;
+        assert_eq!(license_accepted(&mut client).await, None, "no license yet");
+        db.query("INSERT INTO licensing_accepted_carrier (installation_binding, deployment_binding, carrier, carrier_digest, accepted_at)
+            VALUES (repeat('a', 64), repeat('b', 64), 'x', encode(sha256('x'), 'hex'), '2026-12-31T10:20:00Z')").await;
+        assert_eq!(license_accepted(&mut client).await, parse_iso8601_utc_ms("2026-12-31T10:20:00Z"));
 
         let own = [grant(1, CONSOLE, PULL, REGISTRY), grant(2, CORE, PULL, REGISTRY), grant(3, CORE, READER, "")];
         let read = read(&own.iter().flat_map(Grant::records).collect::<Vec<_>>());

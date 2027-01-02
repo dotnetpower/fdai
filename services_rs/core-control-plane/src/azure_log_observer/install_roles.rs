@@ -162,6 +162,10 @@ pub(super) struct Installation {
     pub(super) group: String,
     pub(super) database_since_ms: i64,
     pub(super) declared: Vec<Declared>,
+    /// Name of the container app that runs Core. `None` on AKS.
+    pub(super) core_app: Option<String>,
+    /// When Core accepted the license that the issuer signed for this installation.
+    pub(super) license_accepted_ms: Option<i64>,
 }
 
 pub(super) fn is_object_id(id: &str) -> bool {
@@ -208,6 +212,8 @@ impl Installation {
             group: format!("/subscriptions/{subscription}/resourcegroups/{group}"),
             database_since_ms,
             declared: Vec::new(),
+            core_app: None,
+            license_accepted_ms: None,
         })
     }
 
@@ -219,10 +225,14 @@ impl Installation {
         }
         let mut client = PgWireClient::checkout_pooled(config).await.ok()?;
         let since = database_since(&mut client).await;
+        let license_accepted_ms = license_accepted(&mut client).await;
         PgWireClient::checkin_pooled(config, client).await;
         let since = since?;
         let mut installation = Self::read(&accounts, &env("AZURE_SUBSCRIPTION_ID"), &env("AZURE_RESOURCE_GROUP"), since)?;
         installation.declared = Declared::read(&env(super::install_acts::ACTS_ENV));
+        installation.license_accepted_ms = license_accepted_ms;
+        // Azure sets this name in every container app.
+        installation.core_app = Some(env("CONTAINER_APP_NAME").trim().to_ascii_lowercase()).filter(|name| !name.is_empty());
         Some(installation)
     }
 
@@ -371,6 +381,12 @@ impl Done {
 /// The first step of the first installation. An update adds later ones and does not change it.
 pub(crate) async fn database_since(client: &mut PgWireClient) -> Option<i64> {
     let sql = "SELECT (extract(epoch FROM min(applied_at)) * 1000)::bigint FROM public.fdai_schema_migrations";
+    client.simple_query(sql).await.ok()?.rows.first()?.first()?.as_deref()?.parse().ok()
+}
+
+/// Core writes this record only after it checked the signature of the license, and never changes it.
+pub(super) async fn license_accepted(client: &mut PgWireClient) -> Option<i64> {
+    let sql = "SELECT (extract(epoch FROM max(accepted_at)) * 1000)::bigint FROM licensing_accepted_carrier";
     client.simple_query(sql).await.ok()?.rows.first()?.first()?.as_deref()?.parse().ok()
 }
 

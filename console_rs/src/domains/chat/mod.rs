@@ -200,6 +200,7 @@ mod rule_orders;
 mod waf_orders;
 mod ratings;
 mod az_commands;
+mod azure_ids;
 mod turn_record;
 mod planned_surfaces;
 use planned_evidence::{
