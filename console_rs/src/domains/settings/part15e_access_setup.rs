@@ -10,6 +10,7 @@ use super::super::part8_deployment_identities::{LiveRbacSnapshot, ObservedRoleAs
 use super::super::part8b_vault_secrets::covers;
 use super::{safe_segment, short_hash};
 use crate::account_profile::is_uuid;
+use fdai_domain_core::conversation_grounding::vm_inside;
 use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -75,7 +76,10 @@ const CHANGE_ROLES: [(&str, &str); 10] = [
     ("Container Apps Contributor", "358470bc-b998-42bd-ab17-a7e34c199c0f"),
 ];
 /// The parts of FDAI that carry out approved changes, by their names in `azure-identity-manifest.json`.
-const CHANGERS: [&str; 6] = ["isolated-executor", "core-executor", "devgw-executor", "vertical-change", "vertical-resilience", "vertical-finops"];
+pub(super) const CHANGERS: [&str; 6] = ["isolated-executor", "core-executor", "devgw-executor", "vertical-change", "vertical-resilience", "vertical-finops"];
+
+/// A role of Azure Data Explorer itself.
+const DATA_EXPLORER_ROLE: &str = "AllDatabasesViewer";
 
 /// A role that is asked for. One that changes resources counts only for a change, at one resource.
 fn asked_role(one: &Value) -> Option<&'static str> {
@@ -334,13 +338,13 @@ fn grant_row(known: &Known<'_>, reason: &str, component: &str, name: &str, princ
 }
 
 /// A role in the design that this identity holds, or one that it should not have.
-struct Held<'a> {
-    entry: &'a Value,
-    name: &'a str,
-    assignment: &'a ObservedRoleAssignment,
+pub(super) struct Held<'a> {
+    pub entry: &'a Value,
+    pub name: &'a str,
+    pub assignment: &'a ObservedRoleAssignment,
 }
 
-fn revoke_row(held: &Held<'_>, reason: &str, blocked: bool, effect: Value) -> Option<Value> {
+pub(super) fn revoke_row(held: &Held<'_>, reason: &str, blocked: bool, effect: Value) -> Option<Value> {
     let a = held.assignment;
     let role = guid_of(&a.role_definition_id);
     if !is_scope(&a.scope) || !is_uuid(&a.principal_id) || !is_uuid(&a.name) || !is_uuid(&role) {
@@ -652,15 +656,32 @@ pub(super) fn need_for_chat(one: &Value, plan: &Access, snapshot: &LiveRbacSnaps
     let text = |key: &str| one[key].as_str().unwrap_or_default();
     let (principal, role, scope) = (text("principal"), text("role"), text("scope"));
     if one["only_lent"] == true && is_scope(scope) {
+        let inside = (one["detail"].is_object()).then(|| {
+            let service = one["detail"]["service"].as_str().unwrap_or_default();
+            json!({ "target": scope, "service": service, "commands": vm_inside::commands(one["detail"]["windows"] == true, service) })
+        });
         // FDAI never gets this role, so there is nothing to give and nothing to ask an administrator for.
         return Some(json!({
             "key": null, "role": role, "scope": scope, "place": place_name(scope, names), "account": own_account(principal, snapshot, design).map(|(name, _)| name),
-            "is_person": one["is_person"], "lendable": one["lendable"], "settling": false, "only_lent": true,
+            "is_person": one["is_person"], "lendable": one["lendable"], "settling": false, "only_lent": true, "inside": inside,
             "effect": pair(match role {
+                "Virtual Machine Contributor" if inside.is_some() => ("VM 안에서 디스크, 메모리, 서비스, 최근 오류를 읽는 명령을 한 번 실행합니다", "Runs read-only commands once inside the VM: disks, memory, services and the last errors"),
                 "Virtual Machine Contributor" => ("VM이 켜질 때 남긴 마지막 기록을 읽습니다", "Reads the last record that the VM wrote while it started"),
                 "Website Contributor" => ("운영과 스테이징에서 서로 다른 앱 설정의 이름을 읽습니다. 값은 보여 주지 않습니다", "Reads the names of the app settings that differ between production and a slot. No value is shown"),
                 _ => ("Azure가 직접 확인한 네트워크 상태와 이유를 읽습니다", "Reads the network state that Azure itself checked, with the reason")
             })
+        }));
+    }
+    if role == DATA_EXPLORER_ROLE && is_scope(scope) && is_uuid(principal) {
+        // The cluster keeps its own list of readers, so no row of the plan can give this.
+        let parts: Vec<&str> = scope.split('/').collect();
+        let (group, cluster) = (parts.get(4)?, parts.get(8)?);
+        let kind = if one["is_person"] == true { "User" } else { "App" };
+        return Some(json!({
+            "key": null, "role": role, "scope": scope, "place": place_name(scope, names), "account": own_account(principal, snapshot, design).map(|(name, _)| name),
+            "is_person": one["is_person"], "lendable": false, "settling": false,
+            "effect": pair(("이 Data Explorer 클러스터의 데이터를 읽습니다", "Reads the data of this Data Explorer cluster")),
+            "command": format!("az kusto cluster-principal-assignment create --subscription {} --resource-group {group} --cluster-name {cluster} --principal-assignment-name fdai-reader --principal-id {principal} --principal-type {kind} --role {role}", parts.get(2)?)
         }));
     }
     let id = asked_role(one)?;
@@ -848,7 +869,17 @@ mod tests {
         let verdict = json!({ "principal": AGENT, "role": "Network Contributor", "scope": format!("{SUB}/resourceGroups/rg-net"), "lendable": true, "only_lent": true });
         assert!(offer(&[verdict.clone()], &Map::new()).grants.is_empty());
         let shown = need(&verdict, &plan).unwrap();
-        assert!(shown["key"].is_null() && shown.get("command").is_none() && shown["settling"] == false && shown["lendable"] == true && shown["only_lent"] == true);
+        assert!(shown["key"].is_null() && shown.get("command").is_none() && shown["settling"] == false && shown["lendable"] == true && shown["only_lent"] == true && shown["inside"].is_null());
+
+        // Inside a machine the person sees the commands first. Data Explorer keeps its own readers, so an administrator gets a command.
+        let machine = json!({ "principal": AGENT, "role": "Virtual Machine Contributor", "scope": format!("{SUB}/resourceGroups/rg-a/providers/Microsoft.Compute/virtualMachines/vm-a"), "lendable": true, "only_lent": true, "detail": { "windows": false, "service": "nginx" } });
+        let shown = need(&machine, &plan).unwrap();
+        assert!(shown["inside"]["target"] == machine["scope"] && shown["inside"]["commands"].as_str().unwrap().contains("systemctl show 'nginx'"));
+        let explorer = json!({ "principal": AGENT, "role": DATA_EXPLORER_ROLE, "scope": format!("{SUB}/resourceGroups/rg-a/providers/Microsoft.Kusto/clusters/adx"), "lendable": true });
+        assert!(offer(&[explorer.clone()], &Map::new()).grants.is_empty());
+        let shown = need(&explorer, &plan).unwrap();
+        let command = shown["command"].as_str().unwrap();
+        assert!(shown["key"].is_null() && shown["lendable"] == false && command.contains("--cluster-name adx ") && command.contains("--principal-type App"), "{command}");
 
         // The identity that carries out changes gets such a role for the one resource of an order, and no other identity does.
         let change = |principal: &str, role: &str, scope: &str| json!({ "principal": principal, "role": role, "scope": scope, "at_ms": 1, "for_change": true });

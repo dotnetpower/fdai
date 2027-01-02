@@ -79,6 +79,8 @@ pub(super) struct PlannedEvidence {
     pub(super) scope: chat_scope::AppliedScope,
     /// The plan as the model wrote it, for a question that is asked again.
     pub(super) asked_plan: Option<Value>,
+    /// Calls to outside tools that wait for the person.
+    pub(super) outside_asks: Vec<Value>,
 }
 
 /// A greeting, thanks or a test needs no record. Everything else is for the model to read.
@@ -180,6 +182,7 @@ async fn fetch_plan(
         screens: String::new(),
         scope: chat_scope::AppliedScope::default(),
         asked_plan: v.get("plan").cloned(),
+        outside_asks: Vec::new(),
     })
 }
 
@@ -563,12 +566,13 @@ async fn plan_and_read_all(
     let clusters_read = judged.as_ref().is_some_and(|j| j["apps"].is_object());
     let revisions_read = revision_orders::is_meant(&planned.plan) && revision_orders::is_read(judged.as_ref());
     let of_app = !planned.plan.order.app.is_empty() || !change_judgment::apps_found(judged.as_ref()).is_empty();
+    let about_code = code_of_repositories::is_about_code(&req.raw_prompt, &crate::repos::repository_documents::code::readable(&state.db).await);
     let (left_open, no_resource) = (needs_a_look(&planned), is_no_resource(req, &planned));
     if firewall_order.is_none() && planned.plan.intent == "change_resource" && (revisions_read || clusters_read && of_app || planned_orders::lacks_its_app(&req.raw_prompt, &planned.plan)) {
         planned.plan.live = false;
     } else if only_outside {
         planned.plan.live = false;
-    } else if is_unknown || firewall_order.is_none() && left_open && !no_resource || follows || planned.plan.intent == "answer" && saved_queries::of_question(state, &req.raw_prompt).await.1 {
+    } else if !req.agreed_inside.is_empty() || is_unknown || firewall_order.is_none() && left_open && !no_resource || follows || planned.plan.intent == "answer" && (about_code || saved_queries::of_question(state, &req.raw_prompt).await.1) {
         planned.plan.live = true;
     } else if firewall_order.is_none() && (left_open || may_lack_something(&planned.plan)) {
         planned.plan.live = records_lack_the_answer(state, auth, req, &turns, &mut planned).await.unwrap_or(left_open);
@@ -580,8 +584,12 @@ async fn plan_and_read_all(
         // Neither the stored records nor Azure settled it, or they lead to something that a tool knows.
         if !outside_read && !outside.is_empty() && answers(&planned.plan) {
             planned.results.iter_mut().for_each(make_safe);
-            outside.read(state, auth, req, history, &mut planned, progress).await;
+            outside_read = outside.read(state, auth, req, history, &mut planned, progress).await;
         }
+    }
+    if !outside_read && !req.agreed_calls.is_empty() && !outside.is_empty() {
+        planned.results.iter_mut().for_each(make_safe);
+        outside.read(state, auth, req, history, &mut planned, progress).await;
     }
     planned.results.iter_mut().for_each(make_safe);
     let approvals = state.stencil.is_panel_enabled("hil-queue");
@@ -835,7 +843,7 @@ const AZURE_COMMANDS: &str = include_str!("azure_commands.txt");
 /// Names the text of the rules that go to the model with the records.
 pub(super) fn record_rules_version() -> &'static str {
     static VERSION: OnceLock<String> = OnceLock::new();
-    VERSION.get_or_init(|| prompt_version(&[RECORD_RULES, SCREENS, ACTION_RULES, AZURE_COMMANDS, azure_investigation::RULES, azure_investigation::COMMANDS, outside_tools::RULES].concat()))
+    VERSION.get_or_init(|| prompt_version(&[RECORD_RULES, SCREENS, ACTION_RULES, AZURE_COMMANDS, azure_investigation::RULES, azure_investigation::COMMANDS, outside_tools::RULES, code_of_repositories::RULES].concat()))
 }
 
 impl PlannedEvidence {
@@ -866,6 +874,7 @@ impl PlannedEvidence {
             screens: String::new(),
             scope: chat_scope::AppliedScope::default(),
             asked_plan: None,
+            outside_asks: Vec::new(),
         }
     }
 
@@ -908,7 +917,7 @@ fn record_numbers(evidence: &str, req: &ParsedStreamRequest, history: &[Value]) 
 
 /// The text of every record, as long as all of them together may be.
 pub(super) fn record_texts(planned: &PlannedEvidence) -> Vec<String> {
-    let records_chars = if planned.has_azure() || planned.results.iter().any(|r| r.source == outside_tools::SOURCE) {
+    let records_chars = if planned.has_azure() || planned.results.iter().any(|r| [outside_tools::SOURCE, code_of_repositories::SOURCE].contains(&r.source.as_str())) {
         RECORDS_CHARS_WITH_AZURE
     } else if planned.has_document() {
         RECORDS_CHARS_WITH_DOCUMENT
@@ -1002,6 +1011,9 @@ pub(super) fn planned_payload(
     }
     if planned.results.iter().any(|r| r.source == outside_tools::SOURCE) {
         text.push_str(outside_tools::RULES);
+    }
+    if planned.results.iter().any(|r| r.source == code_of_repositories::SOURCE) {
+        text.push_str(code_of_repositories::RULES);
     }
     text.push_str(&asked_agents_voice(&req.asked_agents));
 
@@ -1222,6 +1234,7 @@ pub(super) fn source_label(source: &str) -> &'static str {
         "mitigation" => "WAF 보호 상태",
         "azure" => "Azure 실시간 조회",
         "outside" => "외부 도구",
+        "code" => "코드 저장소",
         "screen" => "보고 있는 화면",
         "status" => "지금 상태",
         "alert" => "알림",
@@ -1261,6 +1274,7 @@ pub(super) fn source_label_en(source: &str) -> &'static str {
         "mitigation" => "Firewall protection",
         "azure" => "Live look into Azure",
         "outside" => "Outside tool",
+        "code" => "Code repository",
         "screen" => "The open screen",
         "status" => "Current state",
         "alert" => "Alerts",
@@ -1324,6 +1338,7 @@ fn source_screen(source: &str) -> (&'static str, &'static str) {
         "log" => ("live", "/operations/live"),
         "alert" => ("alert-quality", "/operations/alert-quality"),
         "outside" => ("settings-integrations", "/settings/integrations"),
+        "code" => ("repositories", "/governance/repositories"),
         _ => ("audit", "/evidence/audit"),
     }
 }
@@ -1514,7 +1529,7 @@ fn records_as_answer(planned: &PlannedEvidence, english: bool, unanswered: Optio
             }),
             |t| t.to_string(),
         );
-        let live = r.source == super::azure_investigation::SOURCE;
+        let live = [super::azure_investigation::SOURCE, code_of_repositories::SOURCE].contains(&r.source.as_str());
         let label = if live && !r.what.is_empty() { r.what.clone() } else { result_label(r, english) };
         let counted = match (r.source.as_str(), r.total) {
             (status_overview::SOURCE, _) => label,
@@ -1578,6 +1593,7 @@ mod tests {
             screens: String::new(),
             scope: chat_scope::AppliedScope::default(),
             asked_plan: None,
+            outside_asks: Vec::new(),
         }
     }
 

@@ -268,7 +268,33 @@ pub(crate) async fn incidents_by_alert(
             incidents.entry(alert_id.to_string()).or_insert_with(|| incident.clone());
         }
     }
+    let promoted = db.query_single_readonly(
+        "SELECT value->>'alert_id', concat_ws('|', value->>'category', value->>'vector', lower(value->>'resource_ref')), value->>'acknowledged_at' \
+         FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' AND value->>'disposition' = 'promoted' \
+           AND COALESCE(value->>'resource_ref', '') <> '' ORDER BY 3, 1 LIMIT 2000",
+    );
+    if let Ok(promoted) = promoted.await {
+        join_repeats(&mut incidents, promoted.rows.iter().map(|row| (cell_str(row, 0), cell_str(row, 1), cell_str(row, 2))));
+    }
     incidents
+}
+
+/// Core adds a promoted alert to the incident of the same problem for a week, without a new record. So it is
+/// found by its kind, title and resource. `promoted` is sorted by time.
+fn join_repeats(incidents: &mut std::collections::HashMap<String, (String, bool)>, promoted: impl Iterator<Item = (String, String, String)>) {
+    const WEEK_S: i64 = 7 * 86_400;
+    let mut firsts = std::collections::HashMap::<String, (i64, String)>::new();
+    for (alert, problem, at) in promoted {
+        let Some(at) = fdai_domain_core::anti_hallucination::parse_rfc3339_epoch_secs(&at) else { continue };
+        match firsts.get(&problem) {
+            Some((first, id)) if at - first <= WEEK_S => {
+                if let (false, Some(incident)) = (incidents.contains_key(&alert), incidents.get(id).cloned()) {
+                    incidents.insert(alert, incident);
+                }
+            }
+            _ => { firsts.insert(problem, (at, alert)); }
+        }
+    }
 }
 
 /// Stores what a person decided about an alert. Returns whether it was stored. Core reads the
@@ -566,6 +592,18 @@ mod tests {
         assert_eq!(stored["disposition"], "expected_work");
         assert_eq!(stored["disposition_class"], "security");
         assert!(stored["acknowledged_at"].as_str().is_some_and(|at| at.contains('T')));
+    }
+
+    #[test]
+    fn a_promoted_alert_that_came_back_shows_the_incident_of_the_first() {
+        let mut incidents = std::collections::HashMap::from([(String::from("a"), (String::from("inc-evi-x-1"), true))]);
+        let row = |id: &str, problem: &str, at: &str| (id.to_string(), problem.to_string(), at.to_string());
+        join_repeats(&mut incidents, [
+            row("a", "cpu|vm-1", "2026-12-20T11:00:00Z"), row("z", "cpu|vm-2", "2026-12-20T12:00:00Z"),
+            row("b", "cpu|vm-1", "2026-12-26T11:00:00Z"), row("c", "cpu|vm-1", "2026-12-28T11:00:01Z"),
+        ].into_iter());
+        assert_eq!(incidents["b"], incidents["a"]);
+        assert!(!incidents.contains_key("c") && !incidents.contains_key("z"), "after a week it is a new problem");
     }
 
     #[tokio::test(flavor = "multi_thread")]

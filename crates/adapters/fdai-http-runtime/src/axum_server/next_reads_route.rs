@@ -10,9 +10,10 @@ use fdai_adapter_cloud::model_routing_policy::untimed_choice;
 use super::patient_model::{with_patience, PLAN_PATIENCE};
 use super::*;
 use fdai_domain_core::conversation_grounding::azure_reads::{
-    build_about_file_prompts, build_first_words_prompts, build_judgement_prompts, build_next_reads_prompts, build_records_gate_prompts, parse_about_file, parse_first_words, parse_records_gate, judgement_prompt_version, next_reads_prompt_version, parse_next_reads, ReadScope,
+    build_about_file_prompts, build_first_words_prompts, build_judgement_prompts, build_next_reads_prompts, build_records_gate_prompts, parse_about_file, parse_first_words, parse_records_gate, judgement_prompt_version, next_reads_prompt_version, parse_next_reads_with_code, ReadScope,
     MAX_STEPS,
 };
+use fdai_domain_core::conversation_grounding::code_reads::{code_prompt, CodeRepository};
 use fdai_domain_core::conversation_grounding::outside_reads::{build_outside_prompts, outside_prompt_version, parse_outside_calls, OutsideTool};
 use fdai_domain_core::conversation_grounding::table_math::{build_table_prompts, parse_table_reply};
 
@@ -116,6 +117,7 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
     if text("question").is_empty() || scope.is_empty() {
         return refuse(StatusCode::BAD_REQUEST, "question and scope are required");
     }
+    let repositories = CodeRepository::list_from_json(&request["repositories"]);
     let Ok(_turn) = ACTIVE.try_acquire() else {
         return unavailable("next_reads_busy");
     };
@@ -127,6 +129,8 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
         let steps_left = request["steps_left"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0).min(MAX_STEPS);
         build_next_reads_prompts(text("question"), text("history"), text("records"), text("results"), text("now"), &scope, steps_left)
     };
+    // The list of repositories differs between installations, so it stands with the question and not with the rules.
+    let user = if judged { user } else { code_prompt(&repositories) + &user };
     let (config, adapter) = match untimed_choice(|| model_for("t1.standard")) {
         Ok(model) => model,
         Err(reason) => return unavailable(&reason),
@@ -152,7 +156,7 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
         Ok(answer) => answer,
         Err(e) => return unavailable(&e.message),
     };
-    let next = parse_next_reads(&answer.text, &scope);
+    let next = parse_next_reads_with_code(&answer.text, &scope, &repositories);
     let refused = |next: &fdai_domain_core::conversation_grounding::azure_reads::NextReads| {
         next.refused.iter().map(|(read, why)| serde_json::json!({"read": read, "why": why})).collect::<Vec<_>>()
     };

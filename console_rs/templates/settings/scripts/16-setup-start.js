@@ -416,6 +416,7 @@
     const name = input({ maxLength: 400 });
     const box = field(t("저장소", "Repository"), name, t("이름이나 브라우저 주소를 넣으세요. Markdown 문서를 최대 40건 읽습니다.", "Its name, or the address from the browser. Up to 40 Markdown documents are read."));
     const locked = Object.assign(el("input", ""), { type: "checkbox" });
+    const code = Object.assign(el("input", ""), { type: "checkbox", checked: true });
     const token = el("div", "sl-soft");
     const paint = () => {
       const [id, label, example] = SERVICES.find(([key]) => key === ui.service);
@@ -429,7 +430,7 @@
     const node = form(t("읽어 보고 연결", "Read and connect"), async () => {
       clear("repo");
       if (!name.value.trim()) { box.say(t("저장소 이름을 넣으세요.", "Enter the repository."), true); name.focus(); return; }
-      const r = await send("/governance/repositories", { service: ui.service, repository: name.value, folder: "", branch: "", with_token: locked.checked });
+      const r = await send("/governance/repositories", { service: ui.service, repository: name.value, folder: "", branch: "", with_token: locked.checked, with_code: code.checked });
       if (!r.ok || !r.data?.saved) { box.say(repoProblem(codeOf(r)) || refused(r), true); return; }
       name.value = "";
       box.say("");
@@ -437,7 +438,7 @@
       note("repo", el("strong", "", t(`저장소를 연결하고 문서 ${list(r.data.data?.files).length}건을 가져왔습니다.`, `Connected, with ${list(r.data.data?.files).length} documents.`)));
     },
     el("div", "", el("h4", "", t("서비스", "Service")), choice("ssService", SERVICES, ui.service, (id) => { ui.service = id; box.say(""); paint(); drawCard("repo", 'input[name="ssService"]:checked'); })),
-    box, el("label", "ss-check", locked, t("비공개 저장소입니다. 저장된 읽기 토큰을 씁니다.", "This is a private repository. Use the saved read token.")), token);
+    box, el("label", "ss-check", code, t("코드도 읽습니다. 장애 원인을 물으면 관련 코드와 최근 변경을 찾습니다.", "Read the code too. Questions about a fault look up the code and its latest changes.")), el("label", "ss-check", locked, t("비공개 저장소입니다. 저장된 읽기 토큰을 씁니다.", "This is a private repository. Use the saved read token.")), token);
     node.paint = paint;
     paint();
     return node;

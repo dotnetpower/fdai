@@ -44,6 +44,14 @@ const CALLS = {
     call("web", "cache:6379", "Redis", "fine", 54000, 2, 3, 3), call("orders", "orders", "HTTP", "fine", 10, 0, 5, 5), call("batch", "psql-orders", "SQL", "fine", 12, 0, 40, 41), call("psql-orders", "web", "HTTP", "fine", 1, 0, 4, null)] },
 };
 
+const part = (depth, name, what, start, ms, own, more = {}) => ({ depth, part: name, what, start, ms, own, failed: false, first_failed: false, slowest: false, code: "", ...more });
+const FLOW = {
+  schema_version: "fdai-ag-ui-v1", surface_id: "request-0", kind: "request_flow", title_ko: "요청 흐름: orders에서 실패", title_en: "Request: failed in orders",
+  subtitle_ko: "01-02 10:00 시작 · 전체 2410 ms", subtitle_en: "Started 01-02 10:00 · 2410 ms in all",
+  payload: { whole: 2410, steps: [part(0, "web", "GET /checkout", 0, 2410, 90, { failed: true, code: "500" }), part(1, "web", "HTTP orders-with-a-very-long-name-that-must-wrap.internal.example.com POST /api/orders/confirm", 40, 2320, 12.4, { failed: true }),
+    part(2, "orders", "POST /api/orders/confirm", 46, 2300, 1850, { failed: true, first_failed: true, slowest: true, code: "500" }), ...Array.from({ length: 13 }, (_, n) => part(3, "orders", `SQL psql-orders SELECT ${n}`, 60 + n * 30, 28, 28)), part(9, "stock", "GET /stock", 2200, 3.2, 3.2)] },
+};
+
 async function check(browser, [lang, theme, width]) {
   const page = await browser.newPage({ viewport: { width, height: 800 }, deviceScaleFactor: 2 });
   const errors = [];
@@ -79,7 +87,17 @@ async function check(browser, [lang, theme, width]) {
   assert.ok(boxes.every((a, i) => boxes.every((b, j) => i === j || a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1])), "no part covers another");
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll(".ed-call")].every((row) => row.scrollWidth <= row.clientWidth)), "no call is cut off");
   if (lang === "en") assert.doesNotMatch(await page.locator(".ed-calls-frame, .ed-calls").allTextContents().then((all) => all.join("")), /[가-힣]/);
-  if (PICTURES) await page.locator(".ed-agui-card").last().screenshot({ path: path.join(PICTURES, `calls-${lang}-${theme}-${width}.png`) });
+  await page.evaluate((surface) => document.getElementById("inner").append(window.fdaiAgUiRenderer.renderDock([surface])), FLOW);
+  const flow = page.locator(".ed-trip-step");
+  assert.match(await flow.nth(2).textContent(), lang === "ko" ? /orders POST.*500.*처음 실패.*2\.3초 \(자체 1\.9초\)|orders POST.*500.*처음 실패.*2\.3초 \(자체 1\.8초\)/ : /orders POST.*500.*Failed first.*2\.3 s \(own 1\.[89] s\)/);
+  assert.equal(await page.locator(".ed-trip-step:visible").count(), 10, "a long request opens short");
+  if (PICTURES) await page.locator(".ed-agui-card").last().screenshot({ path: path.join(PICTURES, `flow-${lang}-${theme}-${width}.png`) });
+  await page.locator(".ed-agui-card").last().getByRole("button", { name: lang === "ko" ? "7단계 더 보기" : "Show 7 more steps" }).click();
+  assert.equal(await page.locator(".ed-trip-step:visible").count(), 17);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll(".ed-trip-step")].every((row) => row.scrollWidth <= row.clientWidth)
+    && [...document.querySelectorAll(".ed-trip-bar")].every((bar) => bar.getBoundingClientRect().right <= bar.parentNode.getBoundingClientRect().right + 1)), "no step and no bar is cut off");
+  if (lang === "en") assert.doesNotMatch((await flow.allTextContents()).join(""), /[가-힣]/);
+  if (PICTURES) await page.locator(".ed-agui-card").nth(2).screenshot({ path: path.join(PICTURES, `calls-${lang}-${theme}-${width}.png`) });
   if (PICTURES) await page.screenshot({ path: path.join(PICTURES, `way-${lang}-${theme}-${width}.png`) });
   assert.deepEqual(errors, []);
   await page.close();

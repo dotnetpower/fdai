@@ -23,6 +23,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/governance/repositories", post(connect.layer(DefaultBodyLimit::max(4 * 1024))))
         .route("/api/v1/governance/repositories/{id}/read", post(read_again))
+        .route("/api/v1/governance/repositories/{id}/code", post(allow_code))
         .route("/api/v1/governance/repositories/{id}", delete(disconnect))
 }
 
@@ -56,6 +57,15 @@ async fn read_again(State(state): State<AppState>, headers: HeaderMap, Path(id):
     let saved = async {
         let actor = owner(&state, &headers).await?;
         repositories::read_again(&state.db, &id, &actor.id, repositories::now_ms()).await
+    };
+    answer(saved.await)
+}
+
+async fn allow_code(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(form): Json<Value>) -> Response {
+    let saved = async {
+        let actor = owner(&state, &headers).await?;
+        let allowed = form["allowed"].as_bool().ok_or((400, "repository_not_saved"))?;
+        repositories::allow_code(&state.db, &id, allowed, &actor.id, repositories::now_ms()).await
     };
     answer(saved.await)
 }

@@ -903,6 +903,7 @@
         facts: [
           [opsTx("심각도", "Severity"), { critical: opsTx("긴급", "Critical"), high: opsTx("높음", "High"), medium: opsTx("보통", "Medium"), low: opsTx("낮음", "Low") }[cur.sevKey] || ""],
           [opsTx("시작", "Started"), opsWhen(cur.openedMs, cur.time)],
+          ...(cur.alertCount > 1 ? [[opsTx("묶인 경고", "Alerts in it"), opsTx(`${cur.alertCount}건`, String(cur.alertCount))]] : []),
           resolved
             ? [opsTx("끝난 시각", "Ended"), cur.closedMs ? opsWhen(cur.closedMs) : "", opsTx("끝난 시각이 남아 있지 않습니다", "No end time was recorded")]
             : [opsTx("이어진 시간", "Lasting"), cur.openedMs ? span(Date.now() - cur.openedMs) : ""],

@@ -16,9 +16,9 @@ use super::change_registration::Refusal;
 use crate::db::{cell_i64, cell_str, DbHandle};
 use crate::mutation_auth::MutationActor;
 
-const DAY_MS: i64 = 86_400_000;
+pub(crate) const DAY_MS: i64 = 86_400_000;
 /// Azure keeps the Activity Log for this long.
-const KEEPS_DAYS: i64 = 90;
+pub(crate) const KEEPS_DAYS: i64 = 90;
 const PERIODS: [i64; 3] = [7, 30, 90];
 /// A shorter time without a read is not shown as missing.
 const SMALLEST_GAP_MS: i64 = 10 * 60_000;
@@ -89,6 +89,23 @@ fn missing_ms(known: &[Known], days: i64, now_ms: i64) -> i64 {
         at = at.max(stop);
     }
     missing
+}
+
+/// The subscriptions, as their `scope-` name, whose last 90 days are known. Azure drops the oldest day while it is
+/// read, so up to one day can be missing.
+pub(crate) async fn subscriptions_known_for(db: &DbHandle, now_ms: i64) -> std::collections::BTreeSet<String> {
+    let keys = [READ_KEY, FILLED_KEY].map(pg_quote_literal).join(", ");
+    let found = db.query_readonly(&format!("SELECT key, value::text FROM state_kv WHERE key IN ({keys})")).await;
+    let records: BTreeMap<String, Value> = found
+        .map(|found| found.rows.iter().filter_map(|row| Some((cell_str(row, 0), serde_json::from_str(&cell_str(row, 1)).ok()?))).collect())
+        .unwrap_or_default();
+    let of = |key: &str| records.get(key).unwrap_or(&Value::Null);
+    let (read, filled) = (of(READ_KEY), of(FILLED_KEY));
+    let scopes = [read, filled].into_iter().filter_map(Value::as_object).flat_map(Map::keys);
+    scopes
+        .filter(|scope| missing_ms(&known_time(&read[scope.as_str()], &filled[scope.as_str()], (now_ms - KEEPS_DAYS * DAY_MS, now_ms)), KEEPS_DAYS, now_ms) <= DAY_MS)
+        .cloned()
+        .collect()
 }
 
 fn state_sql() -> String {

@@ -6,7 +6,7 @@
 use super::*;
 use crate::repos::chat::LookupResult;
 use fdai_domain_core::ag_ui_surface::{
-    build_call_map_surface, build_cause_candidates_surface, build_change_timeline_surface, build_connection_path_surface, build_lesson_surface, build_metric_line_chart_surface, MetricLine,
+    build_call_map_surface, build_cause_candidates_surface, build_change_timeline_surface, build_connection_path_surface, build_lesson_surface, build_metric_line_chart_surface, build_request_flow_surface, MetricLine,
 };
 
 const MAX_SURFACES: usize = 4;
@@ -135,6 +135,7 @@ pub(super) fn planned_surfaces(req: &ParsedStreamRequest, planned: &PlannedEvide
         };
         out.extend(build_connection_path_surface(&format!("way-{nth}"), &result.way, &at).map(|s| s.to_json()));
         out.extend(build_call_map_surface(&format!("calls-{nth}"), &result.way, &at).map(|s| s.to_json()));
+        out.extend(build_request_flow_surface(&format!("request-{nth}"), &result.way, &at).map(|s| s.to_json()));
         out.extend(metric_lines(result, nth, &at));
         out.extend(
             build_topology_graph_surface(&format!("links-{}", result.source), &result.links, &at)
@@ -156,7 +157,7 @@ pub(super) fn planned_surfaces(req: &ParsedStreamRequest, planned: &PlannedEvide
     out.extend(build_cause_candidates_surface("causes", &planned.causes, &now_kst).map(|s| s.to_json()));
     // The way of a connection comes first. Measured lines say more than a count, and the same metric read twice is drawn once.
     out.sort_by_key(|surface| match surface["kind"].as_str() {
-        Some("connection_path" | "call_map" | "cause_candidates") => 0,
+        Some("connection_path" | "call_map" | "request_flow" | "cause_candidates") => 0,
         Some("metric_line_chart") => 1,
         _ => 2,
     });
@@ -207,7 +208,8 @@ pub(super) fn planned_insight(planned: &PlannedEvidence, v_status: &str, epistem
         "access_needs": planned.access.missing,
         "read_as_person": planned.access.as_person,
         "person_lacks": planned.access.person_lacks,
-        "lent_by_other": planned.access.lent_by_other
+        "lent_by_other": planned.access.lent_by_other,
+        "outside_asks": planned.outside_asks
     })
 }
 
@@ -238,6 +240,7 @@ mod tests {
             screens: String::new(),
             scope: chat_scope::AppliedScope::default(),
             asked_plan: None,
+            outside_asks: Vec::new(),
         }
     }
 

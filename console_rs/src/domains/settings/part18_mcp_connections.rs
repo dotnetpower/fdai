@@ -65,6 +65,9 @@ struct Picked {
     name: String,
     title: String,
     hash: String,
+    /// The person who asks the question has to agree to each call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ask: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -110,6 +113,7 @@ pub(super) fn router() -> Router<AppState> {
         .route(BASE, get(api_list).post(api_save))
         .route(&format!("{BASE}/test"), post(api_test))
         .route(&format!("{BASE}/tool"), post(api_tool))
+        .route(&format!("{BASE}/ask"), post(api_ask))
         .route(&format!("{BASE}/switch"), post(api_switch))
         .route(&format!("{BASE}/remove"), post(api_remove))
 }
@@ -196,8 +200,16 @@ fn pick(connection: &mut Connection, listing: &Listing, name: &str, hash: &str) 
     if tool.hash != hash {
         return Err("tool_changed");
     }
+    // Picking a changed tool again keeps how careful the Owner was.
+    let ask = connection.tools.iter().any(|p| p.name == name && p.ask);
     connection.tools.retain(|p| p.name != name);
-    connection.tools.push(Picked { name: tool.name.clone(), title: tool.title.clone(), hash: tool.hash.clone() });
+    connection.tools.push(Picked { name: tool.name.clone(), title: tool.title.clone(), hash: tool.hash.clone(), ask });
+    Ok(())
+}
+
+/// Whether a picked tool is used at once or only after the person agreed.
+fn set_ask(connection: &mut Connection, name: &str, ask: bool) -> Result<(), Code> {
+    connection.tools.iter_mut().find(|p| p.name == name).ok_or("tool_unknown")?.ask = ask;
     Ok(())
 }
 
@@ -226,7 +238,7 @@ fn view(slot: u8, connection: &Connection, seen: Option<&Seen>, has_token: bool)
                 let picked = connection.tools.iter().find(|p| p.name == t.name);
                 json!({
                     "name": t.name, "title": t.title, "description": t.description, "hash": t.hash,
-                    "blocked": hindrance(t), "picked": picked.map(|p| picked_state(p, l)),
+                    "blocked": hindrance(t), "picked": picked.map(|p| picked_state(p, l)), "ask": picked.is_some_and(|p| p.ask),
                 })
             })
             .collect()
@@ -236,7 +248,7 @@ fn view(slot: u8, connection: &Connection, seen: Option<&Seen>, has_token: bool)
     tools.extend(connection.tools.iter().filter(|p| !offered(p)).map(|gone| {
         json!({
             "name": gone.name, "title": gone.title, "description": "", "hash": gone.hash,
-            "blocked": Value::Null, "picked": if listing.is_some() { "gone" } else { "untested" },
+            "blocked": Value::Null, "picked": if listing.is_some() { "gone" } else { "untested" }, "ask": gone.ask,
         })
     }));
     json!({
@@ -489,6 +501,19 @@ async fn api_tool(State(state): State<AppState>, headers: HeaderMap, Json(req): 
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct AskRequest {
+    id: u8,
+    tool: String,
+    ask: bool,
+}
+
+async fn api_ask(State(state): State<AppState>, headers: HeaderMap, Json(req): Json<AskRequest>) -> Response {
+    let action = if req.ask { "tool_ask" } else { "tool_at_once" };
+    answer(change(&state, &headers, req.id, action, Some(&req.tool), |c, _| set_ask(c, &req.tool, req.ask)).await)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SwitchRequest {
     id: u8,
     on: bool,
@@ -543,6 +568,8 @@ pub(crate) struct ConnectedServer {
     pub(crate) token: Option<String>,
     /// Name and fingerprint of each picked tool.
     pub(crate) picked: Vec<(String, String)>,
+    /// The picked tools that are only used after the person agreed.
+    pub(crate) ask: Vec<String>,
 }
 
 /// The connections as the chat sees them.
@@ -584,8 +611,9 @@ fn server_for_chat(key: &str, value: &str, allow_local: bool) -> Option<Connecte
     }
     let endpoint = Endpoint::parse(&connection.address, allow_local).ok()?;
     let token = token_for(slot, &connection, &endpoint.origin());
+    let ask = connection.tools.iter().filter(|p| p.ask).map(|p| p.name.clone()).collect();
     let picked = connection.tools.into_iter().map(|p| (p.name, p.hash)).collect();
-    Some(ConnectedServer { slot, name: connection.name, endpoint, token, picked })
+    Some(ConnectedServer { slot, name: connection.name, endpoint, token, picked, ask })
 }
 
 /// Keeps a list that the chat read, when it is not the known one, so that the settings show a changed tool.
@@ -635,6 +663,13 @@ mod tests {
         assert_eq!(pick(&mut c, &listing, "other", "h1"), Err("tool_unknown"));
         assert_eq!(pick(&mut c, &listing, "search", "h1"), Ok(()));
         assert_eq!(switch(&mut c, Some(&seen), true), Ok(()));
+        assert_eq!(set_ask(&mut c, "write", true), Err("tool_unknown"));
+        assert_eq!(set_ask(&mut c, "search", true), Ok(()));
+        assert_eq!(pick(&mut c, &listing, "search", "h1"), Ok(()));
+        assert!(c.tools[0].ask, "picking again keeps the choice");
+        let stored = serde_json::to_string(&c).unwrap();
+        assert_eq!(server_for_chat(&format!("{KEY_PREFIX}1"), &stored, false).unwrap().ask, ["search"]);
+        assert_eq!(view(1, &c, Some(&seen), true)["tools"][0]["ask"], true);
         unpick(&mut c, "search");
         assert!(!c.on, "without a tool it is off again");
     }

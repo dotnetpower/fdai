@@ -37,3 +37,4 @@ tower-http = { workspace = true }
 typst = "0.15"
 typst-layout = "0.15"
 typst-pdf = "0.15"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

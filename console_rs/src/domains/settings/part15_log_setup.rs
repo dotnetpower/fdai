@@ -32,6 +32,8 @@ mod disk_copy;
 #[path = "part15h_access_requests.rs"]
 mod access_requests;
 pub(crate) use access_requests::access_rows;
+#[path = "part15i_subscription_rights.rs"]
+mod subscription_rights;
 
 /// Core keeps the Defender plans of the monitored subscriptions in this row.
 const DEFENDER_PLANS_KEY: &str = "runtime:defender-plans";
@@ -250,6 +252,10 @@ struct Compared {
     snapshot: super::part8_deployment_identities::LiveRbacSnapshot,
     design: Value,
     names: Value,
+    /// What FDAI can do in each subscription.
+    subscriptions: Value,
+    /// Whether the record of changes shows which rights nobody used. `None` when there is nothing to judge.
+    use_is_known: Option<bool>,
 }
 
 /// Keeps what a question in the chat needed for a week, at most 50, each once.
@@ -342,16 +348,19 @@ async fn compared_access(state: &AppState, refused: &[Value]) -> Result<Compared
     let names = crate::repos::overview::fetch_subscription_names(&state.db).await;
     let mut plan = access::plan(&access::pending_setting(), &snapshot, &design, &steps);
     access::add_asked(&mut plan, &snapshot, &design, &steps, &[refused, &asked].concat());
-    Ok(Compared { plan: plan.named(&names), snapshot, design, names })
+    let use_is_known = subscription_rights::mark_unused(&state.db, &snapshot, &design, &steps, &mut plan).await;
+    let subscriptions = subscription_rights::by_subscription(&design, &super::part8c_own_installation::own_installation(&snapshot), &plan, &names);
+    Ok(Compared { plan: plan.named(&names), snapshot, design, names, subscriptions, use_is_known })
 }
 
 /// The identities of FDAI for the chat, from the same comparison as the screen. `None` when it was not read.
 pub(crate) async fn own_identities_for_chat(state: &AppState) -> Option<Value> {
-    let Compared { plan, design, names, .. } = compared_access(state, &[]).await.ok()?;
+    let Compared { plan, design, names, subscriptions, use_is_known, .. } = compared_access(state, &[]).await.ok()?;
     let accounts: Vec<Value> = design["identities"].as_array().into_iter().flatten().filter_map(|e| access::account_for_chat(e, &names)).collect();
     Some(json!({
         "measured": !design.is_null(), "observed_at": design["evidence_freshness"]["last_synced_at_utc"],
-        "missing": plan.grants, "by_hand": plan.by_hand, "removable": plan.revokes, "accounts": accounts
+        "missing": plan.grants, "by_hand": plan.by_hand, "removable": plan.revokes, "accounts": accounts,
+        "subscriptions": subscriptions, "use_is_known": use_is_known
     }))
 }
 
@@ -362,8 +371,8 @@ async fn access_gaps(State(state): State<AppState>, Query(asked): Query<HashMap<
     if !may_change && asked.contains_key("for") {
         return settings_json_response(StatusCode::OK, json!({ "may_change": false }));
     }
-    let (plan, requests) = tokio::join!(access_plan(&state), access_requests::open_by_key(&state));
-    let Ok(plan) = plan else {
+    let (compared, requests) = tokio::join!(compared_access(&state, &[]), access_requests::open_by_key(&state));
+    let Ok(Compared { plan, subscriptions, use_is_known, .. }) = compared else {
         return refusal(StatusCode::SERVICE_UNAVAILABLE, "access_not_read");
     };
     settings_json_response(
@@ -371,6 +380,7 @@ async fn access_gaps(State(state): State<AppState>, Query(asked): Query<HashMap<
         json!({
             "requests": requests,
             "missing": plan.grants, "by_hand": plan.by_hand, "removable": plan.revokes,
+            "subscriptions": subscriptions, "use_is_known": use_is_known,
             "can_sign_in": !sign_in_app().is_null() || uses_cli_sign_in(),
             "may_change": may_change
         }),

@@ -910,6 +910,7 @@ dependencies = [
  "typst",
  "typst-layout",
  "typst-pdf",
+ "zip",
 ]
 
 [[package]]

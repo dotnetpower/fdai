@@ -121,7 +121,7 @@ mod tests {
     }
 
     fn connected() -> Connection {
-        let picked = Picked { name: "search".into(), title: String::new(), hash: "a".into() };
+        let picked = Picked { name: "search".into(), title: String::new(), hash: "a".into(), ask: false };
         Connection { name: "Docs".into(), address: "https://tools.example.com/mcp".into(), on: true, tools: vec![picked], ..Connection::default() }
     }
 

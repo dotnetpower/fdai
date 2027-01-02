@@ -6,6 +6,7 @@
 //! all: only the kinds below, only inside the observed scope, and never a secret.
 
 use super::cluster_read::checked_cluster_read;
+use super::code_reads::{checked_code_read, is_code_read, CodeRepository};
 use super::evidence_plan::prompt_version;
 use super::extract_json_object_slice;
 use super::log_query::{log_query, outside_quotes};
@@ -250,7 +251,7 @@ fn plain_title(read: &Value) -> String {
         "get" => text(read, "path").split('?').next().unwrap_or("").rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/"),
         "logs" => [vec![text(read, "what").to_string()], texts(read, "names")].concat().join(" "),
         "path" => [text(read, "from"), text(read, "to")].map(|end| end.rsplit('/').next().unwrap_or("")).join(" to "),
-        "query" | "diagnose" | "backends" | "releases" | "before_after" | "boot" | "service" | "calls" | "slow_queries" | "prometheus" => text(read, "target").rsplit('/').next().unwrap_or("").to_string(),
+        "query" | "diagnose" | "backends" | "releases" | "before_after" | "boot" | "service" | "calls" | "request" | "slow_queries" | "prometheus" | "inside" | "kusto" => text(read, "target").rsplit('/').next().unwrap_or("").to_string(),
         "cluster" => [text(read, "target").rsplit('/').next().unwrap_or(""), text(read, "what"), text(read, "object"), text(read, "namespace"), text(read, "name")].join(" ").split_whitespace().collect::<Vec<_>>().join(" "),
         "graph" => text(read, "query").split('|').next().unwrap_or("").trim().to_string(),
         _ => String::new(),
@@ -453,6 +454,31 @@ pub fn checked_read(read: &Value, scope: &[ReadScope]) -> Result<Value, String> 
             let hours = match text(read, "kind") { "backends" => asked.unwrap_or(3).clamp(1, 72), "calls" => asked.unwrap_or(3).clamp(1, 168), "releases" | "service" | "slow_queries" => asked.unwrap_or(24).clamp(1, 168), _ => 1 };
             json!({"target": target_of(read, scope)?, "hours": hours})
         }
+        "kusto" => {
+            let database = text(read, "database");
+            if database.len() > 260 || !database.chars().all(|c| c.is_ascii_alphanumeric() || " -_.".contains(c)) {
+                return Err(String::from("database must be the name of one database of the cluster"));
+            }
+            let query = if text(read, "query").is_empty() { String::new() } else { log_query(text(read, "query"))? };
+            json!({"target": target_of(read, scope)?, "database": database, "query": query})
+        }
+        "inside" => {
+            let service = text(read, "service");
+            if !service.is_empty() && !super::vm_inside::is_service(service) {
+                return Err(String::from("service must be the plain name of one service, such as nginx or W3SVC"));
+            }
+            json!({"target": target_of(read, scope)?, "service": service})
+        }
+        "request" => {
+            let (operation, name) = (text(read, "operation"), text(read, "name"));
+            if operation.len() > 128 || !operation.chars().all(|c| c.is_ascii_alphanumeric() || "-_.|".contains(c)) {
+                return Err(String::from("operation must be one operation id of Application Insights"));
+            }
+            if name.chars().count() > 120 || name.chars().any(|c| c.is_control() || "'\"\\".contains(c)) {
+                return Err(String::from("name must be a part of the name or address of a request, without quotes"));
+            }
+            json!({"target": target_of(read, scope)?, "operation": operation, "name": name, "pick": if text(read, "pick") == "failed" { "failed" } else { "slowest" }, "hours": hours(read)})
+        }
         "before_after" => {
             let at = text(read, "at");
             if crate::anti_hallucination::parse_rfc3339_epoch_secs(at).is_none() {
@@ -465,7 +491,7 @@ pub fn checked_read(read: &Value, scope: &[ReadScope]) -> Result<Value, String> 
             json!({"target": target_of(read, scope)?, "at": at, "hours": read["hours"].as_i64().unwrap_or(6).clamp(1, 168), "metrics": metrics})
         }
         "health" | "expiry" | "unused" => json!({}),
-        _ => return Err(String::from("kind must be graph, get, metrics, activity, cost, logs, query, diagnose, cluster, path, backends, releases, before_after, boot, service, calls, slow_queries, prometheus, group, networks, access, health, expiry or unused")),
+        _ => return Err(String::from("kind must be graph, get, metrics, activity, cost, logs, query, diagnose, cluster, path, backends, releases, before_after, boot, inside, service, calls, request, slow_queries, prometheus, kusto, group, networks, access, health, expiry or unused")),
     };
     out["kind"] = json!(text(read, "kind"));
     out["title"] = json!(if title.trim().is_empty() { plain_title(&out) } else { title });
@@ -473,7 +499,7 @@ pub fn checked_read(read: &Value, scope: &[ReadScope]) -> Result<Value, String> 
 }
 
 /// A name that says that its value is a secret. A name of a place where a secret is kept is none.
-fn names_a_secret(key: &str) -> bool {
+pub(super) fn names_a_secret(key: &str) -> bool {
     let key: String = key.to_ascii_lowercase().chars().filter(char::is_ascii_alphanumeric).collect();
     let place = ["ref", "name", "uri", "url", "id", "type", "count", "enabled", "expiry", "expires", "version", "access", "source", "provider", "state", "rotation"];
     let secret = [
@@ -661,6 +687,12 @@ fn learned(v: &Value) -> Value {
 /// Reads the proposal. `None` when it is no such object.
 #[must_use]
 pub fn parse_next_reads(raw: &str, scope: &[ReadScope]) -> Option<NextReads> {
+    parse_next_reads_with_code(raw, scope, &[])
+}
+
+/// The same with the code repositories that may be read too.
+#[must_use]
+pub fn parse_next_reads_with_code(raw: &str, scope: &[ReadScope], repositories: &[CodeRepository]) -> Option<NextReads> {
     let v: Value = serde_json::from_str(extract_json_object_slice(raw.trim())?).ok()?;
     let mut next = NextReads {
         gaps: texts(&v, "gaps").into_iter().take(6).map(|g| g.chars().take(200).collect()).collect(),
@@ -677,7 +709,8 @@ pub fn parse_next_reads(raw: &str, scope: &[ReadScope]) -> Option<NextReads> {
         return Some(next);
     }
     for read in v["reads"].as_array()?.iter().take(MAX_READS) {
-        match checked_read(read, scope) {
+        let checked = if is_code_read(read) { checked_code_read(read, repositories) } else { checked_read(read, scope) };
+        match checked {
             Ok(read) => next.reads.push(read),
             Err(why) => next.refused.push((row_line(read).chars().take(400).collect(), why)),
         }
@@ -763,10 +796,13 @@ Each read has "kind", "title" (what it looks at, at most 10 words, in the answer
 - backends: which servers behind an Application Gateway, a load balancer or an Azure Front Door profile fail their probe, since when, why, and what the probe expects. "target", optional "hours" (3 without it). Take it first for 502 and 503 of a gateway, for servers that get no traffic, and for every question about a backend.
 - releases: every version of a container app, web app or function app that went live, who released it and whether it worked, beside the time when its server errors (5xx) began, and the changes of its settings. "target", optional "hours" (24 without it, up to 168). Take it for every question since when or why an application fails, and whether a deployment caused it.
 - before_after: the usual metrics of one resource with equally long spans before and after one moment, already compared, with the share of failed requests and the cost of whole days. "target", "at" (the moment as a full time with its zone, such as 2026-12-28T10:00:00+09:00), optional "hours" on each side (6 without it, up to 168) and "metrics". Take it for every question whether a change, a release or a scaling helped or did harm. When the moment is not known, read releases or activity first.
+- inside: what only the system inside one running virtual machine knows: full disks, memory and CPU by process, failed services, open ports and the last errors. "target", and "service" for one service such as nginx. FDAI may not do it by itself: the first time it only puts a card with the exact commands under the answer, and the person runs them once with their own right. So ask it once, after metrics, logs and boot left the cause inside the machine open, or when the question is about the inside. Not for a machine that is off.
 - boot: why one virtual machine does not start or cannot be reached: its state, its agent, failed extensions, and the last lines that it wrote to its console while it started. "target".
-- service: what a managed service refuses or leaves undone. Cosmos DB: requests refused with 429 for each collection, and whether one partition or all of them are full. Service Bus: failed (dead-letter) and waiting messages of each queue and subscription and since when they grow. Event Hubs: what came in beside what was read. API Management: failed requests by API, and whether the backend, the gateway or a policy is the cause. Function app: runs, failures and errors of each function. Web app or function app with slots: the settings that differ between production and each slot, by name. Storage account or key vault: why access is refused (403): firewall, missing data role, keys that are off, a wrong or expired key or SAS token, with the identity and address of each refused caller when logs are kept. "target", optional "hours" (24 without it, up to 168). Take it first for every question about one of these.
+- service: what a managed service refuses, leaves undone or is slow at. Redis cache (Azure Cache for Redis, Azure Managed Redis): whether a busy processor, a full memory, too many connections or nothing in the cache makes it slow, with the time of each. VPN gateway, ExpressRoute gateway, a connection of one, or an ExpressRoute circuit: whether each tunnel and each path stands, when it broke, and why its negotiation fails (shared key, encryption, address ranges, no answer). Cosmos DB: requests refused with 429 for each collection, and whether one partition or all of them are full. Service Bus: failed (dead-letter) and waiting messages of each queue and subscription and since when they grow. Event Hubs: what came in beside what was read. API Management: failed requests by API, and whether the backend, the gateway or a policy is the cause. Function app: runs, failures and errors of each function. Web app or function app with slots: the settings that differ between production and each slot, by name. Storage account or key vault: why access is refused (403): firewall, missing data role, keys that are off, a wrong or expired key or SAS token, with the identity and address of each refused caller when logs are kept. "target", optional "hours" (24 without it, up to 168). Take it first for every question about one of these.
 - calls: which part of an application calls which other part, as Application Insights recorded it: how often, how many calls failed and since when, and how long 95 % of them took, each beside the same span before. It names the deepest calls with trouble, where nothing further behind is failing or slow: the cause is usually there, and the parts above only pass it on. "target": an Application Insights resource, or an application whose telemetry is then looked up. Optional "hours" (3 without it, up to 168). Take it first for which service is slow or fails, where a request loses its time, and what depends on what. It is drawn for the reader, so no diagram of it is needed.
+- request: one request step by step through all parts of an application, as Application Insights recorded it: when each step began, how long it took, how much of that was its own, where it failed first and what was written there. "target" as for calls. "operation": the operation id when the question or a result holds one. Without it "pick":"slowest" (the usual) or "pick":"failed" takes one of the span, and "name" (a part of the name or address, such as /checkout) limits which. Optional "hours" (24 without it). Take calls first for a whole application, and this for one request or for where a typical slow request loses its time. It is drawn for the reader.
 - slow_queries: the queries that cost one database the most time, with their number, mean and longest time and what they waited for, beside the load of the server in the same span, and the advice of Azure for indexes. Azure Database for PostgreSQL flexible server and Azure SQL Database. Values inside a query are hidden. "target" (the server, or the database for Azure SQL), optional "hours" (24 without it, up to 168). When nothing is recorded it says which setting is off. Take it first for a slow, busy or locked database.
+- kusto: one KQL query in an Azure Data Explorer cluster, which teams use for their own telemetry and business events. "target": the cluster, "database", "query". Without "query" it lists the databases and their tables with rows and size. Put the period into the query itself, such as where Timestamp > ago(1h). Only for a cluster of Data Explorer: Log Analytics is a query.
 - prometheus: one PromQL query in an Azure Monitor workspace, which keeps the managed Prometheus metrics of AKS. "target": the workspace or an AKS cluster whose metrics it keeps, "query", optional "hours" (24 without it). One query names one metric, and the upper and lower case of names does not matter. Let it sum and rank, such as topk(10, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total[5m]))). Without "query" it lists the names of the metrics, with "contains" only those with this part. Use it for the use of nodes and pods over time, and for the own metrics of applications that only Prometheus collects.
 - networks: optional "names" (networks or resource groups). Without names: all virtual networks with address spaces and free space, every peering with its state, and all overlaps of address spaces, already compared. Always with the way out of the networks: the firewall or appliance that their traffic passes, and whether it runs now. With names: only these networks, with every subnet, its range, NSG, delegation, and the address ranges that are still free. Use it with names for every plan that needs a subnet.
 
@@ -1023,6 +1059,9 @@ mod tests {
         assert!(ask(json!({"kind": "prometheus", "target": "web", "query": "sum(rate(x[5m]))\nby (pod)"})).is_ok());
         assert!(ask(json!({"kind": "prometheus", "target": "web", "contains": "a&b"})).is_err());
         assert!(ask(json!({"kind": "boot", "target": "a/b"})).is_err());
+        let inside = ask(json!({"kind": "inside", "target": "web", "service": "nginx", "agreed": ["web"]})).unwrap();
+        assert!(inside["service"] == "nginx" && inside["agreed"].is_null(), "a model cannot agree");
+        assert!(ask(json!({"kind": "inside", "target": "web", "service": "a; reboot"})).is_err());
     }
 
     #[test]
@@ -1169,6 +1208,14 @@ mod tests {
         let enough = raw.replacen('{', "{\"enough\":true,", 1);
         let next = parse_next_reads(&enough, &scope(&[])).unwrap();
         assert_eq!((next.reads.len(), next.refused.len(), next.gaps.len()), (0, 0, 1));
+    }
+
+    #[test]
+    fn one_request_is_found_by_its_id_or_by_what_is_wanted() {
+        let ask = |more: Value| { let mut read = json!({"kind": "request", "title": "t", "target": "appi-shop"}); read.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); checked_read(&read, &scope(&[])) };
+        assert_eq!(ask(json!({"pick": "failed"})).unwrap()["pick"], "failed");
+        assert_eq!(ask(json!({"pick": "best", "operation": "|4bf9-2f35.1_2"})).unwrap()["pick"], "slowest");
+        assert!(ask(json!({"operation": "x' or 1==1"})).is_err() && ask(json!({"name": "a'b"})).is_err());
     }
 
     #[test]

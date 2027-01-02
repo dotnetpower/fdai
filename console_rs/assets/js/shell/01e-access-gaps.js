@@ -45,7 +45,7 @@
     }
 
     const badgeOf = (r) => (r.change === "revoke"
-      ? { text: { extra: t("설계에 없음", "Not in the design"), wide: t("범위가 넓음", "Scope too wide"), narrow: t("필요 이상", "More than needed"), console: t("콘솔에서 줌", "Given here"), optional: t("선택", "Optional"), over: t("기간 끝남", "Time is over") }[r.reason] || t("회수 가능", "Can be taken back"), tone: ["console", "optional"].includes(r.reason) ? "neutral" : "sre" }
+      ? { text: { extra: t("설계에 없음", "Not in the design"), wide: t("범위가 넓음", "Scope too wide"), narrow: t("필요 이상", "More than needed"), console: t("콘솔에서 줌", "Given here"), optional: t("선택", "Optional"), over: t("기간 끝남", "Time is over"), unused: t("90일 미사용", "Unused for 90 days") }[r.reason] || t("회수 가능", "Can be taken back"), tone: ["console", "optional", "unused"].includes(r.reason) ? "neutral" : "sre" }
       : r.reason === "taken" ? { text: t("회수함", "Taken back"), tone: "neutral" } : { text: t("권한 없음", "Missing"), tone: "sre" });
     const isGroup = (r) => String(r.scope || "").startsWith("/groups/");
     const roleText = (r) => (isGroup(r) ? t("읽기 그룹의 구성원", "Member of the reader group") : r.role);

@@ -423,6 +423,11 @@ pub(super) fn sanitize_live_stream_delta(raw: &str) -> String {
         .replace('—', "-")
 }
 
+/// The same for records that are made outside the chat.
+pub(crate) fn redact_for_records(raw: &str) -> String {
+    redact_sensitive_text(raw)
+}
+
 pub(super) fn redact_sensitive_text(raw: &str) -> String {
     if raw.contains("PRIVATE KEY-----") {
         let mut scrubbed = String::with_capacity(raw.len());
@@ -1127,6 +1132,8 @@ pub(super) fn parse_stream_request(val: &Value) -> ParsedStreamRequest {
         screen_text: super::screen_text::parse_screen_text(val),
         viewer: PrivateDataViewer::default(),
         plan_again: None,
+        agreed_inside: super::inside_machines::agreed(val),
+        agreed_calls: val["agreed_calls"].as_array().into_iter().flatten().take(4).cloned().collect(),
     }
 }
 

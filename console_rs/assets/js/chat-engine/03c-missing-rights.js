@@ -13,6 +13,14 @@
     return lent && lent.question === question && Date.now() - lent.at < LENT_FOR_MS ? lent.token : "";
   }
 
+  /* The machines in which the person lets the shown commands run. It counts for one question, like the sign-in. */
+  let insideYes = null;
+  function takeAgreedInside(question) {
+    const yes = insideYes;
+    insideYes = null;
+    return yes && yes.question === question && Date.now() - yes.at < LENT_FOR_MS ? yes.machines : null;
+  }
+
   function buildMissingRightsCard(insight, opts) {
     const o = opts || {};
     const needs = Array.isArray(insight?.access_needs) ? insight.access_needs : [];
@@ -34,8 +42,14 @@
       b.addEventListener("click", onClick);
       return b;
     };
+    const withInside = (b) => { if (needs.some((need) => need.inside)) b.dataset.inside = "1"; return b; };
     const canAsk = typeof o.onQuickAsk === "function" && !!o.question;
-    const askAgain = (b) => { b.disabled = true; o.onQuickAsk(o.question); };
+    const inside = needs.filter((need) => need.inside);
+    const askAgain = (b) => {
+      if (b.dataset.inside) insideYes = { machines: inside.map((need) => ({ target: need.inside.target, service: need.inside.service || "" })), question: o.question, at: Date.now() };
+      b.disabled = true;
+      o.onQuickAsk(o.question);
+    };
 
     // Opens the Microsoft sign-in. Its answer comes over a channel whose name only these two windows know.
     function lend(ev) {
@@ -104,8 +118,9 @@
       return el("li", { className: "ed-right" }, [
         el("div", { className: "ed-right-words", "data-i18n-skip": "" }, [
           el("strong", {}, pick(need.effect)),
-          el("span", {}, `${need.role} · ${pick(need.place)} · ${who}`),
-        ]),
+          el("span", {}, need.inside ? pick(need.place) : `${need.role} · ${pick(need.place)} · ${who}`),
+          need.inside ? el("details", { className: "ed-right-commands" }, [el("summary", {}, tUi("실행할 명령 보기", "Show the commands")), el("pre", { "data-raw": "", tabindex: "0" }, String(need.inside.commands || ""))]) : null,
+        ].filter(Boolean)),
         action,
       ].filter(Boolean));
     });
@@ -114,12 +129,17 @@
     const once = canAsk && window.BroadcastChannel && !insight.person_lacks && needs.some((need) => need.lendable);
     // FDAI never gets a role that could also change what it only wants to read.
     const onlyLent = needs.every((need) => need.only_lent);
+    // On a computer FDAI reads with the sign-in of the person anyway, so only the yes is missing.
+    const onlyInside = inside.length > 0 && inside.length === needs.length;
+    const justYes = canAsk && !once && inside.some((need) => need.is_person);
     const onlyEntra = needs.every((need) => need.entra);
     // An approved change runs with an identity of its own. A right for it does not replace the approval.
     const onlyChange = needs.every((need) => need.for_change);
-    if (onlyLent && !once && !insight.lent_by_other && !insight.person_lacks) return null;
+    if (onlyLent && !once && !justYes && !insight.lent_by_other && !insight.person_lacks) return null;
     const note = insight.lent_by_other
       ? tUi("고른 Azure 계정이 이 콘솔에 로그인한 계정과 달라 쓰지 않았습니다. 같은 계정으로 다시 시도하세요.", "The Azure account is not the one that is signed in to this Console, so it was not used. Try again with the same account.")
+      : onlyInside && !insight.person_lacks
+        ? tUi("아래 명령은 읽기만 하고 VM을 바꾸지 않습니다. 본인 권한으로 이번 한 번만 실행하며, 누가 실행했는지 기록에 남습니다. 1분쯤 걸립니다.", "These commands only read and do not change the VM. They run once with your own rights, and the record says who ran them. It takes about a minute.")
       : onlyLent
         ? insight.person_lacks
           ? tUi("본인 계정에도 이 권한이 없어, FDAI가 읽은 내용만으로 답했습니다.", "Your own account does not have this right either, so the answer uses only what FDAI could read.")
@@ -134,10 +154,10 @@
           ? tUi("지금 한 번만 본인 권한으로 읽거나, FDAI에 역할을 계속 줄 수 있습니다. 본인 권한은 이 질문에만 쓰고 저장하지 않습니다.", "Read it once with your own rights, or give FDAI the role for good. Your rights are used for this question only and are not stored.")
           : tUi("역할을 주면 다음부터 읽습니다. 적용에 몇 분 걸립니다.", "With the role FDAI can read it from then on. It takes some minutes to apply.");
     const card = el("section", { className: "ed-proposal ed-rights", "data-missing-rights": "open", "aria-label": tUi("부족한 권한", "Missing rights") }, [
-      el("div", { className: "ed-proposal-head" }, [el("span", { className: "ed-proposal-title" }, onlyLent ? tUi("본인 권한으로 더 읽을 수 있습니다", "More can be read with your own rights") : onlyChange ? tUi("변경을 실행할 권한이 없습니다", "The right to carry out this change is missing") : tUi("권한이 없어 읽지 못한 것이 있습니다", "Some things could not be read without a role"))]),
+      el("div", { className: "ed-proposal-head" }, [el("span", { className: "ed-proposal-title" }, onlyInside ? tUi("VM 안쪽을 확인할까요?", "Look inside the VM?") : onlyLent ? tUi("본인 권한으로 더 읽을 수 있습니다", "More can be read with your own rights") : onlyChange ? tUi("변경을 실행할 권한이 없습니다", "The right to carry out this change is missing") : tUi("권한이 없어 읽지 못한 것이 있습니다", "Some things could not be read without a role"))]),
       el("p", { className: "ed-proposal-note" }, note),
       el("ul", { className: "ed-right-list" }, rows),
-      el("div", { className: "ed-proposal-foot" }, [status, el("div", { className: "ed-proposal-actions" }, [again, once ? button(tUi("이번 한 번만 내 권한으로 읽기", "Read once with my rights"), lend, true) : null].filter(Boolean))]),
+      el("div", { className: "ed-proposal-foot" }, [status, el("div", { className: "ed-proposal-actions" }, [again, once ? withInside(button(onlyInside ? tUi("이번 한 번 실행", "Run them this once") : tUi("이번 한 번만 내 권한으로 읽기", "Read once with my rights"), lend, true)) : justYes ? withInside(button(tUi("이번 한 번 실행", "Run them this once"), (ev) => askAgain(ev.currentTarget), true)) : null].filter(Boolean))]),
     ]);
     if (window.BroadcastChannel && again) {
       // The setup window tells when a role was given.

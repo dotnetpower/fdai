@@ -13,6 +13,7 @@ pub(super) const SOURCE: &str = "own_identity";
 
 /// Places that are named for one role of one identity.
 const LISTED_PLACES: usize = 8;
+const LISTED_SUBSCRIPTIONS: usize = 60;
 const RULE: &str = "This comparison decides what FDAI needs. A permission that is not listed as more than needed belongs to the design, also when it reads a whole subscription or management group, because FDAI watches that scope. Never call it too wide, and never advise to take it away or to narrow it. Key Vault Secrets Officer can read a secret as well.";
 
 pub(super) async fn record(state: &AppState, english: bool) -> LookupResult {
@@ -50,9 +51,26 @@ fn compose(read: Option<&Value>, english: bool) -> LookupResult {
         "The same lists are in the FDAI Console, not in the Azure portal: screen \"사용자 · 권한\", tab \"배포 계정\". There an Owner gives or takes back a permission with their own Azure sign-in. Say that place."
     }));
 
+    let subscriptions = rows(read, "subscriptions");
+    if !subscriptions.is_empty() {
+        result.lines.push(format!("== What FDAI can do in each subscription: {}. \"part\" is only some resource groups, or a permission of the design is missing.", subscriptions.len()));
+        for s in subscriptions.iter().take(LISTED_SUBSCRIPTIONS) {
+            let can = |key: &str| s[key]["state"].as_str().unwrap_or("not known");
+            let name = s["name"].as_str().filter(|n| !n.is_empty()).or_else(|| s["id"].as_str()).unwrap_or_default();
+            result.lines.push(format!("- {name}: read resources {}, logs {}, cost {}, carry out approved changes {}", can("read"), can("logs"), can("cost"), can("change")));
+            result.identifier(name);
+        }
+        if subscriptions.len() > LISTED_SUBSCRIPTIONS {
+            result.lines.push(format!("- and {} more subscriptions, on the same screen", subscriptions.len() - LISTED_SUBSCRIPTIONS));
+        }
+    }
+    if read["use_is_known"] == false {
+        result.lines.push(String::from("Whether a permission to change something is unused is not known everywhere, because the last 90 days of changes were not all read. Screen \"change history\" fills them."));
+    }
+
     let missing: Vec<&Value> = rows(read, "missing").iter().chain(rows(read, "by_hand")).filter(|r| r["reason"] != "taken").collect();
     if read["measured"] == true {
-        let extra: Vec<&Value> = rows(read, "removable").iter().filter(|r| matches!(r["reason"].as_str(), Some("extra" | "wide" | "narrow"))).collect();
+        let extra: Vec<&Value> = rows(read, "removable").iter().filter(|r| matches!(r["reason"].as_str(), Some("extra" | "wide" | "narrow" | "unused"))).collect();
         result.lines.push(format!("== More than needed: {}", extra.len()));
         for r in &extra {
             let wait = if r["blocked"] == true { " Not yet: the narrower permissions have to be given first." } else { "" };

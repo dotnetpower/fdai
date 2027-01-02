@@ -66,8 +66,8 @@ async function open(browser, { lang = "ko", theme = "light", width = 1000, insig
   const page = await context.newPage();
   await page.goto(HOME);
   await page.evaluate((question) => { window.ask(question); }, QUESTION);
-  await page.waitForSelector("[data-missing-rights]");
-  const card = page.locator("[data-missing-rights]").last();
+  await page.waitForSelector("[data-missing-rights], [data-outside-consent]");
+  const card = page.locator("[data-missing-rights], [data-outside-consent]").last();
   const shot = async (name) => { if (PICTURES) await page.screenshot({ path: path.join(PICTURES, `${name}.png`), fullPage: true }); };
   return { context, page, card, asked, errors, shot };
 }
@@ -154,6 +154,47 @@ const SCENARIOS = {
       await on.card.getByRole("button").click();
       await on.card.getByText(lang === "ko" ? "전역 관리자나" : "Global Administrator", { exact: false }).waitFor();
       assert.equal(await on.page.evaluate(() => window.copied), entra.command);
+      assert.ok(await on.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing is cut off");
+      assert.deepEqual(on.errors, []);
+    }
+  },
+  async "commands inside a machine are shown first and run once, with the own rights or with a yes on a computer"(browser) {
+    const target = "/subscriptions/s/resourceGroups/rg-shop/providers/Microsoft.Compute/virtualMachines/vm-1";
+    const one = (is_person) => need({ key: null, role: "Virtual Machine Contributor", only_lent: true, is_person, lendable: !is_person, inside: { target, service: "nginx", commands: "df -PT\nsystemctl --failed" },
+      effect: { ko: "VM 안에서 디스크, 메모리, 서비스, 최근 오류를 읽는 명령을 한 번 실행합니다", en: "Runs read-only commands once inside the VM: disks, memory, services and the last errors" }, place: { ko: "VM vm-1", en: "VM vm-1" } });
+    for (const [lang, width, theme, local] of [["ko", 390, "dark", true], ["en", 1000, "light", false]]) {
+      const on = await open(browser, { lang, width, theme, insights: [{ access_needs: [one(local)] }, { access_needs: [], read_as_person: local ? 0 : 1 }] });
+      await on.card.locator("summary").click();
+      await on.card.getByText("systemctl --failed").waitFor();
+      await on.shot(`inside-${lang}`);
+      if (lang === "en") assert.doesNotMatch(await on.card.textContent(), /[가-힣]/);
+      assert.equal(await on.card.getByRole("button").count(), 1, "nothing here gives the role for good");
+      const popup = local ? null : on.context.waitForEvent("page");
+      await on.card.getByRole("button").click();
+      await popup;
+      for (let i = 0; i < 50 && on.asked.length < 2; i += 1) await on.page.waitForTimeout(100);
+      assert.equal(on.asked[1].lent, local ? "" : "LENT-TOKEN");
+      assert.deepEqual(JSON.parse(on.asked[1].body).agreed_inside, [{ target, service: "nginx" }]);
+      await on.page.evaluate((question) => window.ask(question), QUESTION);
+      assert.equal(JSON.parse(on.asked[2].body).agreed_inside, undefined, "a yes counts once");
+      assert.ok(await on.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing is cut off");
+      assert.deepEqual(on.errors, []);
+    }
+  },
+  async "an outside tool that needs a yes shows what it would send and sends exactly that once"(browser) {
+    const ask = { tool: "1:search_issues", arguments: { query: "timeout" }, title: "", server: "Code", sent: "query: timeout" };
+    for (const [lang, width, theme] of [["ko", 390, "dark"], ["en", 1000, "light"]]) {
+      const on = await open(browser, { lang, width, theme, insights: [{ access_needs: [], outside_asks: [ask] }, { access_needs: [], outside_asks: [] }] });
+      await on.shot(`outside-${lang}`);
+      assert.match(await on.card.textContent(), lang === "ko" ? /외부 도구에 물어볼까요[\s\S]*search_issuesCode · query: timeout/ : /Ask an outside tool/);
+      if (lang === "en") assert.doesNotMatch(await on.card.textContent(), /[가-힣]/);
+      await on.card.getByRole("button").click();
+      await on.page.waitForTimeout(500);
+      assert.equal(on.asked.length, 2);
+      assert.equal(JSON.parse(on.asked[0].body).agreed_calls, undefined);
+      assert.deepEqual(JSON.parse(on.asked[1].body).agreed_calls, [{ tool: ask.tool, arguments: ask.arguments, title: "" }]);
+      await on.page.evaluate((question) => window.ask(question), QUESTION);
+      assert.equal(JSON.parse(on.asked[2].body).agreed_calls, undefined, "a yes counts once");
       assert.ok(await on.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing is cut off");
       assert.deepEqual(on.errors, []);
     }

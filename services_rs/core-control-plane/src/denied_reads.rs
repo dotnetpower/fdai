@@ -15,6 +15,8 @@ pub(crate) const PERSON_HEADER: &str = "x-fdai-azure-once";
 pub(crate) const INSIDE_A_CLUSTER: &str = "Azure Kubernetes Service RBAC Reader";
 /// Reads the metrics in an Azure Monitor workspace, which the general reader roles do not cover.
 pub(crate) const OF_METRICS: &str = "Monitoring Data Reader";
+/// Reads the data of every database of an Azure Data Explorer cluster. It is a role of the cluster and not of Azure.
+pub(crate) const OF_DATA_EXPLORER: &str = "AllDatabasesViewer";
 /// The narrowest built-in roles for some answers of Azure: the verdict of Network Watcher, the health of the servers
 /// behind a gateway, the record of a start, and which settings differ between two slots. They can change things too, so FDAI never gets them: only a person
 /// lends their own right for one question.
@@ -35,16 +37,18 @@ pub(crate) struct Denied {
     pub role: &'static str,
     pub scope: String,
     pub action: String,
+    /// What the person has to agree to first, for commands inside a machine.
+    pub detail: Value,
 }
 
 impl Denied {
     /// The sign-in of a person is for Azure Resource Manager. A cluster and the log service want another one.
     pub(crate) fn lendable(&self) -> bool {
-        ![INSIDE_A_CLUSTER, OF_METRICS].contains(&self.role) && !self.scope.starts_with(WORKSPACE)
+        ![INSIDE_A_CLUSTER, OF_METRICS, OF_DATA_EXPLORER].contains(&self.role) && !self.scope.starts_with(WORKSPACE)
     }
 
     pub(crate) fn to_json(&self) -> Value {
-        json!({"principal": self.principal, "is_person": self.is_person, "role": self.role, "scope": self.scope, "action": self.action, "lendable": self.lendable(), "only_lent": ONLY_LENT.contains(&self.role)})
+        json!({"principal": self.principal, "is_person": self.is_person, "role": self.role, "scope": self.scope, "action": self.action, "lendable": self.lendable(), "only_lent": ONLY_LENT.contains(&self.role), "detail": self.detail})
     }
 }
 
@@ -127,6 +131,9 @@ fn role_for(action: &str) -> Option<&'static str> {
     if of("microsoft.compute/virtualmachines/") && action.ends_with("/retrievebootdiagnosticsdata/action") {
         return Some(OF_MACHINES);
     }
+    if action.eq_ignore_ascii_case(fdai_domain_core::conversation_grounding::vm_inside::ACTION) {
+        return Some(OF_MACHINES);
+    }
     if of("microsoft.web/sites/") && action.ends_with("/slotsdiffs/action") {
         return Some(OF_SITES);
     }
@@ -201,19 +208,32 @@ pub(crate) fn note(status: u16, url: &str, body: &[u8], token: &str) {
     let Some(scope) = quoted(&text, "over scope ").filter(|scope| scope.starts_with('/')).map(String::from).or_else(|| place_of(url)) else {
         return;
     };
-    add(Denied { principal, is_person, role, scope: place_for(role, &scope), action: action.to_string() });
+    add(Denied { principal, is_person, role, scope: place_for(role, &scope), action: action.to_string(), detail: Value::Null });
 }
 
 /// Azure refused the metrics in a workspace. Its answer does not say what is missing.
 pub(crate) fn note_metrics_of(store: &str, token: &str) {
     let (principal, is_person) = account_of(token);
-    add(Denied { principal, is_person, role: OF_METRICS, scope: store.to_string(), action: String::from("Microsoft.Monitor/accounts/data/metrics/read") });
+    add(Denied { principal, is_person, role: OF_METRICS, scope: store.to_string(), action: String::from("Microsoft.Monitor/accounts/data/metrics/read"), detail: Value::Null });
+}
+
+/// Data Explorer refused. Its own roles decide there, and not those of Azure.
+pub(crate) fn note_data_explorer(cluster: &str, token: &str) {
+    let (principal, is_person) = account_of(token);
+    add(Denied { principal, is_person, role: OF_DATA_EXPLORER, scope: cluster.to_string(), action: String::new(), detail: Value::Null });
+}
+
+/// Nothing was refused: commands inside a machine wait for the person, who runs them with their own right.
+pub(crate) fn note_inside_a_machine(machine: &str, token: &str, detail: Value) {
+    let (principal, is_person) = account_of(token);
+    let action = String::from(fdai_domain_core::conversation_grounding::vm_inside::ACTION);
+    add(Denied { principal, is_person, role: OF_MACHINES, scope: machine.to_string(), action, detail });
 }
 
 /// The cluster itself refused, which only says what is missing and not where.
 pub(crate) fn note_inside_a_cluster(cluster: &str, token: &str) {
     let (principal, is_person) = account_of(token);
-    add(Denied { principal, is_person, role: INSIDE_A_CLUSTER, scope: cluster.to_string(), action: String::new() });
+    add(Denied { principal, is_person, role: INSIDE_A_CLUSTER, scope: cluster.to_string(), action: String::new(), detail: Value::Null });
 }
 
 #[cfg(test)]

@@ -711,6 +711,8 @@
       appendConnectionPath(bodyWrap, payload, t);
     } else if (surface.kind === "call_map") {
       appendCallMap(bodyWrap, payload, t);
+    } else if (surface.kind === "request_flow") {
+      appendRequestFlow(bodyWrap, payload, t);
     } else if (surface.kind === "cause_candidates") {
       appendCauses(bodyWrap, payload, t);
     } else if (surface.kind === "lesson") {
@@ -911,6 +913,35 @@
       el("span", { className: "ed-way-word" }, words[c.is] || words.fine),
     ]));
     bodyWrap.append(frame, el("ul", { className: "ed-calls" }, rows));
+  }
+
+  /** The steps of one request below each other, each with its place on the time line. The dark part is its own time. */
+  function appendRequestFlow(bodyWrap, payload, t) {
+    const steps = Array.isArray(payload.steps) ? payload.steps : [];
+    const whole = Number(payload.whole) || 1;
+    const took = (ms) => (ms >= 1000 ? t(`${(ms / 1000).toFixed(1)}초`, `${(ms / 1000).toFixed(1)} s`) : `${ms < 10 ? ms : Math.round(ms)} ms`);
+    const share = (ms) => Math.max(0, Math.min(100, (ms / whole) * 100));
+    const row = (step) => {
+      const word = step.first_failed ? t("처음 실패", "Failed first") : step.failed ? t("실패", "Failed") : step.slowest ? t("가장 오래 걸림", "Took longest") : "";
+      const left = Math.min(99, share(step.start));
+      const bar = el("span", { className: "ed-trip-bar", style: `left:${left}%;width:${Math.max(0.6, Math.min(100 - left, share(step.ms)))}%` }, [el("span", { style: `width:${step.ms > 0 ? Math.min(100, (step.own / step.ms) * 100) : 100}%` })]);
+      const own = step.own < step.ms ? t(` (자체 ${took(step.own)})`, ` (own ${took(step.own)})`) : "";
+      return el("li", { className: `ed-trip-step${step.failed ? " is-failing" : step.slowest ? " is-slow" : ""}`, style: `--depth:${step.depth}` }, [
+        el("span", { className: "ed-trip-what", "data-i18n-skip": "" }, [el("strong", {}, step.part || "?"), ` ${step.what}`, step.failed && step.code ? ` · ${step.code}` : ""]),
+        el("span", { className: "ed-way-word" }, word),
+        el("span", { className: "ed-trip-track", "aria-hidden": "true" }, [bar]),
+        el("span", { className: "ed-trip-took" }, `${took(step.ms)}${own}`),
+      ]);
+    };
+    const list = el("ol", { className: "ed-trip", tabindex: "-1" }, steps.map(row));
+    bodyWrap.append(list);
+    // A long request opens with its start and with every step that matters.
+    const rest = steps.length > 14 ? [...list.children].filter((node, i) => i >= 10 && !steps[i].failed && !steps[i].slowest) : [];
+    if (!rest.length) return;
+    rest.forEach((node) => { node.hidden = true; });
+    const more = el("button", { type: "button", className: "ed-agui-tool-btn ed-agui-more-btn" }, t(`${rest.length}단계 더 보기`, `Show ${rest.length} more steps`));
+    more.addEventListener("click", () => { rest.forEach((node) => { node.hidden = false; }); more.remove(); list.focus(); });
+    bodyWrap.append(more);
   }
 
   /** Each weighed cause with its verdict in words and with a sign, and the reason below it. */

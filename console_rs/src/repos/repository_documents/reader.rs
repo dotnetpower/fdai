@@ -142,7 +142,7 @@ pub struct Reading {
 }
 
 /// Escapes one part of an address. A slash is escaped too.
-fn escaped(text: &str) -> String {
+pub(super) fn escaped(text: &str) -> String {
     use std::fmt::Write as _;
     text.bytes().fold(String::new(), |mut out, b| {
         if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
@@ -154,15 +154,17 @@ fn escaped(text: &str) -> String {
     })
 }
 
-struct Reader<'a> {
-    place: &'a Place,
-    base: String,
-    token: Option<&'a str>,
+pub(super) struct Reader<'a> {
+    pub place: &'a Place,
+    pub base: String,
+    pub token: Option<&'a str>,
 }
 
-enum Stop {
+pub(super) enum Stop {
     Because(&'static str),
     TooLarge,
+    /// The service sends to another address. Only the download of an archive follows it, without the token.
+    Moved(String),
 }
 
 impl From<&'static str> for Stop {
@@ -172,12 +174,21 @@ impl From<&'static str> for Stop {
 }
 
 impl Reader<'_> {
-    async fn get(&self, path: &str, accept: &str, limit: usize) -> Result<Vec<u8>, Stop> {
+    pub(super) async fn get(&self, path: &str, accept: &str, limit: usize) -> Result<Vec<u8>, Stop> {
+        let found = self.get_at(&format!("{}{path}", self.base), self.token, accept, limit, REQUEST_TIME).await;
+        found.map_err(|stop| match stop {
+            Stop::Moved(_) if self.place.service == Service::AzureDevOps => "repository_no_access".into(),
+            Stop::Moved(_) => "repository_moved".into(),
+            stop => stop,
+        })
+    }
+
+    pub(super) async fn get_at(&self, address: &str, token: Option<&str>, accept: &str, limit: usize, time: Duration) -> Result<Vec<u8>, Stop> {
         let mut request = Request::builder()
-            .uri(format!("{}{path}", self.base))
+            .uri(address)
             .header("accept", accept)
             .header("user-agent", "fdai-console-documents/1.0");
-        if let Some(token) = self.token {
+        if let Some(token) = token {
             request = match self.place.service {
                 Service::GitHub => request.header("authorization", format!("Bearer {token}")),
                 Service::GitLab => request.header("private-token", token),
@@ -189,7 +200,7 @@ impl Reader<'_> {
         let request = request.body(Full::new(Bytes::new())).map_err(|_| "repository_token_invalid")?;
         let https = HttpsConnectorBuilder::new().with_webpki_roots().https_or_http().enable_http1().build();
         let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build(https);
-        let answer = tokio::time::timeout(REQUEST_TIME, client.request(request))
+        let answer = tokio::time::timeout(time, client.request(request))
             .await
             .map_err(|_| "repository_unreachable")?
             .map_err(|_| "repository_unreachable")?;
@@ -203,8 +214,8 @@ impl Reader<'_> {
                 return Err("repository_no_access".into())
             }
             status if status.is_redirection() => {
-                let signs_in = self.place.service == Service::AzureDevOps;
-                return Err(if signs_in { "repository_no_access" } else { "repository_moved" }.into());
+                let to = answer.headers().get("location").and_then(|to| to.to_str().ok()).unwrap_or_default();
+                return Err(Stop::Moved(to.to_string()));
             }
             StatusCode::NOT_FOUND | StatusCode::GONE => return Err("repository_not_found".into()),
             // GitHub: the repository is empty (409), or the branch does not exist (422).
@@ -212,22 +223,23 @@ impl Reader<'_> {
             StatusCode::UNPROCESSABLE_ENTITY => return Err("repository_branch_unknown".into()),
             _ => return Err("repository_unreachable".into()),
         }
-        let body = tokio::time::timeout(REQUEST_TIME, Limited::new(answer.into_body(), limit).collect())
+        let body = tokio::time::timeout(time, Limited::new(answer.into_body(), limit).collect())
             .await
             .map_err(|_| "repository_unreachable")?
             .map_err(|_| Stop::TooLarge)?;
         Ok(body.to_bytes().to_vec())
     }
 
-    async fn json(&self, path: &str) -> Result<Value, &'static str> {
+    pub(super) async fn json(&self, path: &str) -> Result<Value, &'static str> {
         match self.get(path, "application/json", MAX_LIST_BYTES).await {
             Ok(body) => serde_json::from_slice(&body).map_err(|_| "repository_answer_unreadable"),
             Err(Stop::Because(code)) => Err(code),
             Err(Stop::TooLarge) => Err("repository_too_large"),
+            Err(Stop::Moved(_)) => Err("repository_moved"),
         }
     }
 
-    fn root(&self) -> String {
+    pub(super) fn root(&self) -> String {
         let name = &self.place.repository;
         match self.place.service {
             Service::GitHub => format!("/repos/{name}"),
@@ -240,7 +252,7 @@ impl Reader<'_> {
     }
 
     /// The branch to read. The first request also shows whether the repository can be read at all.
-    async fn branch(&self) -> Result<String, &'static str> {
+    pub(super) async fn branch(&self) -> Result<String, &'static str> {
         let query = if self.place.service == Service::AzureDevOps { "?api-version=7.1" } else { "" };
         let about = self.json(&format!("{}{query}", self.root())).await?;
         if !self.place.branch.is_empty() {
@@ -253,12 +265,12 @@ impl Reader<'_> {
     }
 
     /// The repository itself was found before, so "not found" is about the branch here.
-    async fn commit(&self, branch: &str) -> Result<String, &'static str> {
+    pub(super) async fn commit(&self, branch: &str) -> Result<String, &'static str> {
         let found = self.commit_of(branch).await;
         found.map_err(|code| if code == "repository_not_found" { "repository_branch_unknown" } else { code })
     }
 
-    async fn commit_of(&self, branch: &str) -> Result<String, &'static str> {
+    pub(super) async fn commit_of(&self, branch: &str) -> Result<String, &'static str> {
         let (root, name) = (self.root(), escaped(branch));
         let found = match self.place.service {
             // This form answers with the number alone, not with the whole change.
@@ -267,7 +279,7 @@ impl Reader<'_> {
                 match self.get(&path, "application/vnd.github.sha", 1024).await {
                     Ok(body) => Value::String(String::from_utf8_lossy(&body).trim().to_string()),
                     Err(Stop::Because(code)) => return Err(code),
-                    Err(Stop::TooLarge) => return Err("repository_answer_unreadable"),
+                    Err(Stop::TooLarge | Stop::Moved(_)) => return Err("repository_answer_unreadable"),
                 }
             }
             Service::GitLab => self.json(&format!("{root}/repository/commits/{name}")).await?["id"].take(),
@@ -342,6 +354,7 @@ impl Reader<'_> {
             Ok(body) => Ok(String::from_utf8(body).ok().filter(|text| !text.contains('\0'))),
             Err(Stop::TooLarge) => Ok(None),
             Err(Stop::Because(code)) => Err(code),
+            Err(Stop::Moved(_)) => Err("repository_moved"),
         }
     }
 }

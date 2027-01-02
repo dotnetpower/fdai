@@ -132,6 +132,7 @@
         buildAgentHead(makeBadge(badgeTone, srcLabel, true), askedSlot),
         proseWrap,
         turn.session_insight ? buildMissingRightsCard(turn.session_insight, { question: turn.user_message, onQuickAsk: o.onQuickAsk }) : null,
+        turn.session_insight ? buildOutsideConsentCard(turn.session_insight, { question: turn.user_message, onQuickAsk: o.onQuickAsk }) : null,
         storedSurfaceDock,
         evidenceWrap,
         el("div", { className: "ed-record" }, [refs.el, storedInsightCard, traj.el]),
@@ -499,7 +500,8 @@
         const card = buildSessionInsightCard(payload);
         if (card) revealWithAnswer(insightSlot, card);
         const rights = buildMissingRightsCard(payload, { question: text, onQuickAsk: p.onQuickAsk });
-        if (rights) revealWithAnswer(rightsSlot, rights);
+        const consent = buildOutsideConsentCard(payload, { question: text, onQuickAsk: p.onQuickAsk });
+        if (rights || consent) revealWithAnswer(rightsSlot, rights && consent ? el("div", {}, [rights, consent]) : rights || consent);
         if (typeof p.onEvent === "function") p.onEvent("insight", payload);
       } else if (evName === "constitutional") {
         if (typeof p.onEvent === "function") p.onEvent("constitutional", payload);
@@ -558,6 +560,10 @@
         }
       }
       const lent = takeLentSignIn(text);
+      const agreed = takeAgreedCalls(text);
+      if (agreed) reqBody.agreed_calls = agreed;
+      const machines = takeAgreedInside(text);
+      if (machines) reqBody.agreed_inside = machines;
       const resp = await fetch("/api/v1/chat/stream", {
         method: "POST",
         headers: {

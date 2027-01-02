@@ -121,6 +121,7 @@
   const CHANGES = {
     added: () => t("연결 추가", "Connection added"), address: () => t("주소 변경", "Address changed"), token: () => t("토큰 변경", "Token changed"), name: () => t("이름 저장", "Name saved"),
     tool_on: (tool) => t(`${tool} 선택`, `${tool} picked`), tool_off: (tool) => t(`${tool} 선택 해제`, `${tool} removed`),
+    tool_ask: (tool) => t(`${tool}: 물어보고 사용`, `${tool}: ask first`), tool_at_once: (tool) => t(`${tool}: 바로 사용`, `${tool}: use at once`),
     turned_on: () => t("켬", "Turned on"), turned_off: () => t("끔", "Turned off"),
   };
 
@@ -375,6 +376,15 @@
       box.disabled = true;
       void pick(box.checked).then(() => byId(`slMcp-${c.id}`)?.querySelector(`[data-tool="${CSS.escape(x.name)}"] input`)?.focus({ preventScroll: true }));
     });
+    if (x.picked === "ready") {
+      const how = el("select", "cs-select", ...[[false, t("바로 사용", "Use at once")], [true, t("물어보고 사용", "Ask first")]].map(([ask, words]) => { const one = el("option", "", words); one.value = String(ask); return one; }));
+      Object.assign(how, { value: String(Boolean(x.ask)), disabled: !known.may_change, title: t("물어보고 사용: 질문한 사람이 보낼 내용을 보고 누를 때만 씁니다", "Ask first: used only after the person who asked has seen what is sent and agreed") });
+      how.setAttribute("aria-label", t(`${x.name} 사용 방법`, `How to use ${x.name}`));
+      how.setAttribute("data-action-risk", "write");
+      how.addEventListener("change", () => { how.disabled = true; void change(c.id, "/ask", { tool: x.name, ask: how.value === "true" }).then(() => byId(`slMcp-${c.id}`)?.querySelector(`[data-tool="${CSS.escape(x.name)}"] select`)?.focus({ preventScroll: true })); });
+      row.append(how);
+      row.classList.add("has-way");
+    }
     if (mark && x.picked !== "untested" && known.may_change) row.append(page().button({ label: t("선택에서 빼기", "Remove the choice"), onClick: () => pick(false) }));
     return row;
   }

@@ -112,7 +112,7 @@ fn deepest(calls: &[Call]) -> Vec<&Call> {
 
 impl Reader<'_> {
     /// The Application Insights of the target: itself, the one that its settings name, or the only one beside it.
-    async fn telemetry_of(&self, target: &str) -> Result<String, String> {
+    pub(super) async fn telemetry_of(&self, target: &str) -> Result<String, String> {
         const KIND: &str = "/microsoft.insights/components/";
         let ids = self.real_ids(&[target]).await;
         let own: Vec<&String> = ids.iter().filter(|id| id.to_ascii_lowercase().contains(KIND)).collect();

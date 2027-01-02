@@ -59,6 +59,14 @@ lists the state of the installation.
 
 ![What each role can do](images/settings-roles.en.webp)
 
+The **Deployment accounts** tab shows the Azure accounts of FDAI itself. **What FDAI can do in each subscription** says for
+each one whether reading resources, logs and cost works, and whether approved changes can be carried out. Select
+**Give** where a permission is missing.
+
+**More than needed** lists permissions that can go. Among them are permissions to change something that nobody used for 90
+days. FDAI finds them in the change history, so fill the last 90 days there first. Azure keeps no record of reads, so
+FDAI never calls a read permission unused.
+
 ## Receive alerts: Integrations
 
 ![State of the connections](images/settings-integrations.en.webp)
@@ -99,6 +107,9 @@ Only tools that the server marks as read only can be picked. When a picked tool 
 FDAI checks each connection that is on every 30 minutes. When a server cannot be reached three times in a row, no longer
 accepts the token, or changed a picked tool, Owners see it in the inbox behind the bell. The line leaves by itself when
 the connection works again.
+
+Each picked tool is either **Use at once** or **Ask first**. With **Ask first**, the chat shows the person what it would
+send and waits for a yes. A tool that is not picked is never used.
 
 Before you turn a connection on, know this:
 

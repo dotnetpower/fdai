@@ -5,7 +5,7 @@ use super::*;
 use fdai_http_runtime::mcp_client::Endpoint;
 
 fn server(slot: u8, name: &str, address: &str) -> ConnectedServer {
-    ConnectedServer { slot, name: name.into(), endpoint: Endpoint::parse(address, false).unwrap(), token: None, picked: vec![("search".into(), "h1".into())] }
+    ConnectedServer { slot, name: name.into(), endpoint: Endpoint::parse(address, false).unwrap(), token: None, picked: vec![("search".into(), "h1".into())], ask: Vec::new() }
 }
 
 fn both() -> Vec<ConnectedServer> {
@@ -65,6 +65,23 @@ fn a_choice_is_checked_again_before_it_leaves() {
     let asked = outside.checked(&choice, &tools);
     assert_eq!(asked.len(), 1);
     assert_eq!((asked[0].call.hash.as_str(), outside.title_of(&asked[0]).as_str()), ("h1", "Code: search (query: timeout)"));
+}
+
+#[test]
+fn a_tool_that_needs_a_yes_waits_for_the_person_and_shows_what_it_would_send() {
+    let mut servers = both();
+    servers[0].ask = vec!["search".into()];
+    let outside = Outside { servers, named: true, missing: None };
+    let tools: Vec<OutsideTool> = ["1:search", "2:search"].map(|id| OutsideTool { id: id.into(), input: json!({ "properties": { "query": { "type": "string" } } }), ..OutsideTool::default() }).into();
+    let calls: Vec<Value> = ["1:search", "2:search"].map(|id| json!({ "tool": id, "arguments": { "query": "timeout" }, "title": "" })).into();
+    let calls = json!({ "calls": calls });
+    let (now, waiting) = outside.apart(outside.checked(&calls, &tools));
+    assert_eq!((now.len(), now[0].slot, waiting.len(), waiting[0].slot), (1, 2, 1, 1));
+    let card = outside.request_for(&waiting[0]);
+    assert_eq!((card["tool"].as_str(), card["server"].as_str(), card["sent"].as_str()), (Some("1:search"), Some("Code"), Some("query: timeout")));
+    // What the page sends back is checked like a choice of the model, so it asks nothing that was not picked.
+    assert_eq!(outside.checked(&json!({ "calls": [card, { "tool": "1:delete", "arguments": {} }] }), &tools).len(), 1);
+    assert!(outside.waiting_record(&waiting).lines[0].contains("Nothing was sent"));
 }
 
 #[test]

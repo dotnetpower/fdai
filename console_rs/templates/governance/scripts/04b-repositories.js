@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
     /* ── 7b. Code repositories: GitHub, GitLab and Azure DevOps on one screen ──
-       An owner connects a repository. FDAI reads its Markdown documents and never changes it. */
+       An owner connects a repository. FDAI reads its Markdown documents, and its code when that is allowed, and never changes it. */
     const REPO_SCREENS = {
       github: { name: "GitHub", sources: "github_sources", example: "owner/repository" },
       gitlab: { name: "GitLab", sources: "gitlab_sources", example: "group/project" },
@@ -22,7 +22,7 @@
       }));
       const own = (made || []).filter((r) => r.service === serviceId).map((r) => ({
         id: String(r.id), name: String(r.repository), service: serviceId, own: true, branch: String(r.read_branch || r.branch || ""), folder: String(r.folder || ""), commit: String(r.commit_sha || ""),
-        state: r.failure ? "failed" : "", failure: String(r.failure || ""), withToken: r.with_token === true, files: Array.isArray(r.files) ? r.files : [], leftOut: Number(r.left_out || 0), readMs: Number(r.read_at_ms || 0), by: String(r.connected_by || ""),
+        state: r.failure ? "failed" : "", failure: String(r.failure || ""), withToken: r.with_token === true, withCode: r.with_code === true, files: Array.isArray(r.files) ? r.files : [], leftOut: Number(r.left_out || 0), readMs: Number(r.read_at_ms || 0), by: String(r.connected_by || ""),
       }));
       const items = [...own, ...listed];
       const count = Math.max(items.length, Number(src.source_count || 0));
@@ -53,11 +53,12 @@
       const s = REPO_SCREENS[r.service];
       const st = repoState(r);
       const said = mkEl("p", { className: "gk-said", role: "status" });
-      const act = (path, method, done) => async () => {
+      const act = (path, method, done, body) => async () => {
         said.textContent = "";
-        try { await repositoryRequest(path, method); await repositoriesChanged(); done(); } catch (err) { said.textContent = err.message; }
+        try { await repositoryRequest(path, method, body); await repositoriesChanged(); done(); } catch (err) { said.textContent = err.message; }
       };
       const tools = mkEl("div", { className: "fp-toolbar" });
+      const again = () => { const now = knowledgeRepositories().find((x) => x.id === r.id); if (now) openRepository(now, null); };
       const askEnd = () => {
         const yes = parts.button({ label: knowTx("연결 해제하고 문서 빼기", "Disconnect and remove the documents"), kind: "danger", onClick: act(`/${encodeURIComponent(r.id)}`, "DELETE", () => { parts.drawer.close(); window.fdaiToast?.(knowTx("연결을 해제했습니다", "Disconnected")); }) });
         said.textContent = knowTx(`이 저장소에서 가져온 문서 ${r.files.length}건이 AI 채팅의 근거에서 빠집니다. 저장소는 그대로입니다.`, `${r.files.length} documents of this repository are no longer used by the AI chat. The repository itself stays as it is.`);
@@ -67,7 +68,8 @@
       function showTools() {
         said.textContent = "";
         tools.replaceChildren(
-          parts.button({ label: knowTx("지금 다시 읽기", "Read again now"), onClick: act(`/${encodeURIComponent(r.id)}/read`, "POST", () => { const now = knowledgeRepositories().find((x) => x.id === r.id); if (now) openRepository(now, null); }) }),
+          parts.button({ label: knowTx("지금 다시 읽기", "Read again now"), onClick: act(`/${encodeURIComponent(r.id)}/read`, "POST", again) }),
+          parts.button({ label: r.withCode ? knowTx("코드 읽기 끄기", "Stop reading the code") : knowTx("코드 읽기 켜기", "Let the chat read the code"), onClick: act(`/${encodeURIComponent(r.id)}/code`, "POST", () => { again(); window.fdaiToast?.(r.withCode ? knowTx("코드 읽기를 껐습니다.", "The chat no longer reads the code.") : knowTx("AI 채팅이 이 저장소의 코드를 읽을 수 있습니다.", "The AI chat can read the code of this repository.")); }, { allowed: !r.withCode }) }),
           parts.button({ label: knowTx("연결 해제", "Disconnect"), onClick: askEnd }));
       }
       const box = mkEl("div");
@@ -76,10 +78,10 @@
         id: r.id, title: r.name, badge: st, meta: s.name,
         summary: r.failure ? repoProblem(r.failure) : st.bad
           ? knowTx(`${s.name}에서 이 저장소를 불러오지 못했습니다. 새 문서와 변경이 반영되지 않습니다.`, `${s.name} did not let FDAI read this repository. New documents and changes are missing.`)
-          : knowTx(`${s.name}에서 읽기 전용으로 연결한 저장소입니다. 문서를 근거로만 쓰고 바꾸지 않습니다.`, `A repository connected from ${s.name}, read only. Its documents are used as evidence and never changed.`),
+          : knowTx(`${s.name}에서 읽기 전용으로 연결한 저장소입니다. ${r.withCode ? "문서와 코드" : "문서"}를 읽기만 하고 바꾸지 않습니다.`, `A repository connected from ${s.name}, read only. Its documents${r.withCode ? " and code are" : " are"} only read and never changed.`),
         facts: [
           [knowTx("브랜치", "Branch"), r.branch],
-          ...(r.own ? [[knowTx("폴더", "Folder"), r.folder || knowTx("전체", "All")], [knowTx("가져온 문서", "Documents read"), knowUnit(r.files.length)]] : []),
+          ...(r.own ? [[knowTx("폴더", "Folder"), r.folder || knowTx("전체", "All")], [knowTx("가져온 문서", "Documents read"), knowUnit(r.files.length)], [knowTx("코드 읽기", "Reading the code"), r.withCode ? knowTx("켜짐. 장애 원인을 물으면 관련 코드와 변경을 찾습니다", "On. Questions about a fault look up the code and its changes") : knowTx("꺼짐", "Off")]] : []),
           [knowTx("마지막으로 읽은 커밋", "Last commit read"), r.commit.slice(0, 7), knowTx("아직 읽은 커밋이 없습니다", "No commit was read yet")],
           ...(r.own ? [[knowTx("마지막으로 읽은 시각", "Last read"), repoTime(r.readMs)]] : []),
           [knowTx("권한", "Access"), r.withToken ? knowTx("읽기 전용 (저장된 토큰)", "Read only (saved token)") : knowTx("읽기 전용", "Read only")],
@@ -126,6 +128,10 @@
       const locked = mkEl("input", { type: "checkbox", name: "with_token" });
       const lock = mkEl("label", { className: "gk-form-check" });
       lock.append(locked, mkEl("span", null, knowTx("비공개 저장소입니다. 저장된 읽기 토큰을 씁니다.", "This is a private repository. Use the saved read token.")));
+      const code = mkEl("input", { type: "checkbox", name: "with_code" });
+      code.checked = true;
+      const codeBox = mkEl("label", { className: "gk-form-check" });
+      codeBox.append(code, mkEl("span", null, knowTx("코드도 읽습니다. 장애 원인을 물으면 AI 채팅이 관련 코드와 최근 변경을 찾습니다.", "Read the code too. When you ask for the cause of a fault, the AI chat looks up the code and its latest changes.")));
       const tokenHint = mkEl("p", { className: "gk-note" });
       const said = mkEl("p", { className: "gk-said", role: "alert" });
       const send = mkEl("button", { type: "submit", className: "cs-btn cs-btn-accent", "data-action-surface": "none" }, knowTx("읽어 보고 연결", "Read and connect"));
@@ -140,7 +146,7 @@
       };
       service.addEventListener("change", paint);
       locked.addEventListener("change", paint);
-      form.append(lock, tokenHint, said, send);
+      form.append(codeBox, lock, tokenHint, said, send);
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
         if (send.disabled || !repository.value.trim()) return;
@@ -148,11 +154,11 @@
         send.disabled = true;
         send.textContent = knowTx("저장소를 읽는 중입니다", "Reading the repository");
         try {
-          const saved = await repositoryRequest("", "POST", { service: service.value, repository: repository.value, folder: folder.value, branch: branch.value, with_token: locked.checked });
+          const saved = await repositoryRequest("", "POST", { service: service.value, repository: repository.value, folder: folder.value, branch: branch.value, with_token: locked.checked, with_code: code.checked });
           await repositoriesChanged();
           const made = knowledgeRepositories().find((x) => x.id === saved.id);
           if (made) openRepository(made, null); else parts.drawer.close();
-          window.fdaiToast?.(knowTx(`저장소를 연결하고 문서 ${saved.files.length}건을 가져왔습니다`, `Connected, with ${saved.files.length} documents`));
+          window.fdaiToast?.(saved.files.length ? knowTx(`저장소를 연결하고 문서 ${saved.files.length}건을 가져왔습니다.`, `Connected, with ${saved.files.length} documents.`) : knowTx("저장소를 연결했습니다. 문서는 없고 코드만 읽습니다.", "Connected. It has no documents, so only the code is read."));
         } catch (err) {
           said.textContent = err.message;
         } finally {
@@ -163,7 +169,7 @@
       paint();
       parts.drawer.open({
         title: knowTx("저장소 연결", "Connect a repository"),
-        summary: knowTx("저장소를 먼저 읽어 보고, 읽히면 연결합니다. 문서만 읽고 저장소는 바꾸지 않으며, 코드 보안 검사도 시작하지 않습니다.", "FDAI reads the repository first and connects it when that works. It only reads documents, never changes the repository, and starts no code security scan."),
+        summary: knowTx("저장소를 먼저 읽어 보고, 읽히면 연결합니다. 읽기만 하고 저장소는 바꾸지 않으며, 코드 보안 검사도 시작하지 않습니다. 코드에 적힌 비밀번호와 키는 가리고 읽습니다.", "FDAI reads the repository first and connects it when that works. It only reads, never changes the repository, and starts no code security scan. Passwords and keys written in the code are hidden."),
         sections: [{ title: knowTx("연결할 곳", "What to connect"), node: form }],
       }, trigger);
       repository.focus();

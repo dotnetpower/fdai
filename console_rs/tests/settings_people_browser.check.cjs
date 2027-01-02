@@ -791,6 +791,43 @@ const SCENARIOS = {
     assert.deepEqual(made.slice(1), ["", ""]);
   },
 
+  async "each subscription says what FDAI can do there, and a permission to change that nobody used can go"(browser, origin) {
+    const GAPS = "/api/v1/settings/access-gaps";
+    const can = (read, logs, cost, change, missing = []) => ({ read: { state: read, missing: [] }, logs: { state: logs, missing }, cost: { state: cost, missing: [] }, change: { state: change, missing: [] } });
+    const answer = (b) => {
+      const gap = { ...b.missing[0], role: "Log Analytics Reader" };
+      const unused = { ...b.missing[0], key: "b1", change: "revoke", reason: "unused", role: "Tag Contributor", name: "id-runner", effect: { ko: "90일 동안 이 권한으로 바꾼 것이 없습니다.", en: "Nothing was changed with this permission for 90 days." } };
+      return { ...b, missing: [gap], removable: [unused], use_is_known: false, subscriptions: [{ id: guid(81), name: "sub-main", ...can("yes", "part", "yes", "part", [gap.key]) }, { id: guid(82), name: "sub-new", ...can("no", "no", "no", "no") }, ...Array.from({ length: 40 }, (_, n) => ({ id: guid(100 + n), name: `sub-fine-${n}`, ...can("yes", "yes", "yes", "no") }))] };
+    };
+    for (const [lang, width] of [["ko", 1440], ["en", 1440], ["ko", 390]]) {
+      const page = await open(browser, origin, `/settings/iam?tab=iam-identities${lang === "en" ? "&lang=en" : ""}`, { [GAPS]: answer }, { viewport: { width, height: 900 }, locale: lang === "en" ? "en-US" : "ko-KR" });
+      const row = page.locator("#slIamIdSubMatrixBody tr", { hasText: "sub-main" });
+      await row.waitFor();
+      const cells = async (r) => (await r.locator("td").allInnerTexts()).slice(1, 5);
+      if (lang === "en") assert.deepEqual(await cells(row), ["Yes", "In part · Give", "Yes", "In part"]);
+      else {
+        assert.deepEqual(await cells(row), ["됨", "일부 · 권한 주기", "됨", "일부"]);
+        assert.deepEqual(await cells(page.locator("#slIamIdSubMatrixBody tr", { hasText: "sub-new" })), ["안 됨", "안 됨", "안 됨", "안 됨"]);
+        assert.match(await page.locator("#slIamIdUseNote").innerText(), /90일[^]*변경 기록 채우기/);
+        assert.match(await page.locator("#slIamIdExtraBody").innerText(), /90일 미사용[^]*Tag Contributor/);
+      }
+      // Many subscriptions stay short, and what does not work is in sight.
+      const lines = page.locator("#slIamIdSubMatrixBody tr[data-sub-matrix-id]");
+      assert.ok((await lines.count()) < 15);
+      assert.match(await lines.first().innerText(), /sub-new/);
+      await page.locator("#slIamIdSubMatrixBody .fp-more").click();
+      assert.equal(await lines.count(), 44);
+      assert.ok(await noOverflow(page));
+      if (process.env.PICTURES) { await page.locator("#slIamIdSubMatrixWrap").scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(process.env.PICTURES, `subscriptions-${lang}-${width}.png`) }); }
+      // The button opens the missing permission and filters nothing.
+      await row.locator("button").click();
+      assert.match(await drawerText(page), /Log Analytics Reader/);
+      assert.equal(await row.getAttribute("aria-selected"), "false");
+      assert.deepEqual([page.errors, page.changes], [[], []]);
+      await page.context().close();
+    }
+  },
+
   async "a role is changed from the detail panel although nothing has to be done"(browser, origin) {
     const managed_users = [{ subject_id: guid(2), display_name: "박운영", role: "Reader", scope: "subscription", principal_kind: "user" }];
     const page = await open(browser, origin, "/settings/iam", { [IAM]: asOwner({ managed_users }) });
@@ -1116,6 +1153,30 @@ const SCENARIOS = {
       assert.deepEqual(page.errors, []);
       await page.context().close();
     })));
+  },
+
+  async "a picked tool can wait for the person who asks"(browser, origin) {
+    const tool = (ask) => ({ name: "search_issues", title: "Search issues", description: "Finds issues", hash: "h1", blocked: null, picked: "ready", ask });
+    const connection = (ask) => ({ id: 1, name: "Code", address: "https://tools.example.com/mcp", on: true, has_token: true, ready_tools: 1, history: ask ? [{ what: "tool_ask", tool: "search_issues", by: "Kim", at_ms: 1798800000000 }] : [],
+      tools: [tool(ask), { ...tool(false), name: "list_branches", picked: null }], test: { at_ms: 1798800000000, problem: null, server_name: "x", server_version: "1", protocol: "1", skipped: 0 } });
+    for (const look of [{ lang: "ko", width: 1440 }, { lang: "en", width: 390 }]) {
+      const page = await open(browser, origin, `/settings/integrations?lang=${look.lang}`, {
+        "/api/v1/settings/mcp-connections": { connections: [connection(false)], may_change: true, most: 5 },
+        "POST /api/v1/settings/mcp-connections/ask": { ok: true, connection: connection(true) },
+      }, { viewport: { width: look.width, height: 1000 }, locale: look.lang === "ko" ? "ko-KR" : "en-US" });
+      await page.locator('[role="tab"][data-int-tab="tools"]').click();
+      const row = (name) => page.locator(`.sl-mcp-tool[data-tool="${name}"]`);
+      assert.equal(await row("list_branches").locator("select").count(), 0, "only a picked tool has a way of use");
+      await row("search_issues").locator("select").selectOption({ label: look.lang === "ko" ? "물어보고 사용" : "Ask first" });
+      await page.locator("summary", { hasText: look.lang === "ko" ? "바꾼 기록" : "Changes" }).click();
+      await page.getByText(look.lang === "ko" ? "search_issues: 물어보고 사용" : "search_issues: ask first").waitFor();
+      assert.deepEqual(page.changes.map((c) => c.sent), [{ id: 1, tool: "search_issues", ask: true }]);
+      assert.equal(await row("search_issues").locator("select").inputValue(), "true");
+      if (process.env.PICTURES) await page.locator("#slMcp-1").screenshot({ path: path.join(process.env.PICTURES, `tool-ask-${look.lang}.png`) });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+      assert.deepEqual(page.errors, []);
+      await page.context().close();
+    }
   },
 
   async "a known service asks only for its place and a token"(browser, origin) {
