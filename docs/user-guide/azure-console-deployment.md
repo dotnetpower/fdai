@@ -738,6 +738,12 @@ Agents up to release 0.6.99 don't start in a Container Apps installation with a 
 `health_url must use https:// or loopback`, update once to a later release with
 `update-console-azure.sh --override-lifecycle-agent`. After that, the agent updates itself.
 
+For a correct alert, Core has to know the account of the agent. The agent reads the secrets of the Core app before
+a database migration, and Core reports such a read of an unknown account. If only the agent updates an older
+installation, this alert stays. Install one newer release with `update-console-azure.sh --override-lifecycle-agent`
+to note the account. The script notes it together with the new Core version, so it changes nothing when the
+installation already runs that release. An installation made with a current release has the note already.
+
 ### Check the signature of a release image
 
 The release workflow signs each release image with [Cosign](https://docs.sigstore.dev/cosign/) before it publishes
