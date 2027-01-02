@@ -331,12 +331,26 @@ counted apart. The score follows from what was recorded, such as a vote, a missi
 again, and each score names its reason. Select the low scores to find answers that need a second look. **Export** makes
 a CSV file of the list. A model without a known price has an unknown cost, and FDAI does not show it as zero.
 
-## Look inside a virtual machine
+## Look inside a virtual machine, a pod or an app
 
-Azure shows a virtual machine from the outside. When that isn't enough, for example for a full disk, a stopped service or the
-program that uses the memory, FDAI offers to look inside. The card shows the exact commands first. They only read, and
-they're always the same ones. Select **Run once** and they run with your own rights. FDAI doesn't keep your sign-in, asks
-again the next time, and records who ran them on which machine.
+Azure shows a virtual machine or a pod from the outside. When that isn't enough, FDAI offers to look inside. Ask for
+example which program uses the CPU, why the memory grows, or whether one machine can reach another.
+
+| Question | What FDAI looks at |
+|----------|--------------------|
+| Is it healthy? | Disks, memory, services and processes of a virtual machine |
+| What uses the CPU? | The busiest programs and threads for one minute. For Java, also the methods that run most |
+| What uses the memory? | The programs and threads. For Java, also the heap, the largest kinds of objects, the garbage collection and threads that wait for a lock |
+| Can it reach that address? | Real connections to the address and port, and the packets that left and came back. The way that Azure's settings allow is drawn beside it |
+
+The card shows the exact commands first. They only read, and they're always the same ones. A connection test opens the
+connection and sends nothing over it. It also sees when other programs open a connection to the same address, but never
+what they send. Select **Run once** and the commands run with your own rights. FDAI doesn't keep your
+sign-in, asks again the next time, and records who ran them on which target.
+
+For a pod you need the role **Azure Kubernetes Service Contributor Role** on the cluster. FDAI can't look into a pod of a
+cluster that lets people in only with their Microsoft Entra ID account. For a web app on Windows, FDAI lists the processes
+with their CPU and memory without a card, because the role Reader is enough. Azure doesn't list them for a web app on Linux.
 
 ## When a role is missing
 
@@ -359,6 +373,10 @@ to it.
 A role does not have to stay. In the same window choose 8 hours, a day or a week instead of **Until taken back**. With Privileged
 Identity Management, Azure takes the role back by itself. Without its license FDAI gives an ordinary role and reminds the
 owners in the inbox when the time is over.
+
+For a change, the window first offers **Until this change has ended**. Keep the window open, ask for the change again in
+the chat, and approve it. When the change has ended, the window takes the role back and checks in Azure that it is gone.
+**Take it back now** ends it earlier. If you close the window before that, FDAI reminds the owners after 4 hours.
 
 An answer in Telegram or Slack names the missing role and links to it. When FDAI lacks a read permission in Microsoft
 Entra ID, for example for the names of people, the card holds a command for a Global Administrator or Privileged Role

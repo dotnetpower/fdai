@@ -30,6 +30,7 @@ use part1_epistemicmode::{extract_json_object_slice, extract_clean_string_vec, e
 pub mod azure_reads;
 pub mod calculation_program;
 pub mod code_reads;
+pub mod inside_looks;
 pub mod vm_inside;
 pub mod cluster_read;
 mod log_query;

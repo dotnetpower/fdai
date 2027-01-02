@@ -24,6 +24,58 @@ pub(super) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/settings/access-requests", post(ask))
         .route("/api/v1/settings/access-requests/refuse", post(refuse))
+        .route("/api/v1/settings/logs/access/change", get(change_on))
+}
+
+#[derive(Deserialize)]
+struct ChangeOn {
+    scope: String,
+    /// When the role was given, in milliseconds of the database. The first request asks for it, because the
+    /// clock of a browser can be late.
+    since: Option<u64>,
+}
+
+const NOW_SQL: &str = "SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint";
+
+/// The change that a conversation asked for on one resource. A role that was given for it stays until no such
+/// change is open any more and one has ended since. A decision about a rollback still needs the role.
+fn change_sql(neutral: &str, since: u64) -> String {
+    let target = neutral.replace('\'', "''");
+    format!(
+        "SELECT CASE WHEN state IN ('executing', 'executed', 'drill_observed', 'effect_missing', 'stopped', 'rolling_back') THEN 'running' \
+                     WHEN state IN ('planned', 'held', 'queued', 'awaiting_approval') THEN 'waiting' ELSE 'ended' END, \
+                state IN ('succeeded', 'unverified') \
+         FROM (SELECT value->>'state' AS state, updated_at FROM agent_state WHERE agent = 'Thor' AND starts_with(key, 'run:') \
+               AND lower(value->>'resource_ref') = '{target}' AND value->>'correlation_id' LIKE 'chat-%' \
+               AND updated_at > now() - interval '2 days') AS run \
+         WHERE state IN ('executing', 'executed', 'drill_observed', 'effect_missing', 'stopped', 'rolling_back', 'planned', 'held', 'queued', 'awaiting_approval') \
+            OR updated_at > to_timestamp({since} / 1000.0) \
+         ORDER BY CASE WHEN state IN ('planned', 'held', 'queued', 'awaiting_approval') THEN 1 \
+                     WHEN state IN ('executing', 'executed', 'drill_observed', 'effect_missing', 'stopped', 'rolling_back') THEN 0 ELSE 2 END, updated_at DESC LIMIT 1"
+    )
+}
+
+async fn change_on(State(state): State<AppState>, Query(asked): Query<ChangeOn>, headers: HeaderMap) -> Response {
+    if recorded_person(&headers, Item::Access).await.is_err() {
+        return refusal(StatusCode::FORBIDDEN, "owner_needed");
+    }
+    let Some(neutral) = fdai_contracts::arm_scope::neutral_id(&asked.scope) else {
+        return refusal(StatusCode::BAD_REQUEST, "scope_invalid");
+    };
+    let Some(since) = asked.since else {
+        let now = state.db.query_single_readonly(NOW_SQL).await.ok();
+        let now = now.and_then(|found| found.rows.first().and_then(|row| crate::db::cell_str(row, 0).parse::<u64>().ok()));
+        return now.map_or_else(|| refusal(StatusCode::SERVICE_UNAVAILABLE, "change_not_read"), |since| settings_json_response(StatusCode::OK, json!({ "state": "none", "since": since })));
+    };
+    // fdai-ignore: fdai-ql/rust-csrf-missing-or-weak reason=this GET only reads the state of a change
+    match state.db.query_single_readonly(&change_sql(&neutral, since)).await {
+        Ok(found) => {
+            let row = found.rows.first();
+            let state = row.map_or_else(|| String::from("none"), |row| crate::db::cell_str(row, 0));
+            settings_json_response(StatusCode::OK, json!({ "state": state, "made": row.is_some_and(|row| ["t", "true"].contains(&crate::db::cell_str(row, 1).as_str())) }))
+        }
+        Err(_) => refusal(StatusCode::SERVICE_UNAVAILABLE, "change_not_read"),
+    }
 }
 
 async fn all(state: &AppState) -> Vec<Value> {
@@ -197,5 +249,31 @@ mod tests {
         let one = json!({ "state": "open", "at_ms": 1_000 });
         assert!(is_open(&one, 2_000) && !is_open(&one, 1_000 + KEPT_MS));
         assert!(!is_open(&json!({ "state": "refused", "at_ms": 1_000 }), 2_000));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_role_for_one_change_stays_until_that_change_has_ended() {
+        let graph = crate::repos::test_graph::TestGraph::create("change_on", &[], &[]).await;
+        graph.run("CREATE TABLE agent_state (agent text, key text, value jsonb, updated_at timestamptz)").await;
+        let seen = async |runs: &[(&str, &str, &str, u32)]| {
+            graph.run("DELETE FROM agent_state").await;
+            for (i, (target, from, state, minutes)) in runs.iter().enumerate() {
+                let value = json!({ "resource_ref": target, "correlation_id": from, "state": state });
+                graph.run(&format!("INSERT INTO agent_state VALUES ('Thor', 'run:{i}', '{value}'::jsonb, now() - interval '{minutes} minutes')")).await;
+            }
+            let found = graph.db.query_single_readonly(&change_sql("scope-1/vm", now_ms() - 30 * 60_000)).await.unwrap();
+            found.rows.first().map(|row| (crate::db::cell_str(row, 0), crate::db::cell_str(row, 1).starts_with('t')))
+        };
+        let is = |state: &str, made: bool| Some((state.to_string(), made));
+        assert_eq!(seen(&[("scope-1/vm", "chat-1", "succeeded", 40), ("scope-1/other", "chat-1", "succeeded", 1), ("scope-1/vm", "finding:1", "recorded", 1)]).await, None);
+        assert_eq!(seen(&[("scope-1/vm", "chat-1", "awaiting_approval", 50), ("scope-1/vm", "chat-2", "succeeded", 1)]).await, is("waiting", false));
+        assert_eq!(seen(&[("scope-1/vm", "chat-1", "awaiting_approval", 1), ("scope-1/vm", "chat-2", "stopped", 1)]).await, is("running", false));
+        assert_eq!(seen(&[("scope-1/VM", "chat-1", "succeeded", 1)]).await, is("ended", true));
+        assert_eq!(seen(&[("scope-1/vm", "chat-1", "rolled_back", 1)]).await, is("ended", false));
+        // A try that was refused just before the role came does not count as the end of the change.
+        let now = graph.db.query_single_readonly(NOW_SQL).await.unwrap();
+        let now: u64 = crate::db::cell_str(&now.rows[0], 0).parse().unwrap();
+        assert!(graph.db.query_single_readonly(&change_sql("scope-1/vm", now)).await.unwrap().rows.is_empty());
     }
 }

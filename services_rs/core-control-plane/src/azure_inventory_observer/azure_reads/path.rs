@@ -564,6 +564,14 @@ impl Reader<'_> {
         Ok(end)
     }
 
+    /// The private address of a machine, an interface or a load balancer.
+    pub(super) async fn address_of(&self, id: &str) -> Result<Option<String>, String> {
+        Ok(match self.end_of(id).await?.address {
+            Some(Addr::Ip(ip)) => Some(ip.to_string()),
+            _ => None,
+        })
+    }
+
     async fn with_card(&self, end: &mut End, card: &Value) -> Result<(), String> {
         end.card = card["properties"].clone();
         end.region = low(&card["location"]);

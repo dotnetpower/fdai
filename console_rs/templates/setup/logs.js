@@ -63,7 +63,7 @@
     : T("구독의 모니터링 기여자, 그리고 작업 영역의 Log Analytics 기여자", "Monitoring Contributor on the subscription, and Log Analytics Contributor on the workspace");
 
   let plan = null;
-  let token = "";
+  let token = "", tokenEnds = 0;
   let account = "";
   let states = [];
   let workspace = 0;
@@ -167,6 +167,8 @@
     const data = await response.json().catch(() => ({}));
     if (!data.access_token) throw new Stop(data.error || "sign_in_failed");
     token = data.access_token;
+    // A minute less, so a request that starts before the end also arrives before it.
+    tokenEnds = Date.now() + (Number(data.expires_in) || 3600) * 1000 - 60e3;
     try {
       const part = data.id_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
       account = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(part), c => c.charCodeAt(0)))).preferred_username || "";
@@ -573,6 +575,7 @@
       show(`${note(say(failed[0]), "bad")}${unsaved}<div class="ls-acts">${button("back", T("돌아가기", "Back"), true)}</div>${commandPart()}`);
       return;
     }
+    if (kit?.waits?.(undoing)) return waitForChange(todo.find((_, i) => !problems[i]), unsaved);
     const some = failed.length ? note(T(`${failed.length}개는 바꾸지 못했습니다. `, `${failed.length} could not be changed. `) + say(failed[0]), "bad") : "";
     const left = kept.length ? note(T(`저장 계정 ${kept.length}개는 지우지 못했습니다. `, `${kept.length} storage account(s) were not deleted. `) + say(kept[0]), "bad") : "";
     const fine = todo.filter((_, i) => !problems[i]);
@@ -587,7 +590,57 @@
       <div class="ls-acts">${button("close", T("닫기", "Close"), true)}</div>`);
   }
 
+  // A role that was given for one change is taken back as soon as that change has ended, or earlier on a click.
+  let waiting = null;
+  const clock = at => new Date(at).toLocaleTimeString(T("ko", "en"), { hour: "2-digit", minute: "2-digit" });
+  async function waitForChange(state, unsaved) {
+    // The time of the server, because the clock of this computer can be wrong.
+    let since = 0;
+    waiting = { state };
+    window.addEventListener("beforeunload", keepOpen);
+    let last = "";
+    while (waiting && !waiting.now) {
+      const change = await kit.change(state, since).catch(() => ({ state: "unread" }));
+      if (!waiting || waiting.now) break;
+      if (change.state === "ended") { waiting.end = change; break; }
+      if (change.since) since = change.since;
+      const late = !!tokenEnds && tokenEnds - Date.now() < 5 * 60e3, view = change.state + late;
+      if (view !== last) {
+        last = view;
+        show(`${note(T("권한을 주고 Azure에서 다시 읽어 확인했습니다. 변경이 끝나면 이 창이 권한을 회수합니다.", "The permission is given and read back from Azure. This window takes it back when the change has ended."), "ok")}${unsaved}
+          <p>${esc({
+            waiting: T("변경이 승인을 기다리고 있습니다.", "The change waits for its approval."),
+            running: T("변경을 실행하고 있습니다.", "The change is running."),
+            unread: T("변경의 상태를 읽지 못했습니다. 계속 확인합니다.", "The state of the change could not be read. It is checked again."),
+          }[change.state] || T("채팅에서 변경을 다시 요청하고 승인하세요. Azure가 권한을 적용하는 데 몇 분 걸릴 수 있습니다.", "Ask for the change again in the chat and approve it. Azure can need some minutes to apply the permission."))}</p>
+          <p>${T("이 창을 열어 두세요. 로그인 정보는 이 창에만 있어 창을 닫으면 저절로 회수하지 못합니다.", "Keep this window open. Your sign-in is only in this window, so nothing is taken back by itself after it is closed.")}</p>
+          ${late ? `${note(T("로그인이 곧 끝나거나 이미 끝나서 이 창이 권한을 회수하지 못할 수 있습니다. 변경이 끝나면 다시 로그인해서 회수하세요.", "Your sign-in ends soon or has ended, so this window may not be able to take the permission back. Sign in again to take it back when the change has ended."), "bad")}<p><a href="/setup/logs?item=access&do=undo${language ? `&lang=${encodeURIComponent(language)}` : ""}">${T("다시 로그인해서 회수", "Sign in again and take it back")}</a></p>`
+            : !tokenEnds ? "" : `<p>${T(`이 로그인은 ${clock(tokenEnds)}까지 쓸 수 있습니다. 변경이 그보다 늦게 끝나면 다시 로그인해서 회수해야 합니다.`, `This sign-in works until ${clock(tokenEnds)}. If the change ends later, you have to sign in again to take it back.`)}</p>`}
+          <div class="ls-acts">${button("takeBack", T("지금 회수", "Take it back now"), true)}</div>`);
+      }
+      await new Promise(done => { waiting.wake = done; setTimeout(done, plan.poll_ms || 5000); });
+    }
+    const end = waiting?.end;
+    show(`<p>${T("권한을 회수하고 있습니다. 창을 닫지 마세요.", "Taking the permission back. Keep this window open.")}</p>`);
+    const row = await own("").then(now => { plan = now; return kit.given(state); }).catch(() => null);
+    const back = { target: row || state.target };
+    const details = row ? kit.details([back]) : [];
+    if (row) await record("undo_started", 0, 0, details).catch(() => {});
+    const problem = await kit.turnOff(back).catch(e => e.code || "failed");
+    const noted = row && await record(problem ? "failed" : "undone", problem ? 0 : 1, problem ? 1 : 0, details).then(() => true, () => false);
+    window.removeEventListener("beforeunload", keepOpen);
+    waiting = null;
+    if (!problem) tell("undone");
+    const how = !end ? "" : end.made ? T("변경이 끝났습니다. ", "The change has ended. ") : T("변경하지 않고 끝났습니다. ", "It ended without a change. ");
+    const undo = `/setup/logs?item=access&do=undo${row ? `&scope=&plan=${encodeURIComponent(row.key)}` : ""}${language ? `&lang=${encodeURIComponent(language)}` : ""}`;
+    show(problem
+      ? `${note(T("권한을 회수하지 못했습니다. ", "The permission was not taken back. ") + say(problem), "bad")}<p><a href="${undo}">${T("다시 로그인해서 회수", "Sign in again and take it back")}</a></p>`
+      : `${note(how + T("권한을 회수하고 Azure에서 다시 읽어 확인했습니다.", "The permission is taken back, as read back from Azure."), "ok")}${noted ? "" : note(T("Azure에서는 회수했지만 결과를 FDAI에 기록하지 못했습니다.", "It is gone in Azure, but FDAI could not record the result."), "bad")}<div class="ls-acts">${button("close", T("닫기", "Close"), true)}</div>`);
+  }
+  const keepOpen = event => event.preventDefault();
+
   const ACT = {
+    takeBack: () => { if (waiting) { waiting.now = true; waiting.wake?.(); } },
     sign: signIn, check, go, review, fill: () => fill(),
     back: () => first(),
     close: () => { window.close(); if (!window.closed) location.assign(item === "software" ? "/governance/rules?tab=vuln" : "/governance/rules?tab=watch"); },

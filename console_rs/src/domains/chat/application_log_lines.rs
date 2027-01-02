@@ -12,6 +12,8 @@ use fdai_domain_core::conversation_grounding::evidence_plan::EvidenceLookup;
 /// Core gives a single read of Azure 22 seconds.
 const CORE_DEADLINE: Duration = Duration::from_secs(30);
 const INSIDE_A_MACHINE: Duration = Duration::from_secs(60);
+/// Watching the processor takes this much longer.
+const WATCHED: Duration = Duration::from_secs(70);
 const NOT_READ: &str = "The error lines of applications could not be read now. This is not zero: say so, and that the operator can open the log tables in Log Analytics.";
 
 pub(super) async fn application_log_lines(
@@ -61,6 +63,8 @@ pub(super) async fn ask_core(state: &AppState, auth: &SafeAuthHeaders, path: &st
     let deadline = if lent.is_some() { CORE_DEADLINE * 2 } else { CORE_DEADLINE };
     // Commands inside a machine take longer than any other read.
     let deadline = if body["inside"].as_array().is_some_and(|machines| !machines.is_empty()) { deadline + INSIDE_A_MACHINE } else { deadline };
+    let watches = body["reads"].as_array().into_iter().flatten().any(|read| read["kind"] == "inside" && read["look"] == "cpu");
+    let deadline = if watches { deadline + WATCHED } else { deadline };
     if let Some(mut value) = lent {
         value.set_sensitive(true);
         headers.insert(AZURE_ONCE_HEADER, value);

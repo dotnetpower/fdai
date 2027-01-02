@@ -23,7 +23,8 @@ pub(crate) const OF_DATA_EXPLORER: &str = "AllDatabasesViewer";
 const OF_NETWORKS: &str = "Network Contributor";
 const OF_MACHINES: &str = "Virtual Machine Contributor";
 const OF_SITES: &str = "Website Contributor";
-const ONLY_LENT: [&str; 3] = [OF_NETWORKS, OF_MACHINES, OF_SITES];
+const OF_CLUSTERS: &str = "Azure Kubernetes Service Contributor Role";
+const ONLY_LENT: [&str; 4] = [OF_NETWORKS, OF_MACHINES, OF_SITES, OF_CLUSTERS];
 const MOST: usize = 6;
 /// Before the ID that a workspace has in the log service. The Console knows its place in Azure.
 const WORKSPACE: &str = "workspace:";
@@ -134,6 +135,9 @@ fn role_for(action: &str) -> Option<&'static str> {
     if action.eq_ignore_ascii_case(fdai_domain_core::conversation_grounding::vm_inside::ACTION) {
         return Some(OF_MACHINES);
     }
+    if action.eq_ignore_ascii_case(fdai_domain_core::conversation_grounding::inside_looks::IN_CLUSTER) {
+        return Some(OF_CLUSTERS);
+    }
     if of("microsoft.web/sites/") && action.ends_with("/slotsdiffs/action") {
         return Some(OF_SITES);
     }
@@ -223,11 +227,12 @@ pub(crate) fn note_data_explorer(cluster: &str, token: &str) {
     add(Denied { principal, is_person, role: OF_DATA_EXPLORER, scope: cluster.to_string(), action: String::new(), detail: Value::Null });
 }
 
-/// Nothing was refused: commands inside a machine wait for the person, who runs them with their own right.
-pub(crate) fn note_inside_a_machine(machine: &str, token: &str, detail: Value) {
+/// Nothing was refused: commands inside a machine or a pod wait for the person, who runs them with their own right.
+pub(crate) fn note_inside(target: &str, token: &str, detail: Value) {
+    use fdai_domain_core::conversation_grounding::{inside_looks, vm_inside};
     let (principal, is_person) = account_of(token);
-    let action = String::from(fdai_domain_core::conversation_grounding::vm_inside::ACTION);
-    add(Denied { principal, is_person, role: OF_MACHINES, scope: machine.to_string(), action, detail });
+    let (role, action) = if target.to_ascii_lowercase().contains("/managedclusters/") { (OF_CLUSTERS, inside_looks::IN_CLUSTER) } else { (OF_MACHINES, vm_inside::ACTION) };
+    add(Denied { principal, is_person, role, scope: target.to_string(), action: String::from(action), detail });
 }
 
 /// The cluster itself refused, which only says what is missing and not where.

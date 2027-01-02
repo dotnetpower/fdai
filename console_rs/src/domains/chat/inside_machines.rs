@@ -1,11 +1,11 @@
 // Copyright (c) 2026 FDAI contributors
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The machines in which the person let the fixed read-only commands run for one question. The person saw the
-//! commands on the card under the answer before. Core holds the commands, so nothing else can be sent here.
+//! The machines and pods in which the person let the fixed read-only commands run for one question. The person saw
+//! the commands on the card under the answer before. Core holds the commands, so nothing else can be sent here.
 
 use super::*;
-use fdai_domain_core::conversation_grounding::vm_inside::is_service;
+use fdai_domain_core::conversation_grounding::inside_looks::checked;
 
 const MOST: usize = 2;
 
@@ -13,12 +13,15 @@ const MOST: usize = 2;
 pub(super) fn agreed(body: &Value) -> Vec<Value> {
     let is_machine = |id: &str| {
         let parts: Vec<&str> = id.split('/').collect();
-        parts.len() == 9 && id.to_ascii_lowercase().starts_with("/subscriptions/") && parts[6].eq_ignore_ascii_case("Microsoft.Compute") && parts[7].eq_ignore_ascii_case("virtualMachines")
+        let is = |space: &str, kind: &str| parts[6].eq_ignore_ascii_case(space) && parts[7].eq_ignore_ascii_case(kind);
+        parts.len() == 9 && id.to_ascii_lowercase().starts_with("/subscriptions/") && (is("Microsoft.Compute", "virtualMachines") || is("Microsoft.ContainerService", "managedClusters"))
             && id.chars().all(|c| c.is_ascii_alphanumeric() || "/-_.()".contains(c))
     };
     body["agreed_inside"].as_array().into_iter().flatten().filter_map(|one| {
-        let (target, service) = (one["target"].as_str()?, one["service"].as_str().unwrap_or(""));
-        is_machine(target).then(|| json!({"target": target, "service": if is_service(service) { service } else { "" }}))
+        let target = one["target"].as_str().filter(|target| is_machine(target))?;
+        let mut own = checked(one).ok()?;
+        own["target"] = json!(target);
+        Some(own)
     }).take(MOST).collect()
 }
 
@@ -31,7 +34,10 @@ pub(super) fn first(agreed: &[Value], reads: Vec<Value>, english: bool) -> Vec<V
     let name = |one: &Value| one["target"].as_str().unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
     let own = agreed.iter().map(|one| {
         let title = if english { format!("Inside {}", name(one)) } else { format!("{} 안쪽 상태", name(one)) };
-        json!({"kind": "inside", "title": title, "target": one["target"], "service": one["service"]})
+        let mut read = one.clone();
+        read["kind"] = json!("inside");
+        read["title"] = json!(title);
+        read
     });
     let is_same = |read: &Value| read["kind"] == "inside" && agreed.iter().any(|one| name(one).eq_ignore_ascii_case(&name(read)));
     own.chain(reads.into_iter().filter(|read| !is_same(read))).take(fdai_domain_core::conversation_grounding::azure_reads::MAX_READS).collect()
@@ -73,8 +79,12 @@ mod tests {
     #[test]
     fn only_a_virtual_machine_and_a_plain_service_can_be_agreed_to() {
         let of = |target: &str, service: &str| agreed(&json!({"agreed_inside": [{"target": target, "service": service}]}));
-        assert_eq!(of(VM, "nginx"), [json!({"target": VM, "service": "nginx"})]);
-        assert_eq!(of(VM, "a; reboot")[0]["service"], "");
+        assert_eq!(of(VM, "nginx"), [json!({"target": VM, "service": "nginx", "look": "state"})]);
+        assert!(of(VM, "a; reboot").is_empty(), "nothing else runs than what was shown");
+        let cluster = VM.replace("Microsoft.Compute/virtualMachines", "Microsoft.ContainerService/managedClusters");
+        let pod = agreed(&json!({"agreed_inside": [{"target": cluster, "look": "cpu", "pod": "web-1", "namespace": "shop"}]}));
+        assert_eq!((&pod[0]["pod"], &pod[0]["look"]), (&json!("web-1"), &json!("cpu")));
+        assert!(of(&VM.replace("Microsoft.Compute/virtualMachines", "Microsoft.Web/sites"), "").is_empty());
         assert!(of("vm-a", "").is_empty() && of(&format!("{VM}/runCommands/x"), "").is_empty() && of(&format!("{VM}?x=1"), "").is_empty());
         assert!(agreed(&json!({})).is_empty());
     }

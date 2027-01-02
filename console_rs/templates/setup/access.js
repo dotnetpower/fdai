@@ -4,7 +4,7 @@
 // The part of the setup window that gives or takes back a permission of a managed identity of FDAI, with
 // the Azure sign-in of the person. The Console writes the exact assignments, and this page sends them as
 // they are. FDAI itself has no right to change permissions.
-window.fdaiAccessSetup = ({ T, esc, same, azure, refused, plan, asked }) => {
+window.fdaiAccessSetup = ({ T, esc, same, azure, own, refused, plan, asked }) => {
   const one = asked.plan;
   const words = pair => T(pair?.ko || "", pair?.en || "");
   const rows = undoing => plan().targets.filter(t => t.change === (undoing ? "revoke" : "grant"));
@@ -13,6 +13,11 @@ window.fdaiAccessSetup = ({ T, esc, same, azure, refused, plan, asked }) => {
   let hours = 0;
   const TIMES = [[0, T("계속", "Until taken back")], [8, T("8시간", "8 hours")], [24, T("하루", "1 day")], [168, T("1주일", "1 week")]];
   const timeOf = h => TIMES.find(([value]) => value === h)[1];
+  // A role for a change can end with that change. The window then waits for it, so this is for one target.
+  const once = () => (one && !taking && targets()[0]?.once_hours) || 0;
+  const times = () => (once() ? [[once(), T("이번 변경이 끝날 때까지", "Until this change has ended")], ...TIMES] : TIMES);
+  const isOnce = () => hours > 0 && hours === once();
+  let timePicked = false;
   const targets = () => { const all = rows(taking); return one ? all.filter(t => t.key === one) : all; };
   const roleOf = a => String(a?.properties?.roleDefinitionId || "").split("/").pop();
   const pause = () => new Promise(done => setTimeout(done, plan().poll_ms || 2000));
@@ -82,7 +87,8 @@ window.fdaiAccessSetup = ({ T, esc, same, azure, refused, plan, asked }) => {
     state.hours = hours;
     state.reminds = false;
     for (const part of state.missing) {
-      if (hours) {
+      if (isOnce()) state.reminds = true;
+      else if (hours) {
         const problem = await forSomeTime(part);
         if (!problem) continue;
         if (problem !== "no_licence") return problem;
@@ -123,8 +129,13 @@ window.fdaiAccessSetup = ({ T, esc, same, azure, refused, plan, asked }) => {
   }
   const changes = s => s.missing.length > 0 && !barred(s);
   const wrong = chosen => (chosen.some(changes) ? "" : one && chosen.some(barred) ? T(`본인의 역할(${chosen[0].own.name})로는 이 범위에서 권한을 줄 수 없습니다. `, `Your role (${chosen[0].own.name}) does not allow giving permissions on this scope. `) + (chosen[0].own.later ? T(`Azure의 PIM에서 ${chosen[0].own.later} 역할을 켠 뒤 다시 확인하세요.`, `Switch on the role ${chosen[0].own.later} in PIM in Azure and check again.`) : T("아래 명령을 그 범위의 소유자에게 보내세요.", "Send the command below to an Owner of that scope.")) : one ? T("Azure에 이미 있는 권한입니다. 바꿀 것이 없습니다. 화면에는 다음 수집 뒤에 반영됩니다.", "Azure has this permission already. There is nothing to change. The screen follows after the next reading.") : T("줄 권한을 고르세요.", "Pick a permission."));
+  const reviewOf = list => {
+    if (!timePicked && once()) hours = once();
+    return review(list);
+  };
   const review = chosen => `<div class="ls-card">${chosen.filter(changes).map(({ target: t }) => `<div class="ls-line"><span>${esc(t.role)}<small>${esc(detail(t))}</small></span><em>${T("없음 → 있음", "Missing → Given")}</em></div>`).join("")}</div>
-    <h2>${T("기간", "For how long")}</h2><select data-hours aria-label="${T("기간", "For how long")}">${TIMES.map(([value, text]) => `<option value="${value}"${value === hours ? " selected" : ""}>${text}</option>`).join("")}</select>
+    <h2>${T("기간", "For how long")}</h2><select data-hours aria-label="${T("기간", "For how long")}">${times().map(([value, text]) => `<option value="${value}"${value === hours ? " selected" : ""}>${text}</option>`).join("")}</select>
+    ${once() ? `<p>${T("'이번 변경이 끝날 때까지'를 고르면 이 창이 변경을 기다렸다가 끝나는 대로 권한을 회수합니다. 그때까지 창을 열어 두세요. 먼저 닫으면 4시간 뒤 소유자에게 회수하라고 알립니다.", "With 'Until this change has ended', this window waits for the change and then takes the permission back. Keep it open until then. If you close it before, the Owners are told after 4 hours to take it back.")}</p>` : ""}
     <p>${T("기간을 정하면 끝날 때 Azure가 권한을 없앱니다. 이 기능(PIM)이 없는 테넌트에서는 그때 소유자에게 회수하라고 알립니다.", "With a time, Azure removes the permission at its end. In a directory without that function (PIM), the Owners are told to take it back then.")}</p>
     <dl class="ls-facts" style="margin-top:16px">
     ${line(T("지금 안 되는 일", "What does not work now"), esc([...new Set(chosen.map(s => words(s.target.effect)))].join(" ")))}
@@ -151,7 +162,7 @@ window.fdaiAccessSetup = ({ T, esc, same, azure, refused, plan, asked }) => {
     undoButton: T("권한 회수", "Take back"),
     undone: n => T(`권한 ${n}개를 회수하고 Azure에서 다시 읽어 확인했습니다.`, `${n} permission(s) taken back, as read back from Azure.`),
     done: n => T(`권한 ${n}개를 주고 Azure에서 다시 읽어 확인했습니다.`, `${n} permission(s) given, as read back from Azure.`),
-    after: (undoing, fine) => (!undoing && hours ? (fine.some(s => s.reminds)
+    after: (undoing, fine) => (!undoing && hours && !isOnce() ? (fine.some(s => s.reminds)
       ? T(`이 테넌트에서는 Azure가 권한을 저절로 없애지 못합니다. ${timeOf(hours)} 뒤 소유자의 알림에 회수하라고 나옵니다. `, `Azure cannot end a permission by itself in this directory. The Owners are told to take it back: ${timeOf(hours)}. `)
       : T(`${timeOf(hours)} 뒤에 Azure가 이 권한을 없앱니다. `, `Azure removes it by itself: ${timeOf(hours)}. `)) : "") + T("Azure가 적용하는 데 몇 분 걸릴 수 있습니다. 배포 계정 화면의 표는 다음 수집 뒤에 바뀝니다.", "Azure can need some minutes to apply it. The table of the deployment accounts changes after the next reading."),
     undoLine: s => `${detail(s.target)}. ${words(s.target.effect)}`,
@@ -161,8 +172,13 @@ window.fdaiAccessSetup = ({ T, esc, same, azure, refused, plan, asked }) => {
     commands: undoing => { taking = undoing; return targets().filter(t => !t.blocked).map(t => t.command).join("\n"); },
     targets: undoing => { taking = undoing; return targets(); },
     form: one ? null : form,
-    set: change => { hours = TIMES.some(([value]) => value === change.hours) ? change.hours : 0; },
-    inspect, wrong, review, changes, turnOn, turnOff,
+    set: change => { timePicked = true; hours = times().some(([value]) => value === change.hours) ? change.hours : 0; },
+    // The state of the change that this role was given for, as FDAI recorded it.
+    waits: undoing => !undoing && isOnce(),
+    change: (state, since) => own(`/change?scope=${encodeURIComponent(state.target.scope)}${since ? `&since=${since}` : ""}`),
+    // The same assignment as a row that can be taken back, from the plan as it is now.
+    given: state => plan().targets.find(t => t.change === "revoke" && state.target.parts.some(p => same(p.path, t.parts[0].path))),
+    inspect, wrong, review: reviewOf, changes, turnOn, turnOff,
     details: list => list.map(s => ({ name: s.target.name.slice(0, 200), access: s.target.key, ...(s.hours ? { hours: s.hours, reminds: !!s.reminds } : {}) })),
   };
 };

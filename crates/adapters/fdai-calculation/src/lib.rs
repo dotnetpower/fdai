@@ -88,7 +88,31 @@ fn enclose() -> bool {
     let to = |most: u64| Rlimit { current: Some(most), maximum: Some(most) };
     // Without a free number for a file nothing can be opened: no file, no connection, no other program's pipe.
     [(Resource::As, MEMORY_BYTES), (Resource::Cpu, CPU_SECONDS), (Resource::Fsize, 0), (Resource::Core, 0), (Resource::Nofile, 3)]
-        .into_iter().all(|(what, most)| setrlimit(what, to(most)).is_ok())
+        .into_iter().all(|(what, most)| setrlimit(what, to(most)).is_ok()) && wall_in().is_some()
+}
+
+/// What the interpreter asks the system for: memory, its own two pipes, time and the end. The process runs as
+/// the user of the Console, so without this list a fault of the interpreter could reach what that user may do.
+const ALLOWED_CALLS: &[libc::c_long] = &[
+    libc::SYS_read, libc::SYS_write, libc::SYS_close, libc::SYS_fstat, libc::SYS_lseek,
+    libc::SYS_munmap, libc::SYS_mremap, libc::SYS_brk, libc::SYS_madvise,
+    libc::SYS_futex, libc::SYS_sched_yield, libc::SYS_getrandom, libc::SYS_clock_gettime, libc::SYS_gettid, libc::SYS_getpid,
+    libc::SYS_rt_sigreturn, libc::SYS_rt_sigaction, libc::SYS_rt_sigprocmask, libc::SYS_sigaltstack, libc::SYS_tgkill,
+    libc::SYS_exit, libc::SYS_exit_group,
+];
+
+/// Every other call to the system is refused from here on, and no memory can become a program.
+fn wall_in() -> Option<()> {
+    use seccompiler::{apply_filter, BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter, SeccompRule};
+    let runs = u64::try_from(libc::PROT_EXEC).ok()?;
+    let mut calls: std::collections::BTreeMap<i64, Vec<SeccompRule>> = ALLOWED_CALLS.iter().map(|call| (*call, Vec::new())).collect();
+    for call in [libc::SYS_mmap, libc::SYS_mprotect] {
+        let holds_data = SeccompCondition::new(2, SeccompCmpArgLen::Dword, SeccompCmpOp::MaskedEq(runs), 0).ok()?;
+        calls.insert(call, vec![SeccompRule::new(vec![holds_data]).ok()?]);
+    }
+    let refuse = SeccompAction::Errno(u32::try_from(libc::EPERM).ok()?);
+    let filter = SeccompFilter::new(calls, refuse, SeccompAction::Allow, std::env::consts::ARCH.try_into().ok()?).ok()?;
+    apply_filter(&BpfProgram::try_from(filter).ok()?).ok()
 }
 
 /// The process of one calculation: reads the request, runs the program and writes what it found.
@@ -220,4 +244,31 @@ pub async fn calculate(program: &Path, arguments: &[&str], request: &Request) ->
         Some(_) => Problem::TooLarge,
         None => Problem::NotRun,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The filter holds for the thread that sets it, so this test needs no process of its own.
+    #[test]
+    fn behind_the_wall_no_file_no_connection_and_no_program_can_be_reached() {
+        let before = std::fs::read("/proc/self/status").is_ok();
+        let behind = std::thread::spawn(|| {
+            let walled = wall_in().is_some();
+            let refused = |result: std::io::Result<()>| result.is_err_and(|error| error.raw_os_error() == Some(libc::EPERM));
+            (
+                walled,
+                [
+                    refused(std::fs::read("/proc/self/status").map(drop)),
+                    refused(std::net::TcpListener::bind("127.0.0.1:0").map(drop)),
+                    refused(std::process::Command::new("/bin/true").status().map(drop)),
+                    refused(std::fs::remove_file("/nowhere")),
+                ],
+                "x".repeat(40_000_000).len(),
+            )
+        });
+        assert!(before);
+        assert_eq!(behind.join().ok(), Some((true, [true; 4], 40_000_000)));
+    }
 }

@@ -18,6 +18,7 @@ mod actors;
 mod app_checks;
 mod backends;
 mod boot;
+mod app_processes;
 mod inside;
 mod cache;
 mod calls;
@@ -938,7 +939,7 @@ impl Reader<'_> {
                 _ => self.networks(&strings(read, "names")).await,
             }
         };
-        let found = tokio::time::timeout(if read["kind"] == "inside" { inside::DEADLINE } else { DEADLINE }, work).await.unwrap_or_else(|_| Err(String::from("no answer in time")));
+        let found = tokio::time::timeout(if read["kind"] == "inside" { inside::deadline(read) } else { DEADLINE }, work).await.unwrap_or_else(|_| Err(String::from("no answer in time")));
         let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
         match found {
             Ok(found) => json!({
