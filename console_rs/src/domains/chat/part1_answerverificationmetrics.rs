@@ -1152,6 +1152,10 @@ pub(super) struct ParsedStreamRequest {
     pub(super) viewer: PrivateDataViewer,
     /// The plan of the last time, when FDAI asks a question again.
     pub(super) plan_again: Option<Value>,
+    /// Calls to outside tools that the person agreed to for this question.
+    pub(super) agreed_calls: Vec<Value>,
+    /// Virtual machines in which the person let the fixed commands run, each with `target` and `service`.
+    pub(super) agreed_inside: Vec<Value>,
 }
 
 #[derive(Debug)]

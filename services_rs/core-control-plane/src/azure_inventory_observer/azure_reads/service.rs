@@ -3,7 +3,7 @@
 
 //! What a managed service refuses, leaves undone or runs differently: throttled requests of Cosmos DB, messages that
 //! nobody finishes in Service Bus and Event Hubs, which side of API Management fails, failing functions, and how
-//! the slots of a web app differ. A value of an application setting is never read out, only its name.
+//! the slots of a web app differ. `cache` holds why a Redis cache is slow, and `links` the tunnels and circuits to another site. A value of an application setting is never read out, only its name.
 
 use super::backends::Part;
 use super::*;
@@ -228,7 +228,8 @@ fn difference_lines(slot: &str, rows: &[Value]) -> Vec<String> {
 
 impl Reader<'_> {
     pub(super) async fn service(&self, read: &Value) -> Result<Found, String> {
-        let id = self.one_target(read, &KINDS, "a Cosmos DB account, a Service Bus or Event Hubs namespace, an API Management service, a web app, a function app, a storage account, a key vault").await?;
+        let kinds: Vec<&str> = KINDS.into_iter().chain(super::cache::KINDS).chain(super::links::KINDS).collect();
+        let id = self.one_target(read, &kinds, "a VPN or ExpressRoute gateway, a connection of one, an ExpressRoute circuit, a Redis cache, a Cosmos DB account, a Service Bus or Event Hubs namespace, an API Management service, a web app, a function app, a storage account, a key vault").await?;
         let hours = read["hours"].as_i64().unwrap_or(24);
         let (from, to) = period(hours);
         let span = (from.as_str(), to.as_str());
@@ -244,6 +245,10 @@ impl Reader<'_> {
             self.gateway_of_apis(&id, step, span).await?
         } else if low.contains(KINDS[4]) {
             self.site(&id, hours).await?
+        } else if super::cache::KINDS.iter().any(|kind| low.contains(kind)) {
+            self.cache(&id, step, span).await?
+        } else if super::links::KINDS.iter().any(|kind| low.contains(kind)) {
+            self.link(&id, step, span).await?
         } else {
             self.refused_by(&id, hours, step, span).await?
         };

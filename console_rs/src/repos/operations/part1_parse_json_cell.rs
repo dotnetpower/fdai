@@ -1386,13 +1386,14 @@ pub async fn fetch_incidents_filtered_scoped(
     let sub_lookup_sql = "SELECT DISTINCT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), CASE WHEN id LIKE '/subscriptions/%' THEN split_part(id, '/', 3) ELSE '' END) \
                           FROM ontology_resource WHERE object_type = 'Resource' LIMIT 1000";
 
-    let (Ok(res), local_inc_res, local_int_res, scope_res, sub_lookup_res, exceptions) = tokio::join!(
+    let (Ok(res), local_inc_res, local_int_res, scope_res, sub_lookup_res, exceptions, by_alert) = tokio::join!(
         db.query_single_readonly(&sql),
         db.query_single_readonly(local_inc_sql),
         db.query_single_readonly(local_int_sql),
         db.query_single_readonly(scope_sql),
         db.query_single_readonly(sub_lookup_sql),
         super::incident_exceptions::read_exceptions(db),
+        super::incidents_by_alert(db),
     ) else {
         return db.not_measured(
             "operations",
@@ -1533,6 +1534,7 @@ pub async fn fetch_incidents_filtered_scoped(
                 "vertical": cell_str(row, 3),
                 "severity": cell_str(row, 4),
                 "history_count": cell_i64(row, 5),
+                "alert_count": by_alert.values().filter(|(incident, _)| *incident == corr).count(),
                 "canonical_incident_id": canonical_id,
                 "canonical_incident_number": canonical_num,
                 "opened_at": cell_str(row, 8),

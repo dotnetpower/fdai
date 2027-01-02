@@ -194,9 +194,12 @@ const SCENARIOS = {
     await card(page, "repo").locator("small.is-bad").waitFor();
     assert.equal(await name.inputValue(), "octo/runbooks");
     page.world.refuse = {};
+    await card(page, "repo").getByRole("checkbox", { name: /코드도 읽습니다/ }).uncheck();
     await card(page, "repo").getByRole("button", { name: "읽어 보고 연결" }).click();
     await says(page, "repo", "저장소를 연결하고 문서 2건을 가져왔습니다.");
     await says(page, "docs", "연결 안 함");
+    const tries = page.world.writes.filter((w) => w.path.endsWith("/repositories"));
+    assert.deepEqual(tries.map((w) => w.body.with_code), [true, false], "the code is read only when the person leaves the box checked");
     await done(page);
   },
   async "an edition without documents and repositories neither shows nor asks for them"(browser, origin) {

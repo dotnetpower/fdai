@@ -191,7 +191,7 @@ pub const FEATURES: &[FirewallFeature] = &[
         group: "code",
         name: ("GitHub", "GitHub"),
         purpose: ("연결한 저장소의 문서와 코드 읽기", "Read documents and code of connected repositories"),
-        hosts: &["api.github.com"],
+        hosts: &["api.github.com", "codeload.github.com"],
         own_address: (
             "사내 GitHub 서버를 쓰면 그 주소로 바꿔 요청하세요.",
             "With a GitHub server of your company, name its address instead.",
@@ -304,6 +304,18 @@ pub const FEATURES: &[FirewallFeature] = &[
         alternative: (
             "비공개 클러스터는 FDAI VNet에서 API 서버의 사설 주소로 연결되어야 합니다.",
             "For a private cluster, the FDAI VNet has to reach the private address of its API server.",
+        ),
+        ..BASE
+    },
+    FirewallFeature {
+        id: "data-explorer",
+        group: "azure",
+        name: ("Azure Data Explorer", "Azure Data Explorer"),
+        purpose: ("채팅에서 Data Explorer 클러스터의 데이터 조회", "Read data of a Data Explorer cluster in the chat"),
+        hosts: &["*.kusto.windows.net"],
+        alternative: (
+            "막혀 있으면 이 데이터만 읽지 못합니다. 클러스터의 Private Endpoint를 FDAI VNet에서 쓸 수 있으면 열지 않아도 됩니다.",
+            "While it is closed, only this data is missing. Not needed when the FDAI VNet can use a private endpoint of the cluster.",
         ),
         ..BASE
     },

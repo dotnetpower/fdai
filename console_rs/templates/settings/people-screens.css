@@ -288,6 +288,10 @@ body[data-domain="settings_labs"] .sl-people .cs-btn.is-quiet:hover { background
 .sl-int .sl-mcp-tools > .cs-input { max-width: 320px; }
 .sl-int .sl-mcp-list { display: grid; grid-template-columns: minmax(0, 1fr); max-height: 460px; overflow-y: auto; }
 .sl-int .sl-mcp-tool { padding: 9px 2px; }
+.sl-int .sl-mcp-tool.has-way { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 12px; }
+.sl-int .sl-mcp-tool.has-way > label { flex: 1 1 240px; min-width: 0; }
+.sl-int .sl-mcp-tool.has-way[hidden] { display: none; }
+.sl-int .sl-mcp-tool > .cs-select { flex: none; width: auto; }
 .sl-int div.sl-mcp-tool > .cs-btn { margin: 8px 0 2px 24px; }
 .sl-int .sl-mcp-tool[hidden], .sl-int .sl-mcp-tool small:empty { display: none; }
 .sl-int .sl-mcp-tool + .sl-mcp-tool { border-top: 1px solid var(--cs-hairline-soft); }

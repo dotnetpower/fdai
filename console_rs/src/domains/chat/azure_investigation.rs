@@ -10,6 +10,7 @@ use super::planned_evidence::{asked_in_english, clean_line, iso_dates, planned_p
 use super::*;
 use crate::repos::chat::LookupResult;
 use fdai_domain_core::conversation_grounding::azure_reads::MAX_STEPS;
+use fdai_domain_core::conversation_grounding::code_reads::{is_code_read, CodeRepository};
 use fdai_domain_core::conversation_grounding::evidence_plan::EvidenceLookup;
 
 pub(super) const SOURCE: &str = "azure";
@@ -289,7 +290,7 @@ async fn investigate(
     let (question, english) = (req.raw_prompt.as_str(), asked_in_english(req));
     let started = Instant::now();
     let place = chat_scope::live_place(&planned.scope.live);
-    let of_place = |reads: Vec<Value>| json!({"reads": reads, "subscriptions": place["subscriptions"], "groups": place["groups"]});
+    let of_place = |reads: Vec<Value>| json!({"reads": reads, "subscriptions": place["subscriptions"], "groups": place["groups"], "inside": inside_machines::ids(&req.agreed_inside)});
     let opened = ask_core(state, auth, "/internal/azure/read", &of_place(Vec::new())).await;
     let Some(scope) = opened.map(|answer| answer["scope"].clone()).filter(|scope| scope.as_array().is_some_and(|s| !s.is_empty())) else {
         planned.gaps.push(String::from("Azure could not be read live just now, so only the stored records below were used"));
@@ -309,7 +310,9 @@ async fn investigate(
     let mut failed: Vec<(Value, String)> = Vec::new();
     let mut refused_rights: Vec<Value> = Vec::new();
     planned.access.lent_by_other = auth.lent_by_other;
+    let repositories = crate::repos::repository_documents::code::readable(&state.db).await;
     let mut read_at = String::new();
+    let mut code_read = false;
     let mut fact = false;
     for step in 1..=MAX_STEPS {
         if started.elapsed() > LAST_START {
@@ -318,7 +321,7 @@ async fn investigate(
         }
         let ask = json!({
             "question": question, "history": history, "records": records, "results": within_limit(&[&results[..], &refusals[..]].concat()), "scope": scope,
-            "now": now_utc_iso(), "steps_left": MAX_STEPS - step,
+            "now": now_utc_iso(), "steps_left": MAX_STEPS - step, "repositories": repositories.iter().map(CodeRepository::to_json).collect::<Vec<_>>(),
         });
         let next = post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, PROPOSAL_DEADLINE).await;
         let Some(next) = next.filter(|next| next["available"] == true) else {
@@ -326,7 +329,7 @@ async fn investigate(
             break;
         };
         add_usage(&mut planned.usage, &next["usage"]);
-        if let Some(tx) = progress.filter(|_| !read_at.is_empty()) {
+        if let Some(tx) = progress.filter(|_| !read_at.is_empty() || code_read) {
             show_words(&sound_words(req, planned, &[text(&next, "settled").to_string()]), true, tx).await;
         }
         // Only the next step needs them, to put the read right. The answer is about Azure, not about this.
@@ -336,6 +339,11 @@ async fn investigate(
             refusals.push(format!("## step {step}: refused before it was read\n{}\nREFUSED: {}\n", text(refused, "read"), text(refused, "why")));
         }
         let mut reads = next["reads"].as_array().cloned().unwrap_or_default();
+        if step == 1 {
+            reads = inside_machines::first(&req.agreed_inside, reads, english);
+        } else {
+            reads = inside_machines::without_another_run(&req.agreed_inside, reads);
+        }
         reads.retain(|read| {
             let plain = without_title(read);
             let new = !asked.contains(&plain);
@@ -358,10 +366,25 @@ async fn investigate(
         never_corrected = false;
         if let Some(tx) = progress {
             let titles = reads.iter().map(|read| text(read, "title")).collect::<Vec<_>>().join(", ");
-            let label = if english { format!("Azure, step {step}: {titles}") } else { format!("Azure 확인 {step}단계: {titles}") };
+            let (ko, en) = match (reads.iter().any(is_code_read), reads.iter().all(is_code_read)) {
+                (_, true) => ("코드 저장소", "Code"),
+                (true, _) => ("Azure와 코드 저장소", "Azure and code"),
+                _ => ("Azure", "Azure"),
+            };
+            let label = if english { format!("{en}, step {step}: {titles}") } else { format!("{ko} 확인 {step}단계: {titles}") };
             let _ = tx.send(make_sse_event("status", &json!({ "label": label }))).await;
         }
-        let Some(answer) = ask_core(state, auth, "/internal/azure/read", &of_place(reads.clone())).await else {
+        let runs_inside = inside_machines::runs(&req.agreed_inside, &reads);
+        // Without a record of who let them run, no command runs.
+        if runs_inside && !inside_machines::record(state, req, None).await {
+            planned.gaps.push(String::from("the commands inside the machine did not run, because the record of it could not be kept"));
+            break;
+        }
+        let answer = code_of_repositories::read_step(state, auth, &reads, of_place).await;
+        if runs_inside {
+            inside_machines::record(state, req, Some(answer.as_ref().unwrap_or(&Value::Null))).await;
+        }
+        let Some(answer) = answer else {
             planned.gaps.push(String::from("a step of the look into Azure gave no answer"));
             break;
         };
@@ -378,7 +401,10 @@ async fn investigate(
             }
             let plain = without_title(read);
             failed.retain(|(before, _)| *before != plain);
-            if found["ok"] == true {
+            if found["ok"] == true && is_code_read(read) {
+                code_read = true;
+                planned.results.push(LookupResult { source: String::from(code_of_repositories::SOURCE), ..record_of(found, &now_utc_iso()) });
+            } else if found["ok"] == true {
                 read_at = text(&answer, "read_at").to_string();
                 let mut record = record_of(found, &read_at);
                 if text(read, "kind") == "query" && !text(read, "query").is_empty() {
@@ -407,7 +433,7 @@ async fn investigate(
         planned.gaps.push(String::from("a part of the look into Azure could not be asked in a valid way, so that part was not checked"));
     }
     // A fact that the results show directly needs no judge. Everything else is weighed once as a whole before the answer is written.
-    if !read_at.is_empty() && !fact && (results.len() > 1 || planned.points.len() != 1) {
+    if (code_read || !read_at.is_empty()) && !fact && (results.len() > 1 || planned.points.len() != 1) {
         if let Some(tx) = progress {
             let label = if english { "Weighing what was found" } else { "찾은 내용을 종합해 판단하는 중" };
             let _ = tx.send(make_sse_event("status", &json!({ "label": label }))).await;
@@ -435,6 +461,9 @@ async fn investigate(
         let needs = crate::domains::settings::access_needs_for_chat(state, refused_rights);
         let missing = tokio::time::timeout(RIGHTS_DEADLINE, needs).await.unwrap_or_default();
         planned.gaps.extend(missing.iter().map(|need| {
+            if need["inside"].is_object() {
+                return String::from("what the system inside the machine knows was not read. A card under the answer shows the exact commands, and the person runs them once with their own right. Say in one line what they would settle");
+            }
             format!("the role {} is missing for a part of {}. A card under the answer lets the person read it once with their own rights or give the role, so say in one line what was not read and do not explain how to give a role", text(need, "role"), text(&need["place"], if english { "en" } else { "ko" }))
         }));
         planned.access.missing.extend(missing);

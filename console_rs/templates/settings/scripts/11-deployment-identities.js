@@ -288,23 +288,57 @@
     box.replaceChildren(node);
   }
 
+  // What FDAI can do in a subscription, as one word. A cell with a missing permission opens that permission.
+  function abilityCell(of) {
+    const shown = of && { yes: { text: t("됨", "Yes"), tone: "live" }, part: { text: t("일부", "In part"), tone: "sre" }, no: { text: t("안 됨", "No"), tone: "neutral" } }[of.state];
+    if (!shown) return el("td", "cell-muted", "-");
+    const row = gaps()?.missing().find((r) => list(of.missing).includes(r.key));
+    if (!row) return el("td", "", badge(shown));
+    const button = P.parts().button({ label: `${shown.text} · ${t("권한 주기", "Give")}`, onClick: () => gaps().openRow(row, button) });
+    return el("td", "", button);
+  }
+
   function drawSubscriptions() {
     const wrap = byId("slIamIdSubMatrixWrap"), body = byId("slIamIdSubMatrixBody");
-    const rows = list(state.payload?.per_subscription_matrix);
+    const kit = gaps()?.state().data;
+    const can = list(kit?.subscriptions);
+    const counted = list(state.payload?.per_subscription_matrix);
+    // Every watched subscription has a line, also one in which no identity of FDAI stands.
+    const named = new Set(counted.map((r) => low(r.subscription_id)));
+    const rows = [...counted, ...(state.subscriptionId === "all" ? can : []).filter((s) => !named.has(low(s.id))).map((s) => ({ subscription_id: s.id }))];
     if (wrap && body) {
       wrap.hidden = !rows.length;
       setText("slIamIdSubMatrixMeta", P.count(rows.length));
-      body.replaceChildren(...rows.map((r) => {
+      // On a computer FDAI reads with the sign-in of the person, so its own accounts say nothing about it.
+      setText("slIamIdSubNote", t("이 컴퓨터에서는 FDAI가 로그인한 사람의 권한으로 읽어서 할 수 있는 일을 표시하지 않습니다.", "On this computer FDAI reads with the sign-in of the person, so what it can do is not shown."));
+      byId("slIamIdSubNote").hidden = !kit || list(kit.subscriptions).length > 0 || kit.subscriptions === undefined;
+      setText("slIamIdUseText", t("지난 90일의 변경 기록이 다 채워지지 않아, 쓰지 않는 변경 권한을 모두 찾지는 못했습니다.", "The changes of the last 90 days are not complete, so not every unused permission could be found."));
+      byId("slIamIdUseNote").hidden = kit?.use_is_known !== false;
+      // What does not work comes first, because the list can hold many subscriptions.
+      const ofRow = (r) => can.find((s) => low(s.id) === low(r.subscription_id));
+      const open = (r) => ["read", "logs", "cost"].filter((key) => ofRow(r)?.[key] && ofRow(r)[key].state !== "yes").length;
+      rows.sort((a, b) => open(b) - open(a));
+      const shown = state.allSubscriptions || rows.length <= FEW + 2 ? rows : rows.slice(0, FEW);
+      body.replaceChildren(...shown.map((r) => {
         const on = state.subscriptionId === r.subscription_id;
         const tr = el("tr", `sl-selectable${on ? " is-selected" : ""}`);
         tr.tabIndex = 0;
         tr.setAttribute("data-sub-matrix-id", r.subscription_id);
         tr.setAttribute("aria-selected", String(on));
+        const of = ofRow(r);
         const bad = [[r.over_privileged_identities, t("금지된 권한", "forbidden")], [r.missing_role_identities, t("권한 없음", "missing")], [r.scope_escalated_identities, t("넓은 범위", "too wide")], [r.unmatched_high_priv_count, t("미등록 큰 권한", "unknown and wide")]].filter(([n]) => n).map(([n, word]) => `${word} ${num(n)}`);
         const quota = { text: `${num(r.role_assignment_count ?? 0)} / ${num(r.role_assignment_limit ?? 4000)}`, tone: r.quota_status === "critical" ? "sec" : r.quota_status === "warning" ? "sre" : "neutral" };
-        tr.append(el("td", "", subscriptionName(r.subscription_id) || r.subscription_id), el("td", "cell-num", num(r.observed_mi_count ?? 0)), el("td", "", badge(quota)), el("td", "cell-muted", bad.length ? bad.join(" · ") : t("확인할 것 없음", "Nothing to check")));
+        tr.append(el("td", "", subscriptionName(r.subscription_id) || of?.name || r.subscription_id), ...["read", "logs", "cost", "change"].map((key) => abilityCell(of?.[key])), ...(r.role_assignment_count == null ? [el("td", "cell-muted", "-"), el("td", "cell-muted", "-"), el("td", "cell-muted", "-")] : [el("td", "cell-num", num(r.observed_mi_count ?? 0)), el("td", "", badge(quota)), el("td", "cell-muted", bad.length ? bad.join(" · ") : t("확인할 것 없음", "Nothing to check"))]));
         return tr;
       }));
+      if (shown.length < rows.length) {
+        const more = el("button", "fp-more", t(`모두 보기 (남은 ${rows.length - shown.length}개)`, `Show all (${rows.length - shown.length} more)`));
+        more.type = "button";
+        more.addEventListener("click", () => { state.allSubscriptions = true; drawSubscriptions(); });
+        const td = el("td", "sl-more-cell", more);
+        td.colSpan = 8;
+        body.append(el("tr", "", td));
+      }
     }
     const select = byId("slIamIdSubFilter");
     if (!select) return;
@@ -522,7 +556,7 @@
 
   function bindEvents() {
     const on = (id, event, fn) => byId(id)?.addEventListener(event, fn);
-    gaps()?.onChange(() => { if (P.parts()) { drawGaps(); openAsked(); } });
+    gaps()?.onChange(() => { if (P.parts()) { drawGaps(); drawSubscriptions(); openAsked(); } });
     on("slIamIdGiveAllBtn", "click", () => gaps()?.openWindow());
     const refetch = (key, value) => { state[key] = value || "all"; state.all = false; hydrate(); };
     on("slIamIdModeSelect", "change", (ev) => { state.mode = ev.target.value || "live"; hydrate(); });
@@ -534,7 +568,7 @@
     on("slIamIdSubFilter", "change", (ev) => refetch("subscriptionId", ev.target.value));
     const pickSubscription = (ev) => {
       const id = ev.target?.closest?.("tr[data-sub-matrix-id]")?.getAttribute("data-sub-matrix-id");
-      if (!id || (ev.type === "keydown" && ev.key !== "Enter" && ev.key !== " ")) return;
+      if (!id || ev.target.closest("button") || (ev.type === "keydown" && ev.key !== "Enter" && ev.key !== " ")) return;
       ev.preventDefault();
       refetch("subscriptionId", state.subscriptionId === id ? "all" : id);
     };

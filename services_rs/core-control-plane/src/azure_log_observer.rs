@@ -908,12 +908,19 @@ fn is_allowed_azure_url(url: &str) -> bool {
     url.starts_with("https://api.loganalytics.io/")
         || url.starts_with("https://management.azure.com/")
         || is_prometheus_url(url)
+        || is_data_explorer_url(url)
 }
 
 /// The address of an Azure Monitor workspace: `https://<name>.<region>.prometheus.monitor.azure.com/api/v1/...`.
 fn is_prometheus_url(url: &str) -> bool {
     let Some((host, path)) = url.strip_prefix("https://").and_then(|rest| rest.split_once('/')) else { return false };
     host.ends_with(".prometheus.monitor.azure.com") && host.bytes().all(|c| c.is_ascii_alphanumeric() || b"-.".contains(&c)) && path.starts_with("api/v1/")
+}
+
+/// The address of an Azure Data Explorer cluster: `https://<name>.<region>.kusto.windows.net/v1/rest/query`.
+fn is_data_explorer_url(url: &str) -> bool {
+    let Some((host, path)) = url.strip_prefix("https://").and_then(|rest| rest.split_once('/')) else { return false };
+    host.ends_with(".kusto.windows.net") && host.bytes().all(|c| c.is_ascii_alphanumeric() || b"-.".contains(&c)) && matches!(path, "v1/rest/query" | "v1/rest/mgmt")
 }
 
 /// Log Analytics wraps what is wrong with a query in several errors that only say "invalid".

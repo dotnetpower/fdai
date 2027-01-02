@@ -31,6 +31,12 @@ Name the target and the period, and the answer becomes more precise.
 | How to fix it | How do I fix this Key Vault problem? |
 
 When an Owner has [connected an outside tool](settings.md#connect-outside-tools) such as GitHub, name it in the question: "Find GitHub issues about the timeout". The chat only reads there. It can't write, comment, or close anything.
+Some tools ask you first: the chat shows what it would send, and sends it only when you choose **Send it this once**.
+
+When an Owner has connected a code repository under **Code repositories** and left reading the code on, ask for the cause
+of a fault: "Why does the order API return 500 since yesterday?" The chat looks up the code and its latest changes and
+names the file and line. It reads only. Passwords and keys written in the code are hidden. For a repository on GitHub,
+the firewall must allow `api.github.com` and `codeload.github.com`.
 
 The input box can do more:
 
@@ -95,14 +101,23 @@ answer lists each possible cause as confirmed, ruled out, or not known, with the
 shows their values. For refused access, FDAI names the refused account and its address only when the resource sends its logs
 to Log Analytics. Without them, it lists the reasons that the settings leave possible.
 
-Three of these answers need something in Azure first. FDAI says so in the answer when it is missing:
+Five of these answers need something in Azure first. FDAI says so in the answer when it is missing:
 
 - **Calls between services** come from Application Insights and are drawn as a map. Each call is compared with the same
   length of time before.
+- **One request from start to end** also comes from Application Insights. Ask for the slowest or the newest failed request.
+  The drawing shows every step on a time line, where the most time was lost, and where it failed first.
 - **Slow queries** come from the query records that the database sends to Log Analytics. FDAI never signs in to the
   database, and it hides the values inside a query. Azure SQL gives no query text to a reader, so the answer has its hash.
 - **Prometheus metrics** come from an Azure Monitor workspace. FDAI needs the **Monitoring Data Reader** role there, and a
   closed network must allow `*.prometheus.monitor.azure.com`.
+- **Azure Data Explorer** needs the role **AllDatabasesViewer** on the cluster. The card below the answer has the command that
+  gives it. FDAI lists databases and tables and runs read-only queries. A closed network must allow `*.kusto.windows.net`.
+
+For a **Redis cache**, FDAI names what makes it slow: a busy processor, full memory, too many connections, or keys that
+are thrown out. For a **VPN or ExpressRoute connection**, it says which tunnel or path is down, since when, and why, for
+example because the shared key differs. The reason of a VPN failure is in the logs of the gateway, so its diagnostic setting
+must send `TunnelDiagnosticLog` and `IKEDiagnosticLog` to Log Analytics. FDAI never reads the shared key.
 
 ## See what a change did
 
@@ -187,6 +202,13 @@ counted apart. The score follows from what was recorded, such as a vote, a missi
 again, and each score names its reason. Select the low scores to find answers that need a second look. **Export** makes
 a CSV file of the list. A model without a known price has an unknown cost, and FDAI does not show it as zero.
 
+## Look inside a virtual machine
+
+Azure shows a virtual machine from the outside. When that isn't enough, for example for a full disk, a stopped service or the
+program that uses the memory, FDAI offers to look inside. The card shows the exact commands first. They only read, and
+they're always the same ones. Select **Run once** and they run with your own rights. FDAI doesn't keep your sign-in, asks
+again the next time, and records who ran them on which machine.
+
 ## When a role is missing
 
 When Azure refuses a read, a card below the answer names the account, the role and the place. Choose one:
@@ -218,7 +240,7 @@ rights:
 
 - **Network Contributor:** the verdict of Azure Network Watcher on a connection, and why a server behind an
   Application Gateway is unhealthy.
-- **Virtual Machine Contributor:** the boot record of a VM.
+- **Virtual Machine Contributor:** the boot record of a VM, and the commands that look inside it.
 - **Website Contributor:** how the settings of two App Service slots differ.
 
 Azure usually needs some minutes to apply a new role. Then select **Ask again**.

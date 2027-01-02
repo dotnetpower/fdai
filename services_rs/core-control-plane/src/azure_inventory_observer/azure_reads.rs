@@ -18,13 +18,18 @@ mod actors;
 mod app_checks;
 mod backends;
 mod boot;
+mod inside;
+mod cache;
 mod calls;
 pub(super) mod cluster;
 mod free_query;
+mod kusto;
 mod moments;
 mod path;
 mod prometheus;
 mod refused;
+mod links;
+mod request;
 mod service;
 mod slow_queries;
 
@@ -48,6 +53,8 @@ pub(super) struct Asked {
     /// The only subscriptions and resource groups that these reads may use, when the operator chose them.
     subscriptions: Vec<String>,
     groups: Vec<String>,
+    /// Full ids of the machines in which the person let the fixed commands run for this question.
+    inside: Vec<String>,
 }
 
 /// The observed scope, cut to what the operator chose. A choice never adds a place.
@@ -890,7 +897,7 @@ impl Reader<'_> {
             if again["ok"] == true && still.is_empty() {
                 return json!({"as_person": true, "title": again["title"], "kind": again["kind"], "ok": true, "lines": again["lines"], "total": again["total"], "note": again["note"], "series": again["series"], "way": again["way"], "ms": again["ms"]});
             }
-            found["person_lacks"] = json!(still.iter().any(denied_reads::Denied::lendable));
+            found["person_lacks"] = json!(still.iter().any(|one| one.lendable() && one.detail.is_null()));
         }
         found["denied"] = denied.iter().map(denied_reads::Denied::to_json).collect();
         found
@@ -914,10 +921,13 @@ impl Reader<'_> {
                 "releases" => self.releases(read).await,
                 "before_after" => self.before_after(read).await,
                 "boot" => self.boot(read).await,
+                "inside" => self.inside(read).await,
                 "service" => self.service(read).await,
                 "calls" => self.calls(read).await,
+                "request" => self.request(read).await,
                 "slow_queries" => self.slow_queries(read).await,
                 "prometheus" => self.prometheus(read).await,
+                "kusto" => self.kusto(read).await,
                 "access" => self.access(&strings(read, "roles")).await,
                 "health" => self.health().await,
                 "expiry" => self.expiry().await,
@@ -926,7 +936,7 @@ impl Reader<'_> {
                 _ => self.networks(&strings(read, "names")).await,
             }
         };
-        let found = tokio::time::timeout(DEADLINE, work).await.unwrap_or_else(|_| Err(String::from("no answer in time")));
+        let found = tokio::time::timeout(if read["kind"] == "inside" { inside::DEADLINE } else { DEADLINE }, work).await.unwrap_or_else(|_| Err(String::from("no answer in time")));
         let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
         match found {
             Ok(found) => json!({
@@ -1660,7 +1670,13 @@ async fn read_all(state: &AzureInventoryObserverState, asked: &Asked, person: Op
     let reader = Reader { base, token: &token, scope: &scope };
     let results = futures_util::future::join_all(asked.reads.iter().map(|read| async {
         match checked_read(read, &scope) {
-            Ok(read) => reader.run_for(&read, person).await,
+            Ok(mut read) => {
+                // Only the Console says what the person agreed to. A model cannot.
+                if read["kind"] == "inside" {
+                    read["agreed"] = json!(asked.inside);
+                }
+                reader.run_for(&read, person).await
+            }
             Err(why) => json!({"title": read["title"], "kind": read["kind"], "ok": false, "error": why}),
         }
     }));

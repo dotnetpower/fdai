@@ -81,6 +81,8 @@ pub struct EvidenceAlert {
     pub promotion_reason: String,
     /// Whether somebody asked for the power change that the outage reports.
     pub outage_cause: OutageCause,
+    /// The earlier alert about the same problem whose incident this one belongs to. See [`join_repeats`].
+    pub repeats: String,
 }
 
 /// The newest incident that a source opened earlier.
@@ -136,6 +138,7 @@ impl EvidenceAlert {
             DEFENDER_ALERT_KIND | DEFENDER_SIGNAL_KIND if !self.resource_ref.is_empty() => {
                 format!("defender|{}", self.resource_ref.to_ascii_lowercase())
             }
+            _ if !self.repeats.is_empty() => format!("alert|{}", self.repeats),
             _ => format!("alert|{}", self.alert_id),
         }
     }
@@ -180,6 +183,29 @@ impl EvidenceAlert {
             ATTACK_CHAIN_KIND => "attack_stages_by_one_actor",
             DEFENDER_SIGNAL_KIND => "security_alert_on_vulnerable_resource",
             _ => "high_severity_security_alert",
+        }
+    }
+}
+
+/// Days in which the same alert about the same resource still belongs to the incident of the first one.
+const SAME_PROBLEM_DAYS: i64 = 7;
+
+/// A problem that comes back is one incident and not a new one each time. Alerts that a person promoted
+/// belong together when kind, title and resource are the same and the first was promoted at most
+/// [`SAME_PROBLEM_DAYS`] earlier. The order of promotion never changes, so neither does the first.
+pub(super) fn join_repeats(alerts: &mut [EvidenceAlert]) {
+    let mut order: Vec<(i64, usize)> = alerts.iter().enumerate()
+        .filter(|(_, alert)| alert.is_promoted && alert.evidence_class().is_none() && !alert.resource_ref.is_empty())
+        .filter_map(|(at, alert)| Some((parse_rfc3339_epoch_secs(&alert.acknowledged_at)?, at)))
+        .collect();
+    order.sort_by_key(|(promoted, at)| (*promoted, alerts[*at].alert_id.clone()));
+    let mut firsts: BTreeMap<(String, String, String), (i64, String)> = BTreeMap::new();
+    for (promoted, at) in order {
+        let alert = &mut alerts[at];
+        let problem = (alert.kind.clone(), alert.title.clone(), alert.resource_ref.to_ascii_lowercase());
+        match firsts.get(&problem) {
+            Some((first, id)) if promoted - first <= SAME_PROBLEM_DAYS * 86_400 => alert.repeats.clone_from(id),
+            _ => { firsts.insert(problem, (promoted, alert.alert_id.clone())); }
         }
     }
 }
@@ -352,6 +378,7 @@ pub(super) async fn promote_evidence(
                 promotion_reason: cell(14),
                 finding_id: cell(15),
                 outage_cause: OutageCause::Unchecked,
+                repeats: String::new(),
             }
         })
         .filter(|alert| !alert.alert_id.is_empty() && alert.class().is_some())
@@ -359,6 +386,7 @@ pub(super) async fn promote_evidence(
     if alerts.is_empty() {
         return Ok(Vec::new());
     }
+    join_repeats(&mut alerts);
     power_requests::check_outages(client, &mut alerts, now_iso).await;
     let sources: BTreeSet<String> =
         alerts.iter().map(|alert| evidence_source_hash(&alert.source_key())).collect();
@@ -617,6 +645,27 @@ mod tests {
         assert!(plan_evidence_incidents(&[outage.clone()], &open, NOW).is_empty());
         let closed = known(&outage, true, "2026-12-20T11:10:00Z");
         assert_eq!(plan_evidence_incidents(&[outage], &closed, NOW).len(), 1);
+    }
+
+    #[test]
+    fn a_promoted_problem_that_comes_back_within_a_week_stays_one_incident() {
+        let promoted = |id: &str, resource: &str, at: &str| EvidenceAlert {
+            title: String::from("CPU is high"), resource_ref: resource.to_string(), state: String::from("acknowledged"),
+            acknowledged_at: at.to_string(), is_promoted: true, ..alert(id, "metric_stress_critical")
+        };
+        let mut alerts = [
+            promoted("third", "scope-a/vm-1", "2026-12-28T11:00:01Z"), promoted("second", "scope-a/VM-1", "2026-12-27T11:00:00Z"),
+            promoted("first", "scope-a/vm-1", "2026-12-20T11:00:00Z"), promoted("other", "scope-a/vm-2", "2026-12-20T11:00:00Z"),
+        ];
+        join_repeats(&mut alerts);
+        assert_eq!(alerts.iter().map(|a| a.repeats.as_str()).collect::<Vec<_>>(), ["", "first", "", ""], "the third came after the week");
+        let of = |id: &str| alerts.iter().find(|a| a.alert_id == id).unwrap().clone();
+        let open = known(&of("first"), false, "2026-12-20T11:01:00Z");
+        assert!(plan_evidence_incidents(&[of("first"), of("second")], &open, NOW).is_empty(), "it joins the open incident");
+        let closed = known(&of("first"), true, "2026-12-21T11:01:00Z");
+        let again = plan_evidence_incidents(&[of("first"), of("second")], &closed, NOW);
+        assert_eq!((again.len(), &again[0].payload["source_alert_id"]), (1, &json!("second")), "a closed one comes back under the same source");
+        assert!(again[0].correlation_id.ends_with("-2"), "{}", again[0].correlation_id);
     }
 
     #[test]

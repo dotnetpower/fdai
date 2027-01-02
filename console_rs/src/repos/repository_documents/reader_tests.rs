@@ -11,7 +11,7 @@ use super::*;
 
 const COMMIT: &str = "9f1c2ab49f1c2ab49f1c2ab49f1c2ab49f1c2ab4";
 
-type Answers = HashMap<String, (u16, String)>;
+type Answers = HashMap<String, (u16, Vec<u8>)>;
 
 /// A stand-in for the three services on this machine. It answers fixed paths and keeps what was asked.
 pub struct Fake {
@@ -26,10 +26,10 @@ async fn reply(State((answers, asked)): State<Shared>, OriginalUri(uri): Origina
     let sent = ["authorization", "private-token"].iter().find_map(|name| headers.get(*name)?.to_str().ok()).unwrap_or("-");
     asked.lock().expect("lock").push(format!("{uri} {sent}"));
     let found = answers.lock().expect("lock").get(&uri.to_string()).cloned();
-    let (status, body) = found.unwrap_or((404, String::new()));
+    let (status, body) = found.unwrap_or((404, Vec::new()));
     let status = StatusCode::from_u16(status).expect("status");
     if status.is_redirection() {
-        return (status, [("location", body)]).into_response();
+        return (status, [("location", String::from_utf8(body).expect("address"))]).into_response();
     }
     (status, body).into_response()
 }
@@ -45,7 +45,11 @@ impl Fake {
     }
 
     pub fn answer(&self, path: &str, status: u16, body: impl ToString) {
-        self.answers.lock().expect("lock").insert(path.to_string(), (status, body.to_string()));
+        self.answers.lock().expect("lock").insert(path.to_string(), (status, body.to_string().into_bytes()));
+    }
+
+    pub fn answer_bytes(&self, path: &str, body: Vec<u8>) {
+        self.answers.lock().expect("lock").insert(path.to_string(), (200, body));
     }
 
     /// Makes a GitHub repository with these files (path, version, text).

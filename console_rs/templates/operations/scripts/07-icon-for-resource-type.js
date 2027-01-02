@@ -644,6 +644,7 @@
           rawSub,
           openedMs: Number.isFinite(openedMs) ? openedMs : 0,
           resourceCount,
+          alertCount: Number(it.alert_count) || 0,
           sevRank,
           sevKey: ["critical", "high", "medium", "low"].includes(sev) ? sev : "",
           openedTitle,

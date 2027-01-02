@@ -122,6 +122,7 @@ pub const CHAT_ENGINE_JS: &str = concat!(
     include_str!("../assets/js/chat-engine/03-support-and-insights.js"),
     include_str!("../assets/js/chat-engine/03b-support-case-opening.js"),
     include_str!("../assets/js/chat-engine/03c-missing-rights.js"),
+    include_str!("../assets/js/chat-engine/03d-outside-consent.js"),
     include_str!("../assets/js/chat-engine/04-ag-ui-and-stream.js"),
     include_str!("../assets/js/chat-engine/05-tail.js"),
 );

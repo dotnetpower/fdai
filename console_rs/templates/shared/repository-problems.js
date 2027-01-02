@@ -15,7 +15,7 @@
       repository_unreachable: ["저장소 서비스에 연결하지 못했습니다. 콘솔에서 나가는 네트워크가 막혀 있는지 확인하세요.", "The repository service did not answer. Check that the console's outbound network is open."],
       repository_branch_unknown: ["브랜치를 찾지 못했습니다.", "The branch was not found."],
       repository_empty: ["저장소가 비어 있습니다.", "The repository is empty."],
-      repository_no_documents: ["읽을 Markdown 문서가 없습니다. 폴더를 확인하세요.", "There is no Markdown document to read. Check the folder."],
+      repository_no_documents: ["읽을 Markdown 문서가 없습니다. 폴더를 확인하거나 코드도 읽기를 켜세요.", "There is no Markdown document to read. Check the folder, or let FDAI read the code too."],
       repository_too_large: ["파일이 너무 많아 목록을 다 읽지 못했습니다. 더 작은 저장소를 연결하세요.", "There are too many files to list. Connect a smaller repository."],
       repository_too_slow: ["읽는 데 너무 오래 걸려 멈췄습니다. 폴더를 지정해 다시 시도하세요.", "Reading took too long and was stopped. Choose a folder and try again."],
       repository_answer_unreadable: ["저장소 서비스의 답을 읽지 못했습니다.", "The answer of the repository service could not be read."],

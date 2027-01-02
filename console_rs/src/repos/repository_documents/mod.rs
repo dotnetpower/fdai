@@ -4,9 +4,11 @@
 //! Repositories that an owner connected, and the documents that FDAI reads from them.
 //!
 //! The connection is read only. Its Markdown documents become operational documents, so the AI chat
-//! finds them like an uploaded file. A connection never allows a code scan, and it holds no token: a
+//! finds them like an uploaded file. An owner can also let the chat look into the code. A connection never
+//! allows a code scan, and it holds no token: a
 //! private repository uses the token that is saved in the settings.
 
+pub mod code;
 mod reader;
 
 use std::collections::HashMap;
@@ -41,6 +43,8 @@ pub struct NewConnection {
     pub folder: String,
     /// Whether to use the token from the settings. Without it only public repositories can be read.
     pub with_token: bool,
+    /// Whether the AI chat may look into the code for the cause of a fault.
+    pub with_code: bool,
 }
 
 /// Whether a document came from a repository.
@@ -188,7 +192,7 @@ async fn connect_at(db: &DbHandle, form: &NewConnection, actor: &MutationActor, 
     }
     let base = base.map_or_else(|| place.service.address(), str::to_string);
     let reading = read_place(&place, &base, form.with_token, &Value::Null).await.map_err(|code| (422, code))?;
-    if reading.files.is_empty() {
+    if reading.files.is_empty() && !form.with_code {
         return Err((422, "repository_no_documents"));
     }
     let files = match keep_documents(db, &id, &place, &Value::Null, &reading, &actor.id, at_ms).await {
@@ -204,7 +208,7 @@ async fn connect_at(db: &DbHandle, form: &NewConnection, actor: &MutationActor, 
     };
     let entry = json!({
         "id": id, "service": place.service.id(), "repository": place.repository, "branch": place.branch,
-        "folder": place.folder, "with_token": form.with_token, "connected_at_ms": at_ms,
+        "folder": place.folder, "with_token": form.with_token, "with_code": form.with_code, "connected_at_ms": at_ms,
         "connected_by": actor.name.as_deref().unwrap_or(&actor.id),
     });
     let entry = read_entry(entry, &reading, files, at_ms);
@@ -241,6 +245,20 @@ async fn read_again_at(db: &DbHandle, id: &str, actor: &str, at_ms: i64, base: O
     };
     all.insert(id.to_string(), entry.clone());
     store(db, &all, actor, "governance.repositories.read", id, at_ms).await?;
+    Ok(entry)
+}
+
+/// Lets the AI chat look into the code of a connected repository, or ends that.
+pub async fn allow_code(db: &DbHandle, id: &str, allowed: bool, actor: &str, at_ms: i64) -> Result<Value, Refusal> {
+    if !db.mutations_allowed() {
+        return Err((403, "console_may_not_write"));
+    }
+    let _one_at_a_time = write_lock().lock().await;
+    let mut all = load(db).await?;
+    let saved = all.get_mut(id).ok_or((404, "repository_connection_unknown"))?;
+    saved["with_code"] = json!(allowed);
+    let entry = saved.clone();
+    store(db, &all, actor, if allowed { "governance.repositories.allow_code" } else { "governance.repositories.end_code" }, id, at_ms).await?;
     Ok(entry)
 }
 

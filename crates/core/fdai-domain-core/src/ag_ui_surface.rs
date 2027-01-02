@@ -33,6 +33,7 @@ pub const MAX_GRAPH_NODES: usize = 16;
 pub const MAX_GRAPH_EDGES: usize = 28;
 /// Calls that the drawing under an answer shows.
 pub const MAX_CALLS: usize = 24;
+const MAX_REQUEST_STEPS: usize = 40;
 pub const MAX_BAR_ITEMS: usize = 16;
 pub const MAX_CIDR_TRACKS: usize = 16;
 pub const MAX_TIMELINE_EVENTS: usize = 12;
@@ -1274,6 +1275,44 @@ pub fn build_call_map_surface(surface_id: &str, way: &Value, as_of_kst: &str) ->
     })
 }
 
+/// The steps of one request on one time line, with the step that lost the most time and the one that failed first.
+/// `way` comes from the read of Core, which keeps the order and the depth of the steps.
+#[must_use]
+pub fn build_request_flow_surface(surface_id: &str, way: &Value, as_of_kst: &str) -> Option<AgUiSurface> {
+    let text = |value: &Value, most: usize| sanitize_text(value.as_str().unwrap_or(""), most);
+    let number = |value: &Value| value.as_f64().filter(|n| n.is_finite() && *n >= 0.0);
+    let (whole, all) = (number(&way["whole"]).filter(|ms| *ms > 0.0)?, way["steps"].as_array()?);
+    let known: Vec<(&Value, f64, f64, f64)> = all.iter().take(MAX_REQUEST_STEPS).filter_map(|one| Some((one, number(&one["start"])?, number(&one["ms"])?, number(&one["own"])?))).collect();
+    let most = known.iter().map(|(.., own)| *own).fold(0.0, f64::max);
+    let steps: Vec<Value> = known.iter().map(|(one, start, ms, own)| json!({
+        "depth": one["depth"].as_u64().unwrap_or(0).min(12), "part": text(&one["part"], 80), "what": text(&one["what"], 200), "code": text(&one["code"], 40),
+        "start": start, "ms": ms, "own": own, "failed": one["failed"] == true, "first_failed": one["first_failed"] == true, "slowest": *own > 0.0 && *own >= most,
+    })).collect();
+    let slowest = steps.iter().find(|step| step["slowest"] == true)?;
+    let part = slowest["part"].as_str().filter(|part| !part.is_empty()).unwrap_or("?");
+    let share = (most / whole * 100.0).round().min(100.0);
+    let left = way["left_out"].as_u64().unwrap_or(0) + all.len().saturating_sub(steps.len()) as u64;
+    let (left_ko, left_en) = if left > 0 { (format!(" · {left}단계 더 있음"), format!(" · {left} more steps")) } else { Default::default() };
+    let failed = steps.iter().find(|step| step["first_failed"] == true).and_then(|step| step["part"].as_str());
+    let (ko, en) = match failed {
+        Some(failed) => (format!("{failed}에서 실패"), format!("failed in {failed}")),
+        None => (format!("{part}에서 {share}% 걸림"), format!("{share}% of the time in {part}")),
+    };
+    Some(AgUiSurface {
+        surface_id: sanitize_text(surface_id, 64),
+        kind: "request_flow",
+        title_ko: format!("요청 흐름: {ko}"),
+        title_en: format!("Request: {en}"),
+        subtitle_ko: format!("{} 시작 · 전체 {whole} ms{left_ko}", text(&way["at"], 20)),
+        subtitle_en: format!("Started {} · {whole} ms in all{left_en}", text(&way["at"], 20)),
+        epistemic_rank: 7,
+        as_of_kst: sanitize_text(as_of_kst, 40),
+        execution_authority: false,
+        actions: Vec::new(),
+        payload: json!({"whole": whole, "steps": steps}),
+    })
+}
+
 /// The causes that were weighed for a question, each with its verdict and the reason.
 #[must_use]
 pub fn build_cause_candidates_surface(surface_id: &str, causes: &[Value], as_of_kst: &str) -> Option<AgUiSurface> {
@@ -1488,6 +1527,18 @@ mod tests {
         assert!(build_call_map_surface("calls", &way(vec![]), "KST").is_none() && build_call_map_surface("calls", &Value::Null, "KST").is_none());
         let many = build_call_map_surface("calls", &way((0..30).map(|n| call(&format!("p{n}"), "fine", json!(1))).collect()), "KST").unwrap().to_json();
         assert_eq!((many["payload"]["calls"].as_array().map(Vec::len), &many["subtitle_en"]), (Some(MAX_CALLS), &json!("The last 3 hours beside the 3 hours before · 6 more without trouble")));
+    }
+
+    #[test]
+    fn a_request_names_where_it_failed_or_lost_its_time() {
+        let step = |part: &str, own: Value, failed: bool| json!({"depth": 1, "part": part, "what": "GET /", "start": 0, "ms": 90, "own": own, "failed": failed, "first_failed": failed, "code": "200"});
+        let way = |steps: Vec<Value>| json!({"request": "1", "at": "01-02 10:00", "whole": 100, "left_out": 3, "steps": steps});
+        let slow = build_request_flow_surface("r", &way(vec![step("web", json!(10), false), step("db", json!(80), false), step("odd", json!("x"), false)]), "KST").unwrap().to_json();
+        assert_eq!((&slow["kind"], &slow["title_ko"], &slow["subtitle_en"]), (&json!("request_flow"), &json!("요청 흐름: db에서 80% 걸림"), &json!("Started 01-02 10:00 · 100 ms in all · 4 more steps")));
+        assert_eq!((slow["payload"]["steps"].as_array().unwrap().len(), &slow["payload"]["steps"][1]["slowest"], &slow["payload"]["steps"][0]["slowest"]), (2, &json!(true), &json!(false)));
+        let failed = build_request_flow_surface("r", &way(vec![step("web", json!(80), false), step("db", json!(1), true)]), "KST").unwrap().to_json();
+        assert_eq!(failed["title_en"], "Request: failed in db");
+        assert!(build_request_flow_surface("r", &way(vec![]), "KST").is_none() && build_request_flow_surface("r", &Value::Null, "KST").is_none());
     }
 
     #[test]
