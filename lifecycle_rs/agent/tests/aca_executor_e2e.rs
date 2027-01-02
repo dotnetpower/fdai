@@ -855,6 +855,16 @@ async fn update_from(
     source: &str,
     images: &[(&str, &str)],
 ) -> ReconcileOutcome {
+    try_update_from(mock_arm, installation, release, source, images).await.unwrap()
+}
+
+async fn try_update_from(
+    mock_arm: &MockArmState,
+    installation: &str,
+    release: &str,
+    source: &str,
+    images: &[(&str, &str)],
+) -> Result<ReconcileOutcome, String> {
     let (arm_url, console_url) = spawn_mock_arm_and_console(mock_arm.clone()).await;
     let (key_file, journal_file, inst_pub_b64) = temp_agent_files(installation);
 
@@ -897,7 +907,7 @@ async fn update_from(
     })
     .unwrap();
 
-    reconciler.reconcile_once(&executor).await.unwrap()
+    reconciler.reconcile_once(&executor).await
 }
 
 #[tokio::test]
@@ -1004,6 +1014,47 @@ async fn update_full_release(mock_arm: &MockArmState, installation: &str) -> (Re
 
 fn migrator_image() -> String {
     format!("{TEST_REGISTRY}/fdai-pg-migrator@sha256:{}", "4".repeat(64))
+}
+
+/// The signed list names the executor outside of `images`. An installation without it must still be updated,
+/// because an agent refuses a plan with an app that it does not have.
+#[tokio::test]
+async fn a_release_with_the_executor_updates_an_installation_without_it() {
+    let image = |component: &str, n: u8| json!({ "component": component, "image_digest": format!("sha256:{}", n.to_string().repeat(64)) });
+    let apps: Vec<Value> = [("core-control-plane", 1), ("operator-service", 2), ("console-v1", 3), ("pg-migrator", 4), ("lifecycle-agent", 5)]
+        .into_iter()
+        .map(|(component, n)| image(component, n))
+        .collect();
+    let update = |installation: &'static str, images: Vec<Value>, optional: Vec<Value>| async move {
+        let manifest = json!({
+            "schema_version": "fdai.application-release.v1",
+            "distributions": { "oci": { "registry": "crvendor.azurecr.io" } },
+            "images": images,
+            "optional_images": optional,
+        });
+        let export = json!({ "releases": [{ "id": "0.5.8", "manifest": manifest.to_string() }] });
+        let release = fdai_hub::hub_catalog::parse_export_releases(&export).remove(0);
+        let planned: Vec<(String, String)> = release
+            .images
+            .iter()
+            .map(|image| (image["component"].as_str().unwrap().to_owned(), image["image_digest"].as_str().unwrap().to_owned()))
+            .collect();
+        let planned: Vec<(&str, &str)> = planned.iter().map(|(component, digest)| (component.as_str(), digest.as_str())).collect();
+        let mock_arm = initial_mock_apps();
+        let outcome = try_update_from(&mock_arm, installation, "0.5.8", "crvendor.azurecr.io", &planned).await;
+        let changed = mock_arm.patch_order.lock().unwrap().len();
+        (outcome, changed)
+    };
+
+    let (outcome, changed) = update("inst-aca-optional", apps.clone(), vec![image("isolated-executor", 6)]).await;
+    assert!(matches!(outcome, Ok(ReconcileOutcome::Applied { .. })), "{outcome:?}");
+    assert_eq!(changed, 5, "the migration, three apps and the agent");
+
+    // The same executor among the apps is what stopped the update.
+    let with_executor = apps.into_iter().chain([image("isolated-executor", 6)]).collect();
+    let (outcome, changed) = update("inst-aca-listed", with_executor, Vec::new()).await;
+    assert!(outcome.is_err_and(|error| error.contains("isolated-executor")));
+    assert_eq!(changed, 0);
 }
 
 #[tokio::test]

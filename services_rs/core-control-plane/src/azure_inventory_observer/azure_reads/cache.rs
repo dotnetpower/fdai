@@ -4,7 +4,7 @@
 //! Why a Redis cache is slow: a busy processor, a full memory that drops keys, too many connections, or nothing in
 //! the cache itself, and then the time is lost on the way to it or in the application.
 
-use super::backends::Part;
+use super::backends::{Part, not_read};
 use super::*;
 
 pub(super) const KINDS: [&str; 2] = ["/microsoft.cache/redis/", "/microsoft.cache/redisenterprise/"];
@@ -96,23 +96,26 @@ impl Reader<'_> {
         let (own, databases) = (format!("{id}?api-version={}", if is_managed { "2024-10-01" } else { "2024-03-01" }), format!("{id}/databases?api-version=2024-10-01"));
         let (own, databases, lines, errors) = tokio::join!(
             self.get(&own),
-            async { if is_managed { self.pages(&databases).await.unwrap_or_default() } else { Vec::new() } },
+            async { if is_managed { self.pages(&databases).await } else { Ok(Vec::new()) } },
             futures_util::future::join_all(LOAD.iter().map(|(metric, kind, _)| self.split(id, metric, kind, step, span, ""))),
-            async { if is_managed { Vec::new() } else { self.split(id, "errors", "Maximum", step, span, "ErrorType eq '*'").await.unwrap_or_default() } },
+            async { if is_managed { Ok(Vec::new()) } else { self.split(id, "errors", "Maximum", step, span, "ErrorType eq '*'").await } },
         );
         let mut found = Found::default();
         let own = own.map_err(|why| found.notes.push(format!("its size was not read: {}", plain_error(&why, "").chars().take(160).collect::<String>()))).unwrap_or_default();
         if own.is_object() {
-            found.lines.push(about(&own, &databases));
+            found.lines.push(about(&own, databases.as_deref().unwrap_or_default()));
         }
         if let Some(Err(why)) = lines.iter().find(|_| lines.iter().all(Result::is_err)) {
             return Err(why.clone());
         }
+        let mut missing = vec![("its databases", databases.as_ref().err()), ("its errors", errors.as_ref().err())];
+        missing.extend(LOAD.iter().zip(&lines).map(|(metric, line)| (metric.2, line.as_ref().err())));
+        found.notes.extend(not_read(&missing));
         let of: BTreeMap<&str, Line> = LOAD.iter().zip(&lines).filter_map(|(metric, parts)| Some((metric.0, parts.as_ref().ok()?.iter().flat_map(|part| part.points.clone()).collect()))).collect();
         let limit = &own["properties"]["redisConfiguration"]["maxclients"];
         found.lines.extend(causes(&of, limit.as_f64().or_else(|| limit.as_str()?.parse().ok())));
         found.lines.extend(LOAD.iter().zip(&lines).filter_map(|(metric, parts)| super::slow_queries::load_line(metric, parts.as_ref().ok()?)));
-        found.lines.extend(errors.iter().filter(|part: &&Part| part.points.iter().any(|point| point.1 > 0.0)).map(|part| {
+        found.lines.extend(errors.iter().flatten().filter(|part: &&Part| part.points.iter().any(|point| point.1 > 0.0)).map(|part| {
             let peak = part.points.iter().max_by(|a, b| a.1.total_cmp(&b.1)).cloned().unwrap_or_default();
             format!("errors of the kind {}: up to {} at {} (Korean time)", part.of.get("errortype").cloned().unwrap_or_default(), round(peak.1), in_korea(&peak.0))
         }));
@@ -123,6 +126,13 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_part_is_named_and_a_metric_that_does_not_exist_is_not() {
+        let (refused, unknown) = (String::from("HTTP 403"), String::from("Failed to find metric configuration for provider"));
+        assert_eq!(not_read(&[("memory %", Some(&refused)), ("processor %", None), ("server load %", Some(&unknown)), ("its errors", Some(&refused))]).as_deref(), Some("NOT READ, so nothing is known about it: memory %, its errors (HTTP 403)"));
+        assert_eq!(not_read(&[("server load %", Some(&unknown)), ("connections", None)]), None);
+    }
 
     fn measured(values: &[(&'static str, &[f64])]) -> BTreeMap<&'static str, Line> {
         values.iter().map(|(name, points)| (*name, points.iter().enumerate().map(|(n, value)| (format!("2027-01-02T0{n}:00"), *value)).collect())).collect()

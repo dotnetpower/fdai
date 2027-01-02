@@ -72,7 +72,7 @@ use part14_model_connection::{
 mod part11_environment_settings;
 use part11_environment_settings::{
     api_settings_environment_variables, api_settings_environment_variables_patch,
-    save_channel_settings, save_environment_setting,
+    save_channel_settings,
 };
 mod part3_settings_iam_azure_groups_ge;
 #[allow(unused_imports)]
@@ -95,6 +95,7 @@ use part3b_iam_lifecycle::{
     validate_user_revocation, IamAssignmentRevokeRequest,
     IamUserRevokeRequest, ResolvedDecisionSubjects,
 };
+pub(crate) use part11_environment_settings::save_environment_setting;
 pub(crate) use part3b_iam_lifecycle::resolve_cached_local_azure_principal;
 mod part3d_saved_roles;
 mod part3e_channel_access;
@@ -207,6 +208,7 @@ mod part15b_aliases;
 mod part16_vulnerability_data;
 mod part17_firewall_needs;
 mod part18_mcp_connections;
+mod part19_alert_desks;
 pub(crate) use part18_mcp_connections::{connected_for_chat, keep_listing_for_chat, outside_tool_rows, ChatConnections, ConnectedServer};
 pub use part18_mcp_connections::spawn_outside_tool_watch;
 #[allow(unused_imports)]

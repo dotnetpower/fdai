@@ -573,6 +573,8 @@
     "통합 지식 원본 현황": "Knowledge sources",
     "연결된 저장소와 문서는 최신 버전과 무결성 정보를 보존하며, 미연결 외부 저장소는 0으로 대체하지 않고 설정 필요 상태로 분리합니다.": "Connected repositories and documents keep their latest version and integrity record. Repositories that are not connected show as setup required, never as 0.",
     "외부 연동 설정": "External connections",
+    "문서 연결": "Connect documents",
+    "웹 페이지": "Web page",
     "PDF · Word · PPTX 업로드, 악성코드 보안 검사, 텍스트 추출·색인 및 실시간 미리보기": "Upload PDF, Word or PPTX files, scan them for malware, index their text and preview them",
     "조직 런북, 인프라 코드 기준선, 변경 이력 읽기 전용 동기화 및 커밋 출처 보존": "Read-only sync of runbooks, infrastructure code baselines and change history, with the source commit kept",
     "문서·규칙 검색": "Search documents and rules",

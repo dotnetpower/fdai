@@ -1471,14 +1471,14 @@ else
     [[ "$comp" == "console-v1" ]] && legacy="console-v4"
     dg="$(jq -r --arg comp "$comp" --arg legacy "$legacy" '
       (
-        (.images[]? | select(.component == $comp) | (.image_digest // .digest // empty))
+        ((.images[]?, .optional_images[]?) | select(.component == $comp) | (.image_digest // .digest // empty))
         // (.workloads[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
         // (.components[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
         // (if $legacy != "" then (.images[]? | select(.component == $legacy) | (.image_digest // .digest // empty)) else empty end)
       ) // empty
     ' <<<"$MANIFEST_STR" 2>/dev/null | head -n 1 || true)"
     repo="$(jq -r --arg comp "$comp" '
-      (.images[]? | select(.component == $comp) | (.repository // empty)) // empty
+      ((.images[]?, .optional_images[]?) | select(.component == $comp) | (.repository // empty)) // empty
     ' <<<"$MANIFEST_STR" 2>/dev/null | head -n 1 || true)"
     [[ -z "$repo" ]] && repo="$(repo_for_component "$comp")"
     if [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -2426,7 +2426,7 @@ for _i in "${!T_COMP[@]}"; do
         | select((.recalled_at // null) == null and (($rid // "") | test("^[0-9]+\\.[0-9]+\\.[0-9]+")))
         | ((.manifest // "{}") | fromjson? // {}) as $m
         | select(
-            any($m.images[]?; .component == $comp and ((.image_digest // .digest // "") == $dg))
+            any(($m.images[]?, $m.optional_images[]?); .component == $comp and ((.image_digest // .digest // "") == $dg))
           )
         | $rid
       ]

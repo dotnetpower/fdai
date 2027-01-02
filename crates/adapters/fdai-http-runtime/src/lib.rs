@@ -8,6 +8,7 @@ macro_rules! eprintln {
 
 pub mod access_limits;
 pub mod aks_access;
+pub mod alert_desks;
 pub mod auth;
 pub mod axum_server;
 pub mod console_routes;

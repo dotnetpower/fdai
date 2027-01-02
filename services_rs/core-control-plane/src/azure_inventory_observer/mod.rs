@@ -63,7 +63,8 @@ use part3_topology_links::query_arg_pages;
 #[allow(unused_imports)]
 use part1_resourcetyperule::{MIN_FAST_OBSERVE_INTERVAL_SECS, MAX_FAST_OBSERVE_INTERVAL_SECS, MIN_SYNC_INTERVAL_SECS, MAX_SYNC_INTERVAL_SECS, ARG_PAGE_SIZE, ARG_MAX_PAGES, ARM_LIST_MAX_PAGES, SSE_BROADCAST_CAPACITY, MAX_RECENT_CYCLES, MAX_ARM_RESPONSE_BYTES, ARM_REQUEST_TIMEOUT, MAX_PROPS_BYTES, RESOURCE_TYPES_YAML, RESOURCE_CONTAINERS_KQL, RESOURCES_KQL, AUTHORIZATION_RESOURCES_KQL, NON_TOP_LEVEL_RESOURCE_TYPES, ResourceTypeRule, ARM_TYPE_CATALOG, arm_type_catalog, parse_inline_yaml_list, parse_resource_types_yaml, CachedArmToken, SubscriptionsCache, SyncFlightGuard, handle_observer_status, handle_observer_sync, handle_observer_stream, sha256_hex, extract_subscription_from_arm_id, extract_resource_group_from_arm_id, extract_observed_state, MAX_HIDDEN_LINKS_PER_RESOURCE, MAX_HINT_STR_LEN, sanitize_bounded_hint_str, extract_unverified_telemetry_hints, truncate_inner_props, compute_resource_fingerprint, TelemetrySeed, SyncCycleReport, ArgQueryPageResult, CycleError, ExistingRowMeta};
 mod arm_request;
-use arm_request::{send_arm_json, send_arm_json_later};
+pub(crate) use arm_request::send_arm_json;
+use arm_request::send_arm_json_later;
 mod part2_existing_row_fingerprint;
 #[allow(unused_imports)]
 use part2_existing_row_fingerprint::{existing_row_fingerprint, CompletenessFlags, persist_observed_rows, build_journal_upsert_sql, build_journal_delete_sql, current_unix_ms};

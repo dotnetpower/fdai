@@ -200,6 +200,11 @@ async fn learn_from_case(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
     let Some(outcome) = outcome.filter(|_| !rule.is_empty() && !action.is_empty()) else {
         return Ok(());
     };
+    // A rehearsal tests the undo and not the rule. A missing role tells nothing about the rule either.
+    let (reason, no_role) = (event.text("reason"), "_refused:azure_403:");
+    if rule == UNDO_REHEARSAL || (outcome == Outcome::Failed && reason.contains(no_role)) {
+        return Ok(());
+    }
     let key = format!("experience:{rule}|{action}");
     let mut known = tx.state(&key).await?.unwrap_or_else(|| json!({}));
     let mut experience: Experience =
@@ -234,6 +239,8 @@ async fn learn_from_case(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
     Ok(())
 }
 
+/// The rule of the changes that only show whether an undo works.
+pub(super) const UNDO_REHEARSAL: &str = "signal.undo-rehearsal";
 /// The rule of the signals that one kind of forecast sends.
 pub(super) const FORECAST_RULE: &str = "signal.forecast.";
 const FORECAST_ACCURACY: &str = "forecast_accuracy";

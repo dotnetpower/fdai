@@ -98,13 +98,13 @@ pub(super) async fn check_doc_mutation_guards(
     }
 }
 
-/// Refuses a change of a document that a connected repository holds: the next reading would undo it.
+/// Refuses a change of a document that a connected repository or another place holds: the next reading would undo it.
 async fn refuse_repository_document(db: &crate::DbHandle, endpoint: &str, doc_id: Option<&str>) -> Result<(), Response> {
     let Some(doc_id) = doc_id.map(str::trim) else { return Ok(()) };
-    if !crate::repos::repository_documents::belongs_to_repository(db, doc_id).await {
+    if !crate::repos::repository_documents::belongs_to_repository(db, doc_id).await && !crate::repos::outside_documents::belongs_to_source(db, doc_id).await {
         return Ok(());
     }
-    let error = json!({ "code": "repository_document", "message": "This document comes from a connected repository. Change it there." });
+    let error = json!({ "code": "repository_document", "message": "This document comes from a connected place. Change it there." });
     Err(json_no_store_status(
         StatusCode::CONFLICT,
         json!({ "domain": "governance", "endpoint": endpoint, "persisted": false, "error": error }),

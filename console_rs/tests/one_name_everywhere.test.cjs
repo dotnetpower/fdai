@@ -94,6 +94,13 @@ test("every sentence that an agent writes as a reason has words in both language
   const written = {
     "cpupercentage is 97.6, usually 1.4": ["CPU 사용률 97.6%, 평소 1.4%", "CPU usage 97.6%, usually 1.4%"],
     "cpupercentage reaches 90% in 1 hours": ["약 1시간 뒤 CPU 사용률 90% 예상", "CPU usage expected to reach 90% in about 1 hour"],
+    "dry_run_refused:azure_403:AuthorizationFailed:Microsoft.Compute/virtualMachines/write:Virtual Machine Contributor": ["FDAI 실행 ID에 권한이 없음. 이 리소스에 'Virtual Machine Contributor' 역할을 주세요 (필요한 권한: Microsoft.Compute/virtualMachines/write)", "The FDAI executor has no permission. Give it the role 'Virtual Machine Contributor' on this resource (needs Microsoft.Compute/virtualMachines/write)"],
+    "executor_refused:azure_403:AuthorizationFailed": ["FDAI 실행 ID에 이 리소스를 바꿀 권한이 없음", "The FDAI executor may not change this resource"],
+    "executor_refused:azure_work_failed:ProvisioningDisabled: Provisioning is not supported.": ["Azure가 이 구독이나 지역에서는 이 구성을 제공하지 않음", "Azure does not offer this to the subscription or in this region"],
+    "dry_run_refused:cluster_not_reachable": ["클러스터의 API 서버에 연결하지 못함. 방화벽에서 '*.hcp.<지역>.azmk8s.io'의 443 포트를 허용했는지 확인하세요", "The API server of the cluster is not reachable. Check whether the firewall allows *.hcp.<region>.azmk8s.io on port 443"],
+    "dry_run_refused:the_machine_does_not_run": ["가상 머신이 꺼져 있음", "The virtual machine does not run"],
+    "dry_run_refused:no_healthy_standby_in_another_zone": ["다른 영역에 정상인 대기 서버가 없어 전환하지 않음", "No healthy standby runs in another zone"],
+    "dry_run_refused:an_nfs_share_needs_this_setting": ["NFS 공유를 쓰는 저장소라 HTTPS 전용으로 바꾸면 연결이 끊김", "The account has an NFS share, which stops working with HTTPS only"],
     "Resilience score 16 of 100": ["복원력 점수 100점 중 16점", "Resilience score 16 of 100"],
     "3 of 40 verdicts would be different now": ["지난 판단 40건을 다시 확인해 3건이 달라짐", "3 of 40 earlier decisions would be different now"],
     "Monthly proof that a change can be undone. It adds one tag and removes it again": ["매달 하는 되돌리기 시험: 태그 하나를 붙였다가 되돌림", "Monthly test of the way back: adds one tag and removes it again"],

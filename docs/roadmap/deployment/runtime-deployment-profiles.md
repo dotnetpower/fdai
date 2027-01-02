@@ -92,6 +92,8 @@ The Terraform roots in `infra/` are for contributors. The installer doesn't use 
 **More services.** `scripts/deployment/azure/expand-enterprise-topology.sh` adds the isolated executor and the canary to an
 existing installation. For the largest edition it also adds the cost collector and document processing with a virus scanner.
 [Operating and Verification](../operations/operating-and-verification.md) describes the canary.
+The executor comes from the signed release that `--image-tag` names, and Azure copies it into the registry of the
+installation. Pass the version that the installation runs.
 
 **Not built:** the evidence verifier as a part of the installer, a certification of the private network, and jobs for
 catalog reviews and for the archive.

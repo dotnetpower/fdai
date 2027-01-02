@@ -862,6 +862,7 @@
     if (/^\s*(?:resource|param|targetScope)\s+[A-Za-z_][\w]*\s+'/m.test(probe)) return { key: "bicep", label: "BICEP" };
     if (/^\s*(?:resource|data|variable|terraform|provider|module)\s+"[^"]+"/m.test(probe)) return { key: "hcl", label: "TERRAFORM" };
     if (/^(?:select|with|explain)\b/i.test(probe)) return { key: "sql", label: "SQL" };
+    if (/^\s*(?:\$\w+\s*=\s*)?(?:Get|Set|New|Add|Remove|Connect|Invoke|Grant|Update)-[A-Z]\w+/m.test(probe)) return { key: "bash", label: "POWERSHELL" };
     if (/\|\s*(?:where|summarize|project|extend|order\s+by|top|take)\b/i.test(probe)) return { key: "kql", label: "KQL" };
     if (/(?:^|\n)\s*(?:\$\s+)?(?:az|kubectl|helm|terraform|curl|gh|cargo)\s+/m.test(probe)) return { key: "bash", label: "BASH" };
     if (/^\s*FROM\s+\S+/m.test(probe) && /^\s*(?:RUN|WORKDIR|COPY|CMD|ENTRYPOINT)\s+/m.test(probe)) return { key: "dockerfile", label: "DOCKERFILE" };

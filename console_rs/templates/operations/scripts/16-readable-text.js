@@ -201,6 +201,7 @@
       if (checks !== "running" && !isNew) return null;
       const why = {
         undo_not_tested: ["이런 종류의 변경을 되돌릴 수 있는지 처음 한 번 시험해야 합니다. 시험해도 되는 리소스(앱이면 그 클러스터)에 fdai-drill=allowed 태그를 붙이면 FDAI가 시험을 제안합니다.", "The undo of this kind of change has to be tested once. FDAI proposes the test when a resource that may be used for it, or the cluster of an app, has the tag fdai-drill=allowed."],
+        another_change_works_on_it: ["같은 리소스에서 진행 중인 다른 변경이 끝나면 이어서 확인합니다.", "The check goes on when another change of the same resource has ended."],
         executor_not_available: ["조치를 실행하는 서비스에 연결되면 이어서 확인합니다.", "The check goes on when the service that carries out actions can be reached."],
         the_executor_needs_an_update: ["조치를 실행하는 서비스를 업데이트하면 이어서 확인합니다.", "The check goes on after an update of the service that carries out actions."],
       }[String(raw.checks_wait_for || "")];
@@ -530,6 +531,7 @@
         (m) => `지난 판단 ${m[2]}건에 적용해 보면 ${m[1]}건은 연습에서 사람의 확인이 필요 없고 ${m[3]}건은 제안하지 않습니다.`);
       take(/ Another open question proposes the opposite\. Your approval withdraws that one\./, () => "반대로 제안하는 다른 질문이 열려 있습니다. 이 요청을 승인하면 그 질문은 사라집니다.");
       take(/ Nobody can undo this change, so (\d+) different people must approve\./, (m) => `되돌릴 수 없는 변경이라 서로 다른 ${m[1]}명이 승인해야 합니다.`);
+      take(/ Nobody can undo this change\./, () => "되돌릴 수 없는 변경입니다.");
       // A sentence that is not known here is shown as it was written, never dropped.
       const left = rest.replace(/\s+/g, " ").trim();
       if (left) said.push([left, left]);

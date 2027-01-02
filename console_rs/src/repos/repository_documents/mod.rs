@@ -14,6 +14,9 @@ mod reader;
 
 use std::collections::HashMap;
 
+pub(super) use reader::escaped as reader_escaped;
+#[cfg(test)]
+pub(super) use reader::tests::Fake as FakeServer;
 pub use reader::{Place, Service};
 use reader::{File, Reading};
 use serde::Deserialize;
@@ -136,7 +139,7 @@ async fn keep_documents(db: &DbHandle, id: &str, place: &Place, saved: &Value, r
         let doc_id = format!("{DOCUMENT_PREFIX}{}-{}", id.trim_start_matches(DOCUMENT_PREFIX), short_hash(&file.path));
         let title = title_of(file);
         let note = format!("{} · {}", place.repository, reading.commit.chars().take(7).collect::<String>());
-        governance::save_repository_document(db, &doc_id, &title, &file.path, text, &note, actor, &format!("{doc_id}:{at_ms}"))
+        governance::save_connected_document(db, &doc_id, &title, &file.path, text, &note, "repository", actor, &format!("{doc_id}:{at_ms}"))
             .await
             .map_err(|(status, why)| match why["code"].as_str() {
                 Some("document_limit_reached") => (409, "repository_document_limit"),

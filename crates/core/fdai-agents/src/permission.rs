@@ -120,6 +120,10 @@ pub fn operations(change: &Change, resource: &str) -> Vec<String> {
 #[must_use]
 pub fn covers(entry: &str, operation: &str) -> bool {
     let (entry, operation) = (entry.to_ascii_lowercase(), operation.to_ascii_lowercase());
+    // Azure lets `containerApps/*/write` also hold for `containerApps/write`.
+    if entry.contains("/*/") && covers(&entry.replace("/*/", "/"), &operation) {
+        return true;
+    }
     let mut parts = entry.split('*');
     let Some(mut rest) = operation.strip_prefix(parts.next().unwrap_or("")) else {
         return false;
@@ -223,11 +227,17 @@ pub fn usual_role(operation: &str) -> &'static str {
     const ROLES: &[(&str, &str)] = &[
         ("microsoft.resources/tags/", "Tag Contributor"),
         ("microsoft.compute/snapshots/", "Disk Snapshot Contributor"),
+        ("microsoft.compute/disks/begingetaccess/", "Disk Snapshot Contributor"),
         ("microsoft.compute/", "Virtual Machine Contributor"),
         ("microsoft.network/", "Network Contributor"),
         ("microsoft.storage/", "Storage Account Contributor"),
         ("microsoft.keyvault/", "Key Vault Contributor"),
+        ("microsoft.web/serverfarms/", "Web Plan Contributor"),
         ("microsoft.web/", "Website Contributor"),
+        // The role for databases leaves out their audit, and it says nothing about the server.
+        ("microsoft.sql/servers/databases/auditingsettings/", "SQL Security Manager"),
+        ("microsoft.sql/servers/databases/", "SQL DB Contributor"),
+        ("microsoft.sql/servers/", "SQL Server Contributor"),
         ("microsoft.sql/", "SQL DB Contributor"),
         ("microsoft.containerservice/managedclusters/apps/", AKS_APP_ROLE),
         ("microsoft.app/containerapps/", "Container Apps Contributor"),
@@ -320,6 +330,28 @@ mod tests {
             of("remediate.disable-public-access", storage, json!({}))[1],
             "microsoft.storage/storageaccounts/write"
         );
+    }
+
+    #[test]
+    fn a_role_of_container_apps_holds_for_the_app_itself() {
+        let role = "Microsoft.App/containerApps/*/write";
+        assert!(covers(role, "microsoft.app/containerapps/write") && covers(role, "microsoft.app/containerapps/auth/write"));
+        assert!(!covers(role, "microsoft.app/containerapps/delete") && !covers(role, "microsoft.app/containerappswrite"));
+    }
+
+    /// Checked against the definitions of Azure on 2027-01-02.
+    #[test]
+    fn the_named_role_really_has_the_right() {
+        for (operation, role) in [
+            ("microsoft.sql/servers/databases/auditingSettings/write", "SQL Security Manager"),
+            ("microsoft.sql/servers/databases/transparentDataEncryption/write", "SQL DB Contributor"),
+            ("microsoft.sql/servers/write", "SQL Server Contributor"),
+            ("microsoft.web/serverfarms/write", "Web Plan Contributor"),
+            ("microsoft.web/sites/write", "Website Contributor"),
+            ("microsoft.compute/disks/beginGetAccess/action", "Disk Snapshot Contributor"),
+        ] {
+            assert_eq!(usual_role(operation), role, "{operation}");
+        }
     }
 
     #[test]

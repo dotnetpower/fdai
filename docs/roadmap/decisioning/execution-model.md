@@ -496,7 +496,8 @@ Best for: configuration changes, IaC patches, catalog updates, governance change
   the audit after the setting exists. The rule cannot know the workspace, so Forseti adds
   the first one that this installation reads and that the inventory holds. Without one the change stays
   work for a person, and the findings are judged again when a workspace appears. The undo removes the
-  setting and restores the audit. The Executor needs the right to share the key of the workspace there.
+  setting and restores the audit. The Executor needs Log Analytics Contributor on the resource and
+  on the workspace.
 - **Smaller sizes** - `remediate.right-size` gives a container app half of its CPU and memory, or takes one
   instance away from a scale set or an App Service plan. An app with several containers, several active
   revisions or machines of its own stays as it is, because nobody could say which part is too large.
@@ -515,6 +516,15 @@ Best for: configuration changes, IaC patches, catalog updates, governance change
   touches its own rights, and never leaves a subscription without another owner.
 - **Purge protection** - `remediate.enable-purge-protection` has no undo, because Azure does not allow
   one. The approval request says so.
+- **TLS of a storage account** - `remediate.set-tls-policy` holds two settings. The undo of "HTTPS only" restores
+  the earlier value. A raised minimum TLS version has no undo, because Azure Storage refuses TLS 1.0 and 1.1 since
+  February 2026. Forseti gives this change the contract `state_forward_only`, and the approval request says so. The
+  Executor refuses "HTTPS only" for an account with an NFS share, because that share would stop working.
+- **Missing roles** - when Azure refuses a change because of a missing right, the run names the right and the
+  smallest usual built-in role. A rehearsal that failed for this reason comes again after an hour and not after a
+  week. Such a run teaches the agents nothing about the rule.
+- **Work that Azure gives up** - a code that a repetition cannot change, such as `ProvisioningDisabled` or an
+  exceeded quota, ends the change at once. The Executor repeats other failures until the time limit.
 - **Earlier version of an AKS app** - `ops.rollback-kubernetes-rollout` returns one Deployment to a version that
   a person names and that Kubernetes still keeps. It records the images and a fingerprint, never the settings.
   The Executor refuses a paused rollout, a version that is gone, and an app that Flux or Argo CD deploys, because

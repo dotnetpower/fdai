@@ -57,6 +57,7 @@ pub const GROUPS: &[(&str, Text)] = &[
     ("messages", ("알림과 대화", "Alerts and chat")),
     ("mail", ("메일", "Mail")),
     ("code", ("코드 저장소", "Code repositories")),
+    ("documents", ("회사 문서", "Company documents")),
     ("ai", ("AI", "AI")),
     ("azure", ("Azure 추가 자료", "More Azure data")),
     ("security", ("외부 보안 정보", "External security information")),
@@ -134,6 +135,39 @@ pub const FEATURES: &[FirewallFeature] = &[
             "FDAI가 새 메시지를 가져오는 방식이라, 외부에서 들어오는 연결은 필요 없습니다.",
             "FDAI fetches new messages itself, so no connection from outside is needed.",
         ),
+        ..BASE
+    },
+    FirewallFeature {
+        id: "pagerduty",
+        group: "messages",
+        name: ("PagerDuty", "PagerDuty"),
+        purpose: ("알림을 PagerDuty로 보내고 처리 상태 맞추기", "Send alerts to PagerDuty and keep their state the same"),
+        hosts: &["events.pagerduty.com", "api.pagerduty.com", "events.eu.pagerduty.com", "api.eu.pagerduty.com"],
+        own_address: (
+            "미국 지역 계정은 앞의 두 주소만, 유럽 지역 계정은 eu가 들어간 두 주소만 있으면 됩니다.",
+            "An account in the United States needs only the first two addresses, one in Europe only the two with eu.",
+        ),
+        inbound: (
+            "FDAI가 PagerDuty의 상태를 직접 읽으므로, 외부에서 들어오는 연결은 필요 없습니다.",
+            "FDAI reads the state at PagerDuty itself, so no connection from outside is needed.",
+        ),
+        ..BASE
+    },
+    FirewallFeature {
+        id: "servicenow",
+        group: "messages",
+        name: ("ServiceNow", "ServiceNow"),
+        purpose: ("알림마다 ServiceNow 인시던트 만들고 처리 상태 맞추기", "Create a ServiceNow incident for an alert and keep their state the same"),
+        hosts: &["*.service-now.com"],
+        own_address: (
+            "회사의 ServiceNow 주소 하나만 있으면 됩니다. 예: 회사이름.service-now.com",
+            "Only the ServiceNow address of your company is needed, such as company.service-now.com.",
+        ),
+        inbound: (
+            "FDAI가 ServiceNow의 상태를 직접 읽으므로, 외부에서 들어오는 연결은 필요 없습니다.",
+            "FDAI reads the state at ServiceNow itself, so no connection from outside is needed.",
+        ),
+        settings: &["FDAI_ALERT_SERVICENOW_URL"],
         ..BASE
     },
     FirewallFeature {
@@ -236,6 +270,50 @@ pub const FEATURES: &[FirewallFeature] = &[
             "FDAI_DELIBERATION_FRONTIER_ENDPOINT",
             "FDAI_DELIBERATION_CRITIC_ENDPOINT",
         ],
+        ..BASE
+    },
+    FirewallFeature {
+        id: "documents-notion",
+        group: "documents",
+        name: ("Notion 문서", "Notion documents"),
+        purpose: ("FDAI와 공유한 Notion 페이지를 읽어 AI 채팅의 근거로 사용", "Read the Notion pages shared with FDAI as evidence for the AI chat"),
+        hosts: &["api.notion.com"],
+        ..BASE
+    },
+    FirewallFeature {
+        id: "documents-confluence",
+        group: "documents",
+        name: ("Confluence 문서", "Confluence documents"),
+        purpose: ("연결한 Confluence 스페이스의 문서 읽기", "Read the documents of a connected Confluence space"),
+        hosts: &["*.atlassian.net"],
+        own_address: (
+            "회사의 Confluence 주소 하나만 있으면 됩니다. 예: 회사이름.atlassian.net",
+            "Only the Confluence address of your company is needed, such as company.atlassian.net.",
+        ),
+        settings: &["FDAI_DOCUMENTS_CONFLUENCE_URL"],
+        ..BASE
+    },
+    FirewallFeature {
+        id: "documents-sharepoint",
+        group: "documents",
+        name: ("SharePoint 문서", "SharePoint documents"),
+        purpose: ("연결한 SharePoint 사이트의 파일 읽기", "Read the files of a connected SharePoint site"),
+        hosts: &["*.sharepoint.com"],
+        own_address: (
+            "회사의 SharePoint 주소 하나만 있으면 됩니다. 예: 회사이름.sharepoint.com",
+            "Only the SharePoint address of your company is needed, such as company.sharepoint.com.",
+        ),
+        ..BASE
+    },
+    FirewallFeature {
+        id: "documents-web",
+        group: "documents",
+        name: ("웹 페이지 문서", "Documents on web pages"),
+        purpose: ("지식으로 등록한 웹 페이지 읽기", "Read the web pages that were added as knowledge"),
+        own_address: (
+            "등록할 웹 페이지의 주소를 적어 요청하세요.",
+            "Name the address of the web page in the request.",
+        ),
         ..BASE
     },
     FirewallFeature {
@@ -425,6 +503,7 @@ pub const NOT_CALLED: &[(&str, &str)] = &[
     ("portal.azure.com", "link for the reader"),
     ("entra.microsoft.com", "link for the reader"),
     ("api.slack.com", "link for the reader"),
+    ("www.notion.so", "link for the reader"),
     ("app.slack.com", "link for the reader"),
     ("teams.microsoft.com", "link for the reader"),
     ("teams.cloud.microsoft", "link for the reader"),

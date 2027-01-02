@@ -359,8 +359,14 @@ pub(super) async fn documents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
             "NO section holds all of the searched words. A section without the words of the subject is not about it: then say that no document about it was uploaded, and name the found one only as another document."
         ));
     }
+    let is_outside = |r: &Vec<Option<String>>| crate::repos::outside_documents::is_outside_document(&cell_str(r, 0));
+    let originals = if hits.iter().any(|r| is_outside(r)) { crate::repos::outside_documents::originals(db).await } else { std::collections::HashMap::new() };
+    if !originals.is_empty() {
+        result.lines.push(String::from("A section with an original was read from a page outside FDAI. When the answer uses it, name the document as a link to its original and say the day it was read."));
+    }
     for r in hits {
-        result.lines.push(format!("- {} | source {}{} | {}", cell_str(r, 1), cell_str(r, 2), missing_words(&wanted, &cell_str(r, 7)), cell_str(r, 3)));
+        let original = originals.get(&cell_str(r, 0)).map_or(String::new(), |(link, at)| format!(" | original {link} | read {}", fdai_http_runtime::format_utc_rfc3339(u64::try_from(at / 1000).unwrap_or(0)).chars().take(10).collect::<String>()));
+        result.lines.push(format!("- {} | source {}{original}{} | {}", cell_str(r, 1), cell_str(r, 2), missing_words(&wanted, &cell_str(r, 7)), cell_str(r, 3)));
         result.identifier(&cell_str(r, 1));
         result.identifier(&cell_str(r, 0));
         let at = cell_str(r, 6);
@@ -417,6 +423,28 @@ mod tests {
         assert!(mixed.total == Some(1) && mixed.lines[0].contains("없는 규칙 이름"), "{:?}", mixed.lines);
         assert_eq!((in_words.total, subject.total), (Some(1), Some(2)), "a subject keeps every rule");
         assert_eq!((clean.total, clean.name_not_found), (Some(0), false), "a known rule without violations is a real zero");
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_document_of_another_place_brings_its_original_and_the_day() {
+        let graph = TestGraph::create("chat_originals", &[], &[]).await;
+        graph
+            .run(
+                "CREATE TABLE IF NOT EXISTS state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz); \
+                 CREATE TABLE IF NOT EXISTS knowledge_chunk (chunk_id text, doc_id text, text text, source_ref text, metadata jsonb, created_at timestamptz DEFAULT now()); \
+                 INSERT INTO knowledge_chunk (chunk_id, doc_id, text, source_ref, metadata) VALUES \
+                   ('1', 'src-a-1', 'Gateway failover steps', '/governance/documents?doc=src-a-1', '{\"title\": \"Failover\"}'), \
+                   ('2', 'udoc-b', 'Gateway contacts', '/governance/documents?doc=udoc-b', '{\"title\": \"Contacts\"}'); \
+                 INSERT INTO state_kv (key, value) VALUES ('operator-state:governance:document-sources:v1', \
+                   '{\"sources\": {\"src-a\": {\"read_at_ms\": 1798848000000, \"documents\": [{\"doc_id\": \"src-a-1\", \"link\": \"https://wiki.example.com/failover\"}]}}}')",
+            )
+            .await;
+        let found = documents(&graph.db, &EvidenceLookup { source: String::from("document"), text: String::from("gateway"), ..EvidenceLookup::default() }).await;
+        graph.remove().await;
+        let line = |title: &str| found.lines.iter().find(|line| line.starts_with(&format!("- {title}"))).cloned().unwrap_or_default();
+        assert!(line("Failover").contains("| original https://wiki.example.com/failover | read 2027-01-02 |"), "{:?}", found.lines);
+        assert!(!line("Contacts").is_empty() && !line("Contacts").contains("original"), "{:?}", found.lines);
     }
 
     #[tokio::test]

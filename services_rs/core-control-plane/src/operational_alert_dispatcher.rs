@@ -1109,6 +1109,7 @@ fn alert_dedup_key(event: &OperationalAlertEvent, part: Option<&str>) -> String 
     dedup_key(&event.source, &event.alert_kind, &event.resource_id, part)
 }
 
+pub(crate) mod alert_desks;
 mod alert_digest;
 mod alert_exceptions;
 pub(crate) mod alert_mutes;

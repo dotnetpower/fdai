@@ -28,6 +28,10 @@ pub_out="$(bash "$SCRIPTS_DIR/publish-console-release.sh" \
   --dry-run)"
 grep -q '"component": "pg-migrator"' <<<"$pub_out"
 grep -q '"anonymous_pull": true' <<<"$pub_out"
+# An installation without the executor refuses a plan that names it, so the executor isn't one of the `images`.
+sed -n '/^{/,/^}/p' <<<"$pub_out" | jq -e '([.images[].component] | index("isolated-executor") == null)
+  and (.optional_images | length == 1 and .[0].component == "isolated-executor")' >/dev/null \
+  || { echo "FAIL: the executor must stand in optional_images and not in images" >&2; exit 1; }
 
 # --- Test 13b: change titles since the previous release are recorded, and an unknown range is not ---
 echo "[test] 13b. publish-console-release.sh records change titles since the newest older release"
@@ -70,7 +74,7 @@ missing="$(jq -cn '[{id:"0.6.10",commit:("d"*40)}]')"
   || { echo "FAIL: a manifest without a known range must not claim changes" >&2; exit 1; }
 
 # --- Test 18: publish-console-release.sh --buildx-cache-ref uses registry cache and exports once per stack ---
-echo "[test] 18. publish-console-release.sh --buildx-cache-ref reads 3x and exports 1x for console stack + 1x for lifecycle-agent"
+echo "[test] 18. publish-console-release.sh --buildx-cache-ref reads 4x and exports 1x for console stack + 1x for lifecycle-agent"
 cat > "$MOCK_BIN/docker" <<'MOCK_DOCKER'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -96,8 +100,8 @@ cache_from_calls="$(grep -c ' --cache-from type=registry,ref=ghcr.io/dotnetpower
 cache_to_calls="$(grep -c ' --cache-to type=registry,ref=ghcr.io/dotnetpower/fdai/buildcache:release-console-stack,mode=max,image-manifest=true,oci-mediatypes=true ' "$MOCK_LOG")"
 agent_cache_from_calls="$(grep -c ' --cache-from type=registry,ref=ghcr.io/dotnetpower/fdai/buildcache:release-console-stack-lifecycle-agent ' "$MOCK_LOG")"
 agent_cache_to_calls="$(grep -c ' --cache-to type=registry,ref=ghcr.io/dotnetpower/fdai/buildcache:release-console-stack-lifecycle-agent,mode=max,image-manifest=true,oci-mediatypes=true ' "$MOCK_LOG")"
-[[ "$buildx_calls" -eq 5 ]] || { echo "FAIL: expected 5 docker buildx build calls (3 console + 1 cache upload + 1 lifecycle-agent), got $buildx_calls" >&2; exit 1; }
-[[ "$cache_from_calls" -eq 4 ]] || { echo "FAIL: expected 4 console registry --cache-from calls, got $cache_from_calls" >&2; exit 1; }
+[[ "$buildx_calls" -eq 6 ]] || { echo "FAIL: expected 6 docker buildx build calls (4 stack images + 1 cache upload + 1 lifecycle-agent), got $buildx_calls" >&2; exit 1; }
+[[ "$cache_from_calls" -eq 5 ]] || { echo "FAIL: expected 5 console registry --cache-from calls, got $cache_from_calls" >&2; exit 1; }
 [[ "$cache_to_calls" -eq 1 ]] || { echo "FAIL: expected exactly 1 console registry --cache-to export, got $cache_to_calls" >&2; exit 1; }
 [[ "$agent_cache_from_calls" -eq 1 ]] || { echo "FAIL: expected 1 lifecycle-agent registry --cache-from call, got $agent_cache_from_calls" >&2; exit 1; }
 [[ "$agent_cache_to_calls" -eq 1 ]] || { echo "FAIL: expected 1 lifecycle-agent registry --cache-to export, got $agent_cache_to_calls" >&2; exit 1; }
@@ -114,7 +118,7 @@ MOCK_AGENT_CACHE_HIT=1 MOCK_PUBLISH_DIGEST="$DG_CORE" MOCK_PUBLISH_VERSION="1.13
     --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
     --buildx-cache-ref ghcr.io/dotnetpower/fdai/buildcache:release-console-stack >/dev/null
 reused_buildx_calls="$(grep -c '^DOCKER: buildx build ' "$MOCK_LOG")"
-[[ "$reused_buildx_calls" -eq 4 ]] || { echo "FAIL: expected 4 console docker buildx build calls (3 images + 1 cache upload) when lifecycle-agent is reused, got $reused_buildx_calls" >&2; exit 1; }
+[[ "$reused_buildx_calls" -eq 5 ]] || { echo "FAIL: expected 5 console docker buildx build calls (4 images + 1 cache upload) when lifecycle-agent is reused, got $reused_buildx_calls" >&2; exit 1; }
 grep -q '^DOCKER: buildx imagetools create -t pubfdai.azurecr.io/fdai-lifecycle-agent:1.13.0 pubfdai.azurecr.io/fdai-lifecycle-agent:agent-' "$MOCK_LOG" || {
   echo "FAIL: expected docker buildx imagetools create reuse for fdai-lifecycle-agent" >&2
   exit 1
@@ -136,7 +140,7 @@ publish_scanned() {
 }
 line_of() { grep -nE -m1 -- "$1" "$MOCK_LOG" | cut -d: -f1; }
 publish_scanned --trivy-scan || { cat "$TMPDIR_TEST/publish.out" >&2; echo "FAIL: scanned publish failed" >&2; exit 1; }
-for repo in fdai-core-control-plane fdai-operator-service fdai-console-v1 fdai-pg-migrator fdai-lifecycle-agent; do
+for repo in fdai-core-control-plane fdai-operator-service fdai-console-v1 fdai-isolated-executor fdai-pg-migrator fdai-lifecycle-agent; do
   scan_at="$(line_of "^TRIVY: image --exit-code 1 .*/${repo}:")"
   push_at="$(line_of "^DOCKER: (push .*/${repo}:|buildx imagetools create .*/${repo}:)")"
   [[ -n "$scan_at" && -n "$push_at" && "$scan_at" -lt "$push_at" ]] \
@@ -246,7 +250,7 @@ mig_scan_line="$(line_of "^TRIVY: image .*fdai-pg-migrator:ci-aaaaaaaaaa")"
 con_build_line="$(line_of "^DOCKER: buildx build .*--target console ")"
 [[ -n "$mig_scan_line" && -n "$con_build_line" && "$mig_scan_line" -lt "$con_build_line" ]] \
   || { echo "FAIL: fdai-pg-migrator scan must run before console build (mig=$mig_scan_line con=$con_build_line)" >&2; exit 1; }
-for comp in core-control-plane operator-service console-v1 pg-migrator; do
+for comp in core-control-plane operator-service console-v1 isolated-executor pg-migrator; do
   grep -qx "${comp}=${DG_CORE}" "$stack_dg_file" || { echo "FAIL: missing ${comp} in stack digest output" >&2; exit 1; }
 done
 ! grep -q "fdai-lifecycle-agent" "$MOCK_LOG" || { echo "FAIL: --only-stack must not build lifecycle-agent" >&2; exit 1; }
@@ -273,9 +277,9 @@ publish_reused() { # <revision in the registry> [image that fails its scan]
       --digest-output-file "$stack_dg_file" >/dev/null 2>&1
 }
 publish_reused aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa || { echo "FAIL: reuse of tagged images failed" >&2; exit 1; }
-! grep -qE '^DOCKER: (buildx build |push .*fdai-(console-v1|operator-service|core-control-plane):)' "$MOCK_LOG" \
+! grep -qE '^DOCKER: (buildx build |push .*fdai-(console-v1|operator-service|core-control-plane|isolated-executor):)' "$MOCK_LOG" \
   || { echo "FAIL: images of the same commit must be reused without a build" >&2; exit 1; }
-for repo in fdai-console-v1 fdai-operator-service fdai-core-control-plane; do
+for repo in fdai-console-v1 fdai-operator-service fdai-core-control-plane fdai-isolated-executor; do
   grep -q "^TRIVY: image .*/${repo}:ci-aaaaaaaaaa" "$MOCK_LOG" || { echo "FAIL: reused ${repo} was not scanned" >&2; exit 1; }
   grep -q "^AZ: acr import .*/${repo}@${DG_CORE}" "$MOCK_LOG" || { echo "FAIL: reused ${repo} was not mirrored" >&2; exit 1; }
   grep -qx "${repo#fdai-}=${DG_CORE}" "$stack_dg_file" || { echo "FAIL: missing digest of reused ${repo}" >&2; exit 1; }
@@ -312,12 +316,12 @@ PATH="$SPLIT_BIN:$PATH" MOCK_MIRROR_HAS_DIGEST=1 MOCK_PUBLISH_VERSION="1.20.0" \
     --version 1.20.0 --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
     --skip-build \
     --component-digest "core-control-plane=${DG_CORE}" \
-    --component-digest "operator-service=${DG_OP}" \
+    --component-digest "operator-service=${DG_OP}" --component-digest "isolated-executor=${DG_OP}" \
     --component-digest "console-v1=${DG_WEB}" \
     --component-digest "pg-migrator=${DG_MIG}" \
     --component-digest "lifecycle-agent=${DG_OLD}" >/dev/null
 ! grep -q '^AZ: acr import ' "$MOCK_LOG" || { echo "FAIL: must skip acr import when mirror already contains digest" >&2; exit 1; }
-for repo_pair in "fdai-core-control-plane:${DG_CORE}" "fdai-operator-service:${DG_OP}" "fdai-console-v1:${DG_WEB}" "fdai-pg-migrator:${DG_MIG}" "fdai-lifecycle-agent:${DG_OLD}"; do
+for repo_pair in "fdai-core-control-plane:${DG_CORE}" "fdai-operator-service:${DG_OP}" "fdai-isolated-executor:${DG_OP}" "fdai-console-v1:${DG_WEB}" "fdai-pg-migrator:${DG_MIG}" "fdai-lifecycle-agent:${DG_OLD}"; do
   r="${repo_pair%%:*}"
   d="${repo_pair#*:}"
   grep -q "^DOCKER: buildx imagetools create -t pubfdai\.azurecr\.io/${r}:1\.20\.0 pubfdai\.azurecr\.io/${r}@${d}$" "$MOCK_LOG" \
@@ -335,7 +339,7 @@ publish_version() { # <version> [argument...]
     --version "$version" --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --skip-build "$@" \
     > "$TMPDIR_TEST/version.out" 2>&1
 }
-CI_DIGESTS=(--component-digest "core-control-plane=${DG_CORE}" --component-digest "operator-service=${DG_OP}"
+CI_DIGESTS=(--component-digest "core-control-plane=${DG_CORE}" --component-digest "operator-service=${DG_OP}" --component-digest "isolated-executor=${DG_OP}"
   --component-digest "console-v1=${DG_WEB}" --component-digest "pg-migrator=${DG_MIG}" --component-digest "lifecycle-agent=${DG_OLD}")
 publish_version 1.20.1 "${CI_DIGESTS[@]}" || { cat "$TMPDIR_TEST/version.out" >&2; echo "FAIL: publication with a version failed" >&2; exit 1; }
 for repo_pair in "fdai-core-control-plane:${DG_CORE}" "fdai-operator-service:${DG_OP}" "fdai-console-v1:${DG_WEB}"; do
@@ -364,7 +368,7 @@ if PATH="$SPLIT_BIN:$PATH" MOCK_SRC_MISSING_DIGEST=1 MOCK_PUBLISH_VERSION="1.21.
     --version 1.21.0 --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
     --skip-build \
     --component-digest "core-control-plane=${DG_CORE}" \
-    --component-digest "operator-service=${DG_OP}" \
+    --component-digest "operator-service=${DG_OP}" --component-digest "isolated-executor=${DG_OP}" \
     --component-digest "console-v1=${DG_WEB}" \
     --component-digest "pg-migrator=${DG_MIG}" \
     --component-digest "lifecycle-agent=${DG_OLD}" >/dev/null 2>&1; then
@@ -377,7 +381,7 @@ if PATH="$SPLIT_BIN:$PATH" MOCK_CATALOG_ALREADY_REGISTERED="1.3.0" MOCK_PUBLISH_
     --version 1.3.0 --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
     --skip-build \
     --component-digest "core-control-plane=${DG_CORE}" \
-    --component-digest "operator-service=${DG_OP}" \
+    --component-digest "operator-service=${DG_OP}" --component-digest "isolated-executor=${DG_OP}" \
     --component-digest "console-v1=${DG_WEB}" \
     --component-digest "pg-migrator=${DG_MIG}" \
     --component-digest "lifecycle-agent=${DG_OLD}" >/dev/null 2>&1; then
@@ -411,7 +415,7 @@ publish_signed() { # <version>
       --version "$1" --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
       --skip-build --sign-images \
       --component-digest "core-control-plane=${DG_CORE}" \
-      --component-digest "operator-service=${DG_OP}" \
+      --component-digest "operator-service=${DG_OP}" --component-digest "isolated-executor=${DG_OP}" \
       --component-digest "console-v1=${DG_WEB}" \
       --component-digest "pg-migrator=${DG_MIG}" \
       --component-digest "lifecycle-agent=${DG_OLD}" > "$TMPDIR_TEST/sign.out" 2>&1
@@ -435,8 +439,8 @@ grep -q "^DOCKER: run .*FDAI_IMAGE_SIGNER_IDENTITY=https://github.com/example/re
 MOCK_AGENT_VERBS= publish_signed 1.23.0 || { echo "FAIL: a release with an older agent must be published" >&2; exit 1; }
 : > "$MOCK_SIGNED"
 publish_signed 1.24.0 || { cat "$TMPDIR_TEST/sign.out" >&2; echo "FAIL: signed publish failed" >&2; exit 1; }
-[[ "$(sort -u "$MOCK_SIGNED" | wc -l)" == 11 && "$(wc -l < "$MOCK_SIGNED")" == 11 ]] \
-  || { echo "FAIL: each of the 5 images, its version tag and the database image must be signed exactly once" >&2; exit 1; }
+[[ "$(sort -u "$MOCK_SIGNED" | wc -l)" == 13 && "$(wc -l < "$MOCK_SIGNED")" == 13 ]] \
+  || { echo "FAIL: each of the 6 images, its version tag and the database image must be signed exactly once" >&2; exit 1; }
 grep -q '/fdai-pgvector@sha256:' "$MOCK_SIGNED" && grep -q '^DOCKER: run .* verify-image-signatures .*fdai-pgvector@sha256:' "$MOCK_LOG" \
   || { echo "FAIL: the database image must be signed and checked with the release" >&2; exit 1; }
 grep -q -- '^COSIGN: verify --certificate-identity https://github.com/example/repo/.github/workflows/release.yml@refs/heads/main ' "$MOCK_LOG" \

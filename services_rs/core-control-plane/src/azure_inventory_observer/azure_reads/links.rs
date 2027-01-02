@@ -4,7 +4,7 @@
 //! The connection of Azure to another site: whether each VPN tunnel stands and since when, why its negotiation fails,
 //! and whether both paths of an ExpressRoute circuit answer. The shared key of a connection is never read.
 
-use super::backends::Part;
+use super::backends::{Part, not_read};
 use super::free_query::rows_of;
 use super::*;
 
@@ -127,7 +127,9 @@ impl Reader<'_> {
                 Err(why) => found.notes.push(format!("connection {} was not read: {}", last_part(id), plain_error(&why, "").chars().take(160).collect::<String>())),
             }
         }
-        let sites: BTreeMap<String, String> = self.rows_by_id(&peers, "id = tolower(id), address = coalesce(tostring(properties.gatewayIpAddress), tostring(properties.fqdn)), ranges = tostring(properties.localNetworkAddressSpace.addressPrefixes)").await.unwrap_or_default().iter()
+        let sites = self.rows_by_id(&peers, "id = tolower(id), address = coalesce(tostring(properties.gatewayIpAddress), tostring(properties.fqdn)), ranges = tostring(properties.localNetworkAddressSpace.addressPrefixes)").await;
+        found.notes.extend(not_read(&[("the addresses of the other sites", sites.as_ref().err())]));
+        let sites: BTreeMap<String, String> = sites.iter().flatten()
             .filter(|row| !text(row, "address").is_empty()).map(|row| (text(row, "id").to_string(), format!("address {}, its networks {}", text(row, "address"), text(row, "ranges")))).collect();
         known.sort_by_key(|one| text(&one["properties"], "connectionStatus") == "Connected");
         found.lines.extend(known.iter().map(|one| connection_line(one, &sites)));
@@ -165,6 +167,12 @@ impl Reader<'_> {
             self.get(&own), self.split(id, "TunnelAverageBandwidth", "Average", step, span, each), self.split(id, "TunnelIngressPacketDropCount", "Total", step, span, each), self.split(id, "TunnelEgressPacketDropCount", "Total", step, span, each),
             self.split(id, "BgpPeerStatus", "Average", step, span, "BgpPeerAddress eq '*'"), ask(events), ask(failures), ask(routes),
         );
+        found.notes.extend(not_read(&[
+            ("the size of the gateway", own.as_ref().err()), ("what the tunnels carried", carried.as_ref().err()), ("lost packets coming in", lost_in.as_ref().err()), ("lost packets going out", lost_out.as_ref().err()),
+            ("the state of BGP", peers.as_ref().err()),
+            // When the whole log was not read, the note below says so once.
+            ("failed negotiations", failures.as_ref().err().filter(|_| events.is_ok())), ("changes of BGP and maintenance", routes.as_ref().err().filter(|_| events.is_ok())),
+        ]));
         if let Ok(own) = own {
             let own = &own["properties"];
             found.lines.push(format!("gateway {}: {} {}, {}, {}", last_part(id), text(own, "gatewayType"), own["sku"]["name"].as_str().unwrap_or("?"), if own["activeActive"] == true { "both instances active" } else { "one instance active, so a change of it interrupts the tunnels for up to a few minutes" }, text(own, "provisioningState")));
@@ -212,6 +220,10 @@ impl Reader<'_> {
         if peerings.is_empty() {
             found.notes.push(String::from("the circuit has no peering, so no network is reached through it"));
         }
+        found.notes.extend(not_read(&[
+            ("the connection to the router (ARP)", arp.as_ref().err()), ("the exchange of routes (BGP)", bgp.as_ref().err()), ("the traffic into Azure", came.as_ref().err()), ("the traffic out of Azure", went.as_ref().err()),
+            ("what was dropped into Azure", dropped_in.as_ref().err()), ("what was dropped out of Azure", dropped_out.as_ref().err()),
+        ]));
         for (parts, what) in [(arp, "connection to the router (ARP)"), (bgp, "exchange of routes (BGP)")] {
             found.lines.extend(parts.unwrap_or_default().iter().filter(|part| !part.points.is_empty()).map(|part| path_line(what, part)));
         }

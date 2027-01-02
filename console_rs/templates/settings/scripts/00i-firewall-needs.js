@@ -10,6 +10,7 @@
     "integration:slack": ["slack"],
     "integration:telegram": ["telegram"],
     "integration:webhooks": ["own-webhook"],
+    "integration:alert-desks": ["pagerduty", "servicenow"],
     "integration:email-advisory": ["mail-logic-app", "mail-communication-services", "mail-smtp"],
     "integration:azure-alerts": ["azure-alerts"],
     "integration:document-ocr": ["document-reading"],

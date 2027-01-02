@@ -171,6 +171,7 @@
     /** A change that needs an approval, and nobody has been asked yet. */
     const RUN_LINED_UP = ["neutral", ["요청 순서 대기", "Not asked yet"], ["승인이 필요하지만 아직 요청하지 않았습니다. 승인 요청은 한 번에 20건까지만 열어 둡니다.", "It needs an approval, and nobody has been asked yet. Only 20 requests are open at once."], ["지금 할 일은 없습니다. 앞의 요청이 끝나면 승인 요청 화면에 올라옵니다.", "Nothing to do now. It appears on the approval screen when earlier requests are done."]];
     const RUN_HOLDS = {
+      another_change_works_on_it: ["같은 리소스에서 진행 중인 다른 변경이 끝나기를 기다립니다.", "It waits until another change of the same resource has ended."],
       executor_not_available: ["조치를 실행하는 서비스에 연결할 수 없습니다.", "The service that carries out actions cannot be reached."],
       installation_not_activated: ["이 설치에서 실제 변경을 아직 허용하지 않았습니다.", "This installation does not allow real changes yet."],
       executor_target_locked: ["다른 작업이 같은 리소스를 바꾸고 있습니다.", "Another action is changing the same resource."],

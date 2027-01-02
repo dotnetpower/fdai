@@ -22,6 +22,7 @@ pub mod labs;
 pub mod operations;
 pub mod overview;
 pub mod private_aks;
+pub mod outside_documents;
 pub mod repository_documents;
 pub mod service_bridge;
 pub mod settings;
@@ -219,6 +220,7 @@ pub fn router() -> Router<AppState> {
         .merge(agents::router())
         .merge(governance::router())
         .merge(repository_documents::router())
+        .merge(outside_documents::router())
         .merge(evidence::router())
         .merge(settings::router())
         .merge(labs::router())

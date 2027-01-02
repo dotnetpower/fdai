@@ -18,11 +18,31 @@ use std::time::Instant;
 
 pub(super) const MAX_FILES: usize = 5;
 
+/// What the model has to know about a file of which it gets only counts. Without this it says that the
+/// rows are not in the file.
+fn held_back(analysis: &ChatAttachmentAnalysis) -> String {
+    let name = &analysis.filename;
+    if analysis.general_summary.is_some() {
+        format!(
+            "The file {name} HAS its rows, but they were not given to you: this Console does not send table rows to the AI model, by a setting that is off. \
+             Only the counts below were given. Never say that the file has no such rows or that it lacks them. When the question needs them, say that \
+             table rows are not given to the AI model with the present setting, and that an Owner can turn on \
+             \"첨부한 표의 행을 AI 모델에 보내기\" (in English \"Send rows of attached tables to the AI model\") under 설정 > 실행 환경 · 수집기 \
+             (Settings > Environment and collectors), and then attach the file again.\n\n"
+        )
+    } else {
+        format!(
+            "The file {name} HAS its rows, but FDAI gives only counts of a log about persons to the AI model, whatever the settings are. \
+             Never say that the file has no such rows. When the question needs them, say this.\n\n"
+        )
+    }
+}
+
 /// A log about persons and a table without its rows have only counts. Their counts are the text then.
 fn text_of(analysis: ChatAttachmentAnalysis) -> (String, AttachedDocument) {
     let counts = || AttachedDocument {
         unit: String::from("section"),
-        parts: vec![(1, render_attachment_analysis_markdown(&analysis, "", true))],
+        parts: vec![(1, format!("{}{}", held_back(&analysis), render_attachment_analysis_markdown(&analysis, "", true)))],
         total_parts: 1,
         ..AttachedDocument::default()
     };
@@ -111,6 +131,20 @@ mod tests {
         assert!(text(0).contains("plan.md") && text(0).contains("Monday"), "{}", text(0));
         assert!(text(1).contains("jobs.csv") && text(1).contains("job=backup"), "{}", text(1));
         assert!(text(2).contains("plan.md (2)") && text(2).contains("Friday"), "{}", text(2));
+    }
+
+    #[test]
+    fn a_table_without_its_rows_says_that_a_setting_holds_them_back() {
+        let read = |name: &str, text: &str| analyze_attachment(name, text.as_bytes(), 0, false).unwrap();
+        let all = joined(vec![read("a.csv", "host,cpu\nweb-1,91\nweb-2,12\n"), read("app.log", "12:00 web-1 timeout")], Instant::now());
+        let planned = with_document(PlannedEvidence::unread(), &all.filename, all.document.as_ref().unwrap(), "Which host is the busiest?");
+        let text = |n: usize| planned.results[n].lines.join("\n");
+        assert!(text(0).contains("a.csv HAS its rows") && text(0).contains("첨부한 표의 행을 AI 모델에 보내기") && text(0).contains("Owner"), "{}", text(0));
+        assert!(!text(0).contains("web-2"), "{}", text(0));
+        assert!(text(1).contains("timeout") && !text(1).contains("HAS its rows"), "{}", text(1));
+        let persons = joined(vec![read("signins.csv", "createdDateTime,userPrincipalName,ipAddress,resultType\n2027-01-01T00:00:00Z,kim@contoso.example,10.1.2.3,50126\n"), read("a.txt", "note")], Instant::now());
+        let planned = with_document(PlannedEvidence::unread(), &persons.filename, persons.document.as_ref().unwrap(), "Who failed?");
+        assert!(planned.results[0].lines.join("\n").contains("whatever the settings are"), "{:?}", planned.results[0].lines);
     }
 
     #[test]

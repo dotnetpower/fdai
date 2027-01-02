@@ -218,6 +218,15 @@ fn verify_catalog_selection(
             selected.insert(String::from(optional), digest);
         }
     }
+    // Only some installations have these, so they are not part of an update plan.
+    for image in manifest.get("optional_images").and_then(Value::as_array).into_iter().flatten() {
+        let text = |key: &str| image.get(key).and_then(Value::as_str);
+        if let (Some("isolated-executor"), Some(digest)) =
+            (text("component"), text("image_digest").filter(|digest| is_valid_sha256_digest(digest)))
+        {
+            selected.insert(String::from("isolated-executor"), digest.to_owned());
+        }
+    }
     Ok(InstallRelease {
         release_version: id.into(),
         registry: registry.into(),
@@ -269,6 +278,10 @@ mod tests {
                     {"component": "pg-migrator", "image_digest": mig_digest},
                     {"component": "lifecycle-agent", "image_digest": mig_digest},
                 ],
+                "optional_images": [
+                    {"component": "isolated-executor", "image_digest": mig_digest},
+                    {"component": "something-else", "image_digest": mig_digest},
+                ],
             }).to_string();
             let signature = STANDARD.encode(signer.sign(manifest.as_bytes()).as_ref());
             json!({"id": id, "manifest": manifest, "signature": signature, "published_at": at, "recalled_at": recalled})
@@ -296,6 +309,8 @@ mod tests {
         assert_eq!(&selected.images["console-v1"], &digest);
         assert_eq!(&selected.images["pg-migrator"], &mig_digest);
         assert_eq!(&selected.images["lifecycle-agent"], &mig_digest);
+        assert_eq!(&selected.images["isolated-executor"], &mig_digest, "services are added from the same release");
+        assert!(!selected.images.contains_key("something-else"));
         let selected_all = select(raw.as_bytes(), "all", None, now)?;
         assert_eq!(selected_all.release_version, "1.10.0");
         assert!(select(raw.as_bytes(), "RELEASE", Some("9.0.0"), now).is_err());

@@ -68,7 +68,7 @@ export function buildCliUpgradeCommands(params: {
   const hubUrl = params.releaseHubUrl.trim() || "https://hub.msfdai.com";
   return {
     migrateDbCmd: `# 1. Self-hosted -> Managed PostgreSQL (zero-data-loss + audit hash-chain verification)\nbash scripts/deployment/azure/migrate-db-to-managed.sh \\\n  --resource-group <your-existing-rg> --runtime ${rt} --dry-run`,
-    expandTopologyCmd: `# 2. Expand Enterprise workloads + CronJobs with dedicated uami-fdai-executor\nbash scripts/deployment/azure/expand-enterprise-topology.sh \\\n  --resource-group <your-existing-rg> --edition ${params.targetEdition} --runtime ${rt} --dry-run`,
+    expandTopologyCmd: `# 2. Expand Enterprise workloads + CronJobs with dedicated uami-fdai-executor\nbash scripts/deployment/azure/expand-enterprise-topology.sh \\\n  --resource-group <your-existing-rg> --edition ${params.targetEdition} --runtime ${rt} \\\n  --image-tag <your-version> --release-hub-url ${hubUrl} --dry-run`,
     inPlaceCliCmd: `bash scripts/deployment/azure/deploy-console-azure.sh \\\n  --upgrade-edition ${params.targetEdition} \\\n  --attach-upgrade-profile \\\n  --runtime ${rt} \\\n  --resource-group <your-existing-rg> \\\n  --release-hub-url ${hubUrl}`,
   };
 }

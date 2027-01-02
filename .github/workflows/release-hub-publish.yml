@@ -128,7 +128,7 @@ jobs:
             exit 0
           fi
           changed="$(git diff --name-only HEAD^1 HEAD 2>/dev/null || true)"
-          if grep -Eq '^(Cargo\.toml|Cargo\.lock|deny\.toml|console_rs/|crates/|services_rs/core-control-plane/|services_rs/operator-service/|migrations/|rule-catalog/|config/|policies/|lifecycle_rs/agent/|tools/fdai-code-analyzer/|tools/architecture-diagrams/assets/azure/|security/integrity/upstream-signing-key\.pub|deploy_rs/Dockerfile\.(distroless|hubs\.rust)|scripts/deployment/azure/publish-console-release\.sh|\.github/workflows/release-hub-publish\.yml)' <<<"$changed"; then
+          if grep -Eq '^(Cargo\.toml|Cargo\.lock|deny\.toml|console_rs/|crates/|services_rs/core-control-plane/|services_rs/operator-service/|services_rs/isolated-executor/|migrations/|rule-catalog/|config/|policies/|lifecycle_rs/agent/|tools/fdai-code-analyzer/|tools/architecture-diagrams/assets/azure/|security/integrity/upstream-signing-key\.pub|deploy_rs/Dockerfile\.(distroless|hubs\.rust)|scripts/deployment/azure/publish-console-release\.sh|\.github/workflows/release-hub-publish\.yml)' <<<"$changed"; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
             echo "Console stack inputs changed; proceeding with DEV release build."
           else
@@ -169,6 +169,7 @@ jobs:
       core_digest: ${{ steps.digests.outputs.core-control-plane }}
       operator_digest: ${{ steps.digests.outputs.operator-service }}
       console_digest: ${{ steps.digests.outputs.console-v1 }}
+      executor_digest: ${{ steps.digests.outputs.isolated-executor }}
       migrator_digest: ${{ steps.digests.outputs.pg-migrator }}
     steps:
       - name: Checkout repository
@@ -564,6 +565,7 @@ jobs:
           CORE_DIGEST: ${{ needs.build-console-stack.outputs.core_digest }}
           OPERATOR_DIGEST: ${{ needs.build-console-stack.outputs.operator_digest }}
           CONSOLE_DIGEST: ${{ needs.build-console-stack.outputs.console_digest }}
+          EXECUTOR_DIGEST: ${{ needs.build-console-stack.outputs.executor_digest }}
           MIGRATOR_DIGEST: ${{ needs.build-console-stack.outputs.migrator_digest }}
           AGENT_DIGEST: ${{ needs.build-lifecycle-agent.outputs.agent_digest }}
         run: |
@@ -592,6 +594,7 @@ jobs:
               --component-digest "core-control-plane=${CORE_DIGEST}"
               --component-digest "operator-service=${OPERATOR_DIGEST}"
               --component-digest "console-v1=${CONSOLE_DIGEST}"
+              --component-digest "isolated-executor=${EXECUTOR_DIGEST}"
               --component-digest "pg-migrator=${MIGRATOR_DIGEST}"
               --component-digest "lifecycle-agent=${AGENT_DIGEST}"
             )

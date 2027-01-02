@@ -64,6 +64,8 @@ const TLS_ONLY: &str = "/configurations/require_secure_transport";
 const ENCRYPTION: &str = "/transparentDataEncryption/current";
 /// Nobody can turn this off again, not even Microsoft.
 const PURGE_PROTECTION: &str = "/properties/enablePurgeProtection";
+/// Azure Storage refuses `TLS1_0` and `TLS1_1` since 2026-02-03, so nobody can lower the version again.
+const STORAGE_TLS: &str = "/properties/minimumTlsVersion";
 pub const RETENTION: &str = "remediate.set-retention-policy";
 /// How many days a workspace keeps its logs. Azure waits 30 days before it deletes what a shorter time
 /// no longer covers, so an undo within that time loses nothing.
@@ -231,7 +233,7 @@ pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<C
             if !matches!(version, "TLS1_2" | "TLS1_3") {
                 return Err("min_tls_version_missing_or_invalid");
             }
-            setting(account, "/properties/minimumTlsVersion", json!(version), json!("TLS1_0"))
+            setting(account, STORAGE_TLS, json!(version), json!("TLS1_0"))
         }
         ("remediate.disable-public-access", STORAGE) => {
             setting(account, "/properties/allowBlobPublicAccess", json!(false), json!(true))
@@ -792,6 +794,19 @@ impl Change {
         }
     }
 
+    /// What the inventory shows when the earlier value is back. Azure also returns fields that the
+    /// inventory does not keep, and waiting for those would leave every undo unproven.
+    #[must_use]
+    pub fn shown_when_restored(&self, before: &Value) -> Value {
+        let mut value = self.restored(before);
+        if let (Self::Setting { wanted: Value::Object(ours), .. }, Some(fields)) = (self, value.as_object_mut()) {
+            // The number of days means nothing while the protection is off.
+            let off = fields.get("enabled") == Some(&Value::Bool(false));
+            fields.retain(|name, _| ours.contains_key(name) && (!off || name == "enabled"));
+        }
+        value
+    }
+
     /// Whether a part of the change exists that only an undo removes.
     #[must_use]
     pub fn is_partly_done(&self, value: &Value) -> bool {
@@ -800,6 +815,26 @@ impl Change {
             Self::Revision { to } => revision::is_own_failure(value, to),
             Self::Diagnostics { .. } => value["fdai"] == true && value["audit"] == false,
             _ => false,
+        }
+    }
+
+    /// How long Azure may take until the second part of a change shows. Before that, half a result is
+    /// no failure: the audit of a SQL database reads as off for some seconds after it was turned on.
+    #[must_use]
+    pub fn second_part_within_s(&self) -> u64 {
+        if matches!(self, Self::Diagnostics { .. }) { 120 } else { 0 }
+    }
+
+    /// Whether the change would do something, for an observer that only has the inventory. Only the
+    /// executor can read the earlier versions of an app, so a missing one is no answer here.
+    ///
+    /// # Errors
+    /// Returns the code with which the executor would refuse the change.
+    pub fn outlook(&self, now: &Value) -> Result<bool, &'static str> {
+        match self.goal(now) {
+            Err("the_revision_is_gone_or_never_worked" | "the_revision_does_not_run") if now.get("target_ready").is_none() => Ok(true),
+            Err("the_version_is_gone") if now.get("target").is_none() => Ok(true),
+            goal => goal.map(|goal| goal.is_some()),
         }
     }
 
@@ -817,7 +852,7 @@ impl Change {
         matches!(
             self,
             Self::Task { .. } | Self::Restart { .. } | Self::Reboot { .. } | Self::Rollout { .. }
-                | Self::Setting { pointer: PURGE_PROTECTION, .. }
+                | Self::Setting { pointer: PURGE_PROTECTION | STORAGE_TLS, .. }
         )
     }
 
@@ -869,7 +904,7 @@ impl Change {
         let what = match self {
             // Azure keeps the tags of every resource in the same way.
             Self::Tag { .. } => return Some(String::from("tag")),
-            Self::Setting { pointer: PURGE_PROTECTION, .. } => return None,
+            Self::Setting { pointer: PURGE_PROTECTION | STORAGE_TLS, .. } => return None,
             Self::Setting { part, pointer, .. } => format!("setting{part}{pointer}"),
             Self::PublicNetwork { .. } => String::from("public-network"),
             Self::OpenPort { .. } => String::from("open-port"),
@@ -1308,6 +1343,21 @@ mod tests {
     }
 
     #[test]
+    fn an_observer_without_the_earlier_versions_does_not_rule_out_a_way_back() {
+        let back = Change::Revision { to: String::from("web--0000001") };
+        let serves = |name: &str| json!({"version": revision::version_of(name), "revision": name});
+        assert_eq!(back.outlook(&serves("web--0000002")), Ok(true));
+        assert_eq!(back.outlook(&serves("web--0000001")), Ok(false));
+        let mut read = serves("web--0000002");
+        read["target_ready"] = json!(false);
+        assert_eq!(back.outlook(&read), Err("the_revision_is_gone_or_never_worked"));
+
+        let app = Change::AppVersion { to: String::from("web-7c47b8c6d9") };
+        assert_eq!(app.outlook(&json!({"version": "a", "images": []})), Ok(true));
+        assert_eq!(app.outlook(&json!({"version": "a", "target": null})), Err("the_version_is_gone"));
+    }
+
+    #[test]
     fn a_tag_change_needs_a_valid_name_and_value() {
         let make = |name: &str, value: &str| {
             plan("remediate.tag-add", "x", &json!({"tag_name": name, "tag_value": value}))
@@ -1323,6 +1373,9 @@ mod tests {
         let tls = planned("remediate.set-tls-policy", STORAGE, json!({"min_tls_version": "TLS1_2"}));
         assert_eq!(tls.goal(&json!("TLS1_0")), Ok(Some(json!("TLS1_2"))));
         assert_eq!(tls.goal(&json!("TLS1_3")), Ok(None));
+        assert!(tls.is_forward_only() && tls.undo_kind(&path(STORAGE)).is_none(), "Azure refuses the old versions");
+        let https = planned("remediate.set-tls-policy", STORAGE, json!({"https_only": true}));
+        assert!(!https.is_forward_only() && https.undo_kind(&path(STORAGE)).is_some());
         let keep = planned("remediate.enable-backup-protection", STORAGE, json!({"retention_days": 14}));
         assert_eq!(keep.goal(&json!({"enabled": true, "days": 30})), Ok(None));
         let goal = keep.goal(&json!({"enabled": false, "days": 30})).expect("goal").expect("change");
@@ -1520,5 +1573,11 @@ mod tests {
         assert_eq!(keep.observed(&days), Some(json!({"enabled": true, "days": 14})));
         let off = blobs(json!({"blob_soft_delete_enabled": false}));
         assert_eq!(keep.observed(&off), Some(json!({"enabled": false})));
+        for before in [json!({"enabled": false, "allowPermanentDelete": false}), json!({"enabled": false, "days": 7})] {
+            assert_eq!(keep.restored(&before), before, "Azure gets everything back");
+            assert!(Change::shows(&keep.observed(&off).expect("seen"), &keep.shown_when_restored(&before)));
+        }
+        let week = json!({"enabled": true, "days": 7, "allowPermanentDelete": true});
+        assert_eq!(keep.shown_when_restored(&week), json!({"enabled": true, "days": 7}));
     }
 }

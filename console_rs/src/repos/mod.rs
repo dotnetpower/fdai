@@ -25,6 +25,7 @@ mod direct_change;
 pub(crate) mod sample_records;
 pub mod private_aks_executor;
 pub mod remediation_deadline;
+pub mod outside_documents;
 pub mod repository_documents;
 pub(crate) mod resource_kinds;
 pub mod service_health;

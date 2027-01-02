@@ -8,6 +8,7 @@ use super::*;
 use fdai_agents::change::{self, Change};
 use fdai_agents::cost::{month_end, monthly_change, Size};
 use fdai_agents::spec::topic;
+use fdai_agents::waf_gateway;
 use fdai_agents::workload::Workload;
 use fdai_contracts::arm_scope::arm_scope;
 use fdai_http_runtime::serde_json::{self, json};
@@ -45,7 +46,15 @@ pub(super) async fn inventory_row(
 /// its cluster shows it now. `None` means that nobody could look.
 pub(super) async fn seen(tx: &mut AgentTx<'_>, resource: &str) -> Result<Option<Value>, String> {
     let Some(app) = Workload::of(resource) else {
-        return Ok(inventory_row(tx, resource).await?.map(|(row, _)| row));
+        let mut row = inventory_row(tx, resource).await?.map(|(row, _)| row);
+        if let Some(network) = row.as_mut().map(|row| &mut row["properties"]) {
+            if let Some(gateway) = waf_gateway::gateway_of(resource, network) {
+                if let Some((gateway, _)) = inventory_row(tx, &gateway).await? {
+                    waf_gateway::add_gateway(network, &gateway["properties"]);
+                }
+            }
+        }
+        return Ok(row);
     };
     let row = inventory_row(tx, app.cluster).await?;
     let subscription = row.as_ref().and_then(|(row, _)| row["subscriptionId"].as_str());

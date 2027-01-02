@@ -92,6 +92,20 @@ impl Asked {
         asked.is_valid().then_some(asked)
     }
 
+    /// Whether the name of an app that no cluster has can mean this resource.
+    fn fits(&self, place: &Place) -> bool {
+        change::azure_type(&place.id) == CONTAINER_APP || (self.act.contains('.') && self.needs(place).1)
+    }
+
+    /// The same wish for an Azure resource of this name. An app with a namespace is always in a cluster.
+    fn as_resource(&self) -> Option<Self> {
+        if self.app.is_empty() || self.app.contains('/') {
+            return None;
+        }
+        let act = if self.act == app_version::ROLLBACK { ROLLBACK } else { self.act.as_str() };
+        Some(Self { names: vec![self.app.clone()], act: String::from(act), app: String::new(), ..self.clone() })
+    }
+
     /// The same change with the direction that leads from the copies of the app to the wanted number.
     fn towards_count(&self, found: &[Value]) -> Self {
         let mut asked = self.clone();
@@ -431,12 +445,14 @@ async fn judge_place(reader: Result<&Reader<'_>, ()>, asked: &Asked, place: &Pla
     } else {
         permission::verdict(&[&azure[..], &[fdai]].concat())
     };
+    // One change can need several roles. The right that is missing tells which one is asked for.
+    let lacking = executor["missing"][0].as_str().map(String::from);
     json!({
         "target": place.id, "location": location, "operations": needs, "verdict": verdict,
         "fdai_has_action": has_action, "action_mode": mode, "stopped": settings["stopped"],
         "possible_actions": requestable(&place.id),
         // Told also when the rights could not be read, because the operation alone decides it.
-        "usual_role": needs.last().map(|op| permission::usual_role(op)).or(asked.creates().then_some("Contributor")),
+        "usual_role": lacking.or(needs.last().cloned()).map(|op| permission::usual_role(&op)).or(asked.creates().then_some("Contributor")),
         "executor": executor, "locks": locks, "offer": offer, "policy": policy, "revisions": revisions,
         "policy_checked": wants_policy && policy_check != Check::Unread, "policy_wanted": wants_policy,
     })
@@ -496,6 +512,7 @@ async fn find_apps(
     json!({"asked": asked.app, "cluster_was_named": named, "found": apps, "clusters": clusters})
 }
 
+const CONTAINER_APP: &str = "microsoft.app/containerapps";
 const CLUSTERS: &str = "SELECT id, properties->'properties'->>'subscriptionId', \
         COALESCE(properties->'properties'->>'location', properties->>'location', '') \
      FROM ontology_resource WHERE object_type = 'Resource' \
@@ -521,6 +538,26 @@ fn apps_of(clusters: &[Place], answers: &[Result<Value, String>]) -> (Vec<Place>
     (found, apps, told)
 }
 
+async fn read_places(cfg: &PgConnectionConfig, sql: &str) -> Vec<Place> {
+    let read = PgWireClient::query_many_readonly_pooled(cfg, &[sql]).await;
+    let found = read.ok().and_then(|all| all.into_iter().next());
+    found.iter().flat_map(|found| &found.rows).filter_map(|row| place_of(row, false)).collect()
+}
+
+/// What the inventory holds below these places.
+fn parts_sql(places: &[Place]) -> String {
+    let below: Vec<String> =
+        places.iter().map(|place| format!("starts_with(lower(id), {})", pg_quote_literal(&format!("{}/", place.id.to_ascii_lowercase())))).collect();
+    format!(
+        "SELECT id, properties->'properties'->>'subscriptionId', \
+                COALESCE(properties->'properties'->>'location', properties->>'location', '') \
+         FROM ontology_resource \
+         WHERE object_type = 'Resource' AND properties->>'type' NOT LIKE 'authorization.%' \
+           AND split_part(id, '/', 4) = 'providers' AND ({}) ORDER BY id LIMIT 40",
+        below.join(" OR ")
+    )
+}
+
 async fn judge(state: &AzureInventoryObserverState, asked: &Asked) -> Result<Value, (StatusCode, &'static str)> {
     if !asked.is_valid() {
         return Err((StatusCode::BAD_REQUEST, "invalid_judgment_request"));
@@ -544,7 +581,26 @@ async fn judge(state: &AzureInventoryObserverState, asked: &Asked) -> Result<Val
     }
     let as_app = if places.is_empty() && asked.app.is_empty() { asked.as_app() } else { None };
     let asked = as_app.as_ref().unwrap_or(asked);
-    let apps = if asked.app.is_empty() { Value::Null } else { find_apps(state, asked, &cfg, &mut places).await };
+    let mut apps = if asked.app.is_empty() { Value::Null } else { find_apps(state, asked, &cfg, &mut places).await };
+    // No cluster has the app, but an Azure resource can have this name, such as a container app or a machine.
+    let outside = if apps.is_null() || !places.is_empty() { None } else { asked.as_resource() };
+    if let Some(app) = &outside {
+        places = read_places(&cfg, &places_sql(app)).await;
+        places.retain(|place| app.fits(place));
+        if !places.is_empty() {
+            apps = Value::Null;
+        }
+    }
+    let asked = outside.as_ref().filter(|_| apps.is_null()).unwrap_or(asked);
+    let asked_act = asked.act.contains('.') && !places.is_empty();
+    if asked_act && !places.iter().any(|place| asked.needs(place).1) {
+        // The setting can belong to a part with its own record, such as a database of the named server.
+        let mut parts = read_places(&cfg, &parts_sql(&places)).await;
+        parts.retain(|part| asked.needs(part).1);
+        if !parts.is_empty() {
+            places = parts;
+        }
+    }
     let asked = &asked.towards_count(apps["found"].as_array().map(Vec::as_slice).unwrap_or_default());
     let more = places.len() > MAX_TARGETS;
     places.truncate(MAX_TARGETS);
@@ -600,6 +656,26 @@ mod tests {
         assert!(!Asked { act: String::from("create' OR 1=1"), ..Asked::default() }.is_valid());
         let sql = places_sql(&Asked { names: vec![String::from("x' OR '1'='1")], ..Asked::default() });
         assert!(sql.contains("'x'' or ''1''=''1'"), "{sql}");
+    }
+
+    #[test]
+    fn an_app_that_no_cluster_has_can_be_one_of_container_apps() {
+        let in_cluster = Asked { app: String::from("web"), act: String::from(app_version::ROLLBACK), ..Asked::default() };
+        let outside = in_cluster.as_resource().expect("the same name");
+        assert_eq!((outside.names.as_slice(), outside.app.as_str(), outside.act.as_str()), (&[String::from("web")][..], "", ROLLBACK));
+        // People also say "restart vm-a", and the plan can take the machine for an app.
+        let restart = Asked { act: String::from("ops.restart-service"), ..in_cluster.clone() }.as_resource().expect("the same name");
+        assert!(restart.fits(&place(VM)) && !outside.fits(&place(VM)));
+        assert!(Asked { app: String::from("shop/web"), ..in_cluster }.as_resource().is_none());
+    }
+
+    #[test]
+    fn a_setting_of_a_database_is_looked_for_below_the_named_server() {
+        let server = place("scope-0/resource-group/rg/providers/microsoft.sql/servers/s'1");
+        let database = place("scope-0/resource-group/rg/providers/microsoft.sql/servers/s1/databases/db");
+        assert!(!asked("remediate.enable-tde", "").needs(&server).1 && asked("remediate.enable-tde", "").needs(&database).1);
+        let sql = parts_sql(&[server]);
+        assert!(sql.contains("microsoft.sql/servers/s''1/')"), "{sql}");
     }
 
     #[test]

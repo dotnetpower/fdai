@@ -344,6 +344,7 @@ pub fn router() -> Router<AppState> {
         .merge(super::part16_vulnerability_data::router())
         .merge(super::part17_firewall_needs::router())
         .merge(super::part18_mcp_connections::router())
+        .merge(super::part19_alert_desks::router())
         .route(
             "/api/v1/settings/telemetry-governance",
             get(api_settings_telemetry_governance_get),

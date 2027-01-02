@@ -302,6 +302,18 @@ body[data-domain="settings_labs"] .sl-people .cs-btn.is-quiet:hover { background
   .sl-int #slMcpList .sl-card-tools { width: auto; margin-left: auto; }
 }
 
+/* Incident response tools */
+.sl-int .sl-desk + .sl-desk { border-top: 1px solid var(--cs-hairline-soft); }
+.sl-int .sl-desk-head { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 12px 0; list-style: none; cursor: pointer; }
+.sl-int .sl-desk-head::-webkit-details-marker { display: none; }
+.sl-int .sl-desk-head .sl-brand { flex: none; width: 24px; height: 24px; }
+.sl-int .sl-desk-head .sl-msgr-name { flex: 1 1 auto; min-width: 0; }
+.sl-int .sl-desk-head::after { content: ""; flex: none; width: 7px; height: 7px; margin: -4px 4px 0 2px; border: solid var(--cs-text-soft); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.sl-int .sl-desk[open] > .sl-desk-head::after { margin-top: 4px; transform: rotate(-135deg); }
+.sl-int .sl-desk-head:hover { background: var(--cs-hover-tint); }
+.sl-int .sl-desk-body { gap: 14px; padding: 4px 0 18px 36px; }
+@container (max-width: 680px) { .sl-int .sl-desk-body { padding-left: 0; } }
+
 /* What is left to do after a role was removed */
 .sl-iam-left-over { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; font-size: var(--fp-text-body); }
 .sl-iam-left-over > li { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; }

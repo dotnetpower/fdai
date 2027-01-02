@@ -612,7 +612,7 @@ async fn check_undos(tx: &mut AgentTx<'_>) -> Result<(), String> {
         let value = super::cost::seen(tx, &resource).await?.and_then(|row| change.observed(&row));
         // The cluster is asked now, and the inventory was read some time ago.
         let synced_s = if Workload::of(&resource).is_some() { tx.now_s } else { synced_s };
-        let wanted = change.restored(&run["value_before"]);
+        let wanted = change.shown_when_restored(&run["value_before"]);
         let restored =
             synced_s > undone_s && value.is_some_and(|value| Change::shows(&value, &wanted));
         let outcome = if restored {

@@ -419,11 +419,14 @@ fn proof_for(rule_id: &str) -> Option<Proof> {
             json!(false),
             json!(true),
         ),
-        "sql-database.geo-redundant-backup" => flag(
+        "sql-database.geo-redundant-backup" => records(
             "sql-database",
-            "currentBackupStorageRedundancy",
-            json!("Local"),
-            json!("GeoZone"),
+            vec![arm(json!({ "currentBackupStorageRedundancy": "Local" }))],
+            vec![
+                arm(json!({ "currentBackupStorageRedundancy": "GeoZone" })),
+                // Azure moves the backups within 48 hours after the change.
+                arm(json!({ "currentBackupStorageRedundancy": "Local", "requestedBackupStorageRedundancy": "Geo" })),
+            ],
         ),
         "sql-database.zone-redundant" => {
             flag("sql-database", "zoneRedundant", json!(false), json!(true))

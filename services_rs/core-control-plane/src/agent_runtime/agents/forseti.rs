@@ -494,7 +494,14 @@ async fn decide(
         "" => goal_of(text(&problem, "category")),
         given => given,
     };
-    let policy = action_policy(tx, action, tier).await?;
+    let mut policy = action_policy(tx, action, tier).await?;
+    // One action can hold a setting that Azure takes back and one that it does not.
+    let planned = fdai_agents::change::plan(action, resource, &problem["parameters"]);
+    if let (Some(policy), Ok(Some(change))) = (policy.as_mut(), planned) {
+        if change.is_forward_only() {
+            policy.rollback_contract = String::from("state_forward_only");
+        }
+    }
     let mut learned = learned_effect(tx, rule, action).await?;
     if rule.starts_with(super::learning::FORECAST_RULE) {
         learned = with_forecast_trust(learned, learned_effect(tx, rule, "").await?);
@@ -778,7 +785,7 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
             (String::from("signal.lasting-capacity"), "ops.scale-out", "capacity")
         }
         topic::CHAOS_EXPERIMENT if event.text("kind") == "undo_rehearsal" => {
-            (String::from("signal.undo-rehearsal"), event.text("action_type"), "reliability")
+            (String::from(super::learning::UNDO_REHEARSAL), event.text("action_type"), "reliability")
         }
         topic::CHAOS_EXPERIMENT => {
             (String::from("signal.resilience"), "tool.run-chaos-experiment", "reliability")

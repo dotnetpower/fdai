@@ -20,7 +20,7 @@ stop_conditions:
 - kind: provider_api_error_streak
   count: 3
 - kind: time_box_exceeded_seconds
-  seconds: 300
+  seconds: 1800
 blast_radius:
   computation: static_enum
   static_bucket: resource

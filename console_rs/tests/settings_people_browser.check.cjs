@@ -487,7 +487,7 @@ const SCENARIOS = {
   async "a slow answer shows a skeleton and never a failure"(browser, origin) {
     await Promise.all(["status", "channels", "mail", "delivery"].map(async (tab) => {
       let answer;
-      const page = await open(browser, origin, "/no/such/screen", {}, { wait: new Promise((done) => { answer = done; }) });
+      const page = await open(browser, origin, "/no/such/screen", { "/api/v1/settings/alert-desks": { places: [], may_change: true } }, { wait: new Promise((done) => { answer = done; }) });
       await page.addInitScript(() => {
         window.failures = [];
         setInterval(() => {
@@ -585,6 +585,70 @@ const SCENARIOS = {
         assert.ok(await noOverflow(phone), `${kind} ${way}`);
       }
     }
+    assert.deepEqual([phone.errors, phone.changes], [[], []]);
+  },
+
+  async "PagerDuty, ServiceNow and the state of Azure alerts are connected in place"(browser, origin) {
+    const API = "/api/v1/settings/alert-desks";
+    const place = (id, more = {}) => ({ id, ...(id === "pagerduty" ? { region: "us" } : {}), set: false, used: false, ok_at: null, problem: null, problem_at: null, principal: null, scope: null, going: null, ...more });
+    const view = (...places) => ({ places: ["pagerduty", "servicenow", "azure"].map((id) => places.find((p) => p.id === id) || place(id)), may_change: true });
+    const picture = async (page, name) => { if (process.env.PICTURES) await page.screenshot({ path: path.join(process.env.PICTURES, `desks-${name}.png`), fullPage: true }); };
+    const on = place("pagerduty", { set: true, used: true, reads: true, region: "us", ok_at: 1767200000, going: 2 });
+    const answers = { [API]: view(), [`POST ${API}`]: [400, { ok: false, error_code: "key_invalid" }] };
+    const page = await open(browser, origin, "/settings/integrations", answers);
+    const row = page.locator('[data-sl-item-id="integration:alert-desks"]');
+    await row.waitFor();
+    assert.match(await row.innerText(), /연결 안 함[\s\S]*장애 대응 도구/);
+    await row.click();
+    assert.match(await drawerText(page), /PagerDuty[\s\S]*ServiceNow[\s\S]*Azure 경고 상태/);
+    await page.locator(DRAWER).getByText("장애 대응 도구 설정").click();
+    await page.click("#slDesk-pagerduty > summary");
+    await page.fill("#slDesk-pagerduty-key", "short");
+    await page.click("#slDesk-pagerduty-save");
+    await page.waitForSelector("#slDesk-pagerduty-key[aria-invalid]");
+    assert.match(await page.innerText("#slDesk-pagerduty"), /32자로 된 연동 키/);
+    assert.equal(await page.inputValue("#slDesk-pagerduty-key"), "short");
+    answers[`POST ${API}`] = [502, { ok: false, error_code: "desk_sign_in_refused" }];
+    await page.fill("#slDesk-pagerduty-key", "a".repeat(32));
+    await page.click("#slDesk-pagerduty-save");
+    await page.getByText("저장하지 않았습니다. PagerDuty가 키를").waitFor();
+    answers[`POST ${API}`] = { ok: true, checked: "ok", ...view(on) };
+    await page.click("#slDesk-pagerduty-save");
+    await page.locator("#slDesk-pagerduty .fp-badge", { hasText: "연결됨" }).waitFor();
+    assert.deepEqual(page.changes.at(-1).sent, { place: "pagerduty", on: true, key: "a".repeat(32), region: "us" });
+    assert.match(await page.innerText("#slDesk-pagerduty"), /지금 함께 처리 중인 알림 2개/);
+    assert.equal(await page.inputValue("#slDesk-pagerduty-key"), "");
+
+    // A missing right names the identity and brings the commands for a role that changes only this state.
+    answers[`POST ${API}`] = { ok: true, checked: null, ...view(on, place("azure", { set: true, used: true, problem: "desk_not_allowed", problem_at: 1767200000, principal: guid(5), scope: `/subscriptions/${guid(6)}` })) };
+    await page.click("#slDesk-azure > summary");
+    await page.click("#slDesk-azure-save");
+    await page.locator("#slDesk-azure pre").waitFor();
+    const commands = await page.innerText("#slDesk-azure pre");
+    assert.ok(commands.includes(guid(5)) && commands.includes("alerts/changestate/action") && !commands.includes("Contributor"), commands);
+    await page.click("#slDesk-servicenow > summary");
+    await picture(page, "ko");
+
+    answers[`POST ${API}`] = { ok: true, checked: null, ...view() };
+    await page.getByRole("button", { name: "연결 끊기" }).click();
+    await page.getByRole("button", { name: "한 번 더 누르면 연결을 끊습니다" }).click();
+    await page.locator("#slDesk-pagerduty .fp-badge", { hasText: "연결 안 함" }).waitFor();
+    assert.deepEqual(page.changes.at(-1).sent, { place: "pagerduty", on: false });
+    assert.ok(await noOverflow(page));
+    assert.deepEqual(page.errors, []);
+
+    const phone = await open(browser, origin, "/settings/integrations?tab=channels&lang=en", { [API]: view(on, place("servicenow", { set: true, used: false, address: "https://example.service-now.com" })) }, { viewport: { width: 390, height: 844 }, colorScheme: "dark" });
+    await phone.evaluate(() => localStorage.setItem("fdai_v1_lang", "en"));
+    await phone.reload();
+    for (const id of ["pagerduty", "servicenow", "azure"]) await phone.click(`#slDesk-${id} > summary`);
+    assert.doesNotMatch(await phone.innerText("#slAlertDesksCard"), /[가-힣]/);
+    assert.match(await phone.innerText("#slDesk-servicenow"), /Not sending[\s\S]*only an FDAI installed in Azure/);
+    for (const id of ["pagerduty", "servicenow"]) {
+      const body = await phone.innerText(`#slDesk-${id}`);
+      assert.ok(body.indexOf("It sends the title and text of the alert, the resource name and the address") > 0 && body.indexOf("It sends") < body.indexOf("Save and check"), `${id} says what leaves before the button`);
+    }
+    assert.ok(await noOverflow(phone));
+    await picture(phone, "en-phone");
     assert.deepEqual([phone.errors, phone.changes], [[], []]);
   },
 
@@ -968,6 +1032,26 @@ const SCENARIOS = {
       await page.context().close();
     }
     assert.deepEqual(failed, []);
+  },
+
+  async "an alert shows who takes it in the other tools"(browser, origin) {
+    const alerts = structuredClone(FIXTURES.lite["/api/v1/operations/alert-quality"]);
+    const alert = (alerts.data || alerts).operational_alerts[0];
+    alert.desks = [
+      { place: "pagerduty", state: "acknowledged", who: "김운영", number: "#1234", link: "https://example.pagerduty.com/incidents/Q1", note: "", problem: null },
+      { place: "servicenow", state: "open", who: "", number: "INC0010001", link: "https://example.service-now.com/nav_to.do?uri=incident.do", note: "VM restarted", problem: null },
+      { place: "azure", state: "open", who: "", number: "", link: "", note: "", problem: "desk_not_allowed" },
+    ];
+    for (const [lang, want] of [["ko", /다른 도구에서의 처리[\s\S]*PagerDuty #1234[\s\S]*김운영[\s\S]*확인함[\s\S]*ServiceNow INC0010001[\s\S]*VM restarted[\s\S]*아직 확인 안 함[\s\S]*Azure Monitor[\s\S]*보내지 못함/], ["en", /In your other tools[\s\S]*Acknowledged[\s\S]*Not acknowledged[\s\S]*Not sent/]]) {
+      const page = await open(browser, origin, `/operations/alert-quality?item=${encodeURIComponent(alert.alert_id)}&lang=${lang}`, { "/api/v1/operations/alert-quality": alerts }, lang === "en" ? { viewport: { width: 390, height: 844 } } : {});
+      assert.match(await drawerText(page), want);
+      const link = page.locator(DRAWER).locator('a[href="https://example.pagerduty.com/incidents/Q1"]');
+      assert.equal(await link.count(), 1);
+      if (process.env.PICTURES) { await link.scrollIntoViewIfNeeded(); await page.waitForTimeout(500); await page.screenshot({ path: path.join(process.env.PICTURES, `desks-alert-${lang}.png`) }); }
+      assert.ok(await noOverflow(page));
+      assert.deepEqual(page.errors, []);
+      await page.context().close();
+    }
   },
 
   async "the audit history shows people by name, and an unknown account as one"(browser, origin) {

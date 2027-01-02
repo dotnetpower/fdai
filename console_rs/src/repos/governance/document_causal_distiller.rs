@@ -226,7 +226,7 @@ pub(super) fn format_user_doc_for_console(doc: &Value) -> Value {
         "id": doc_id,
         "doc_id": doc_id,
         "origin": "user",
-        "editable": !crate::repos::repository_documents::is_repository_document(doc_id),
+        "editable": !crate::repos::repository_documents::is_repository_document(doc_id) && !crate::repos::outside_documents::is_outside_document(doc_id),
         "title": title,
         "raw_title": title,
         "collection": collection,
@@ -1140,22 +1140,24 @@ pub async fn commit_document_upload(
     .await
 }
 
-/// Saves a document that FDAI read from a connected repository. A person's choice to not use it stays.
+/// Saves a document that FDAI read from a connected repository or another connected place, which `origin` names.
+/// A person's choice to not use it stays.
 #[allow(clippy::too_many_arguments)]
-pub async fn save_repository_document(
+pub async fn save_connected_document(
     db: &DbHandle,
     doc_id: &str,
     title: &str,
     path: &str,
     markdown: &str,
     note: &str,
+    origin: &str,
     actor: &str,
     idempotency_key: &str,
 ) -> Result<Value, (u16, Value)> {
     scan_upload_security(markdown.as_bytes(), "md")
         .map_err(|why| (422, json!({ "code": "security_quarantined", "message": why })))?;
     let sha = sha256_hex_bytes(markdown.as_bytes());
-    let source = Some((path, "repository", sha.as_str()));
+    let source = Some((path, origin, sha.as_str()));
     save_operational_document_with_upload_meta(
         db, Some(doc_id), title, "sre-runbooks", None, Some(markdown), note, None, None, source, actor, idempotency_key,
     )

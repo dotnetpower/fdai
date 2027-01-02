@@ -17,7 +17,9 @@
 #![deny(clippy::all)]
 
 use crate::pantheon_control_loop::incident_promotion::{defender_alert_kind, DEFENDER_SIGNAL_KIND};
+use crate::operational_alert_dispatcher::alert_desks::remember_azure_alert;
 use crate::operational_alert_dispatcher::{
+    conditional_alert_id,
     dispatch_conditional_alert, resolve_conditional_alert, retire_unconditional_alert,
     AlertSeverity, OperationalAlertEvent,
 };
@@ -543,6 +545,7 @@ async fn ingest_verified_events(
             || (ev.event_kind == DEFENDER_SIGNAL_KIND && sev >= AlertSeverity::Medium)
         {
             alerts += 1;
+            let stored_id = conditional_alert_id(&source, &ev.event_kind, &neutral_rid, &ev.condition);
             let _ = dispatch_conditional_alert(
                 pg_client.as_mut(),
                 OperationalAlertEvent {
@@ -568,6 +571,10 @@ async fn ingest_verified_events(
                 &ev.condition,
             )
             .await;
+            if let (Some(c), MONITOR_ALERT_FIRED) = (pg_client.as_mut(), ev.event_kind.as_str()) {
+                let azure_alert = ev.event_id.split(':').next().unwrap_or_default();
+                remember_azure_alert(c, &stored_id, azure_alert).await;
+            }
             if let Ok(mut g) = st.dedup.lock() {
                 g.alerts_triggered = g.alerts_triggered.saturating_add(1);
             }

@@ -150,7 +150,7 @@ pub struct Reading {
 }
 
 /// Escapes one part of an address. A slash is escaped too.
-pub(super) fn escaped(text: &str) -> String {
+pub(in crate::repos) fn escaped(text: &str) -> String {
     use std::fmt::Write as _;
     text.bytes().fold(String::new(), |mut out, b| {
         if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {

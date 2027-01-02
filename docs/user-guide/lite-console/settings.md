@@ -92,6 +92,26 @@ Questions work only in the connected private chat. Anybody can join a group, so 
 Teams, Slack, and Telegram get critical and high alerts whatever you choose for mail. For mail, **Sign in with the sender account** is the simplest way. Choose **Microsoft Graph app** if mail should not
 depend on a person's sign-in. It needs the approval of a Microsoft 365 administrator.
 
+### Connect PagerDuty, ServiceNow, and Azure Monitor
+
+If your team already works in PagerDuty or ServiceNow, connect it under **Incident response tools** on the **Messenger** tab. Critical and high alerts then go there as well. Everything here is optional, and only an FDAI installed in Azure sends alerts.
+
+| Place | What goes there | What comes back |
+|-------|-----------------|-----------------|
+| PagerDuty | An incident for each alert. It is acknowledged and resolved together with the alert in FDAI. | With a read key: who took it, and that it was acknowledged or resolved. |
+| ServiceNow | An incident for each alert, and a work note when the problem is over. FDAI never closes the incident. | The assigned person and the work notes. |
+| State of Azure alerts | An alert of Azure Monitor that was acknowledged or ended in FDAI gets the same state in the Azure portal. | An alert that was acknowledged in the Azure portal is also acknowledged in FDAI. |
+
+PagerDuty and ServiceNow get the title and text of the alert, the resource name, and the address of your Console. Azure only gets the state.
+
+1. Open **PagerDuty** or **ServiceNow**, and follow the steps there to get the key or the account.
+2. Select **Save and check**. Only new alerts are sent.
+3. For **State of Azure alerts**, select **Turn on**. FDAI needs a right that changes only the state of alerts. When the right is missing, the same place shows the commands that an administrator of the subscription runs once. A subscription without the right does not hold up the alerts of the others.
+
+The detail of an alert shows the person, the number, and the last work note under **In your other tools**. When someone acknowledges an alert over there, the audit log records it.
+
+The firewall must allow the host names of the service you connect. Select **Incident response tools** on the **Connections** tab to see them under **Addresses to open in the firewall**.
+
 ### Connect outside tools
 
 On the **Outside tools** tab an Owner can connect a tool server that speaks the Model Context Protocol (MCP), such as GitHub. The chat then reads from it when a question needs it. This is optional: FDAI works the same without it.

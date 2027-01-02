@@ -42,7 +42,7 @@
       const doc = {
         id: String(raw.doc_id || raw.id || `doc-${idx}`),
         origin: user ? "user" : "catalog",
-        fromRepo: user && raw.editable === false, // read from a connected repository
+        fromRepo: user && raw.editable === false, // read from a connected repository or another place
         ruleId,
         resourceType: user ? "" : String(raw.resource_type || ""),
         category: String(raw.category || ""),
@@ -78,7 +78,9 @@
       if (!DOCS.some((d) => d.id === selectedDocId)) selectedDocId = DOCS[0]?.id || "";
       renderDocsTable();
       renderKnowledgeScreen();
-      const open = docOpenId && docStudio?.isConnected && window.FdaiParts.drawer.isOpen() ? DOCS.find((d) => d.id === docOpenId) : null;
+      // Only the document that the drawer shows now: another drawer may be open since.
+      const shown = new URLSearchParams(window.location.search).get("item") === docOpenId;
+      const open = docOpenId && shown && docStudio?.isConnected && window.FdaiParts.drawer.isOpen() ? DOCS.find((d) => d.id === docOpenId) : null;
       if (open) openGovernanceDocument(open, null);
       window.FdaiParts.drawer.syncLink();
     }
@@ -125,7 +127,7 @@
       const user = d.origin === "user";
       const name = mkEl("td", { className: "gk-main" });
       name.append(mkEl("strong", null, d.name), mkEl("small", null, user
-        ? [d.fromRepo ? knowTx("저장소에서 가져온 문서", "From a repository") : knowTx("직접 올린 문서", "Your document"), d.version, d.originalFilename].filter(Boolean).join(" · ")
+        ? [isOutsideDoc(d) ? knowTx("연결해서 가져온 문서", "From a connected place") : d.fromRepo ? knowTx("저장소에서 가져온 문서", "From a repository") : knowTx("직접 올린 문서", "Your document"), d.version, d.originalFilename].filter(Boolean).join(" · ")
         : [knowTx("FDAI 기본 운영 규칙", "Built-in FDAI rule"), d.category ? knowSay(hCategory(d.category)) : ""].filter(Boolean).join(" · ")));
       const status = knowCell("상태", "State");
       status.append(d.active
@@ -267,13 +269,16 @@
       docOpenId = d.id;
       if (docStudio && docStudio.parentElement !== docStudioHome) docStudioHome.append(docStudio);
       const summary = user
-        ? knowTx(`${d.fromRepo ? "연결된 저장소에서 가져온 문서입니다. 고치려면 저장소에서 고치세요." : "직접 올린 문서입니다."} ${d.active ? "AI 채팅이 답할 때 이 문서를 찾아 근거로 씁니다." : "지금은 사용하지 않아 AI 채팅과 원인 분석에서 빠집니다."}`,
-          `${d.fromRepo ? "A document of a connected repository. Change it in the repository." : "A document that you added."} ${d.active ? "The AI chat looks it up and uses it as evidence." : "It is not in use, so the AI chat and the cause analysis leave it out."}`)
+        ? knowTx(`${d.fromRepo && isOutsideDoc(d) ? "연결해서 가져온 문서입니다. 고치려면 원본에서 고치세요." : d.fromRepo ? "연결된 저장소에서 가져온 문서입니다. 고치려면 저장소에서 고치세요." : "직접 올린 문서입니다."} ${d.active ? "AI 채팅이 답할 때 이 문서를 찾아 근거로 씁니다." : "지금은 사용하지 않아 AI 채팅과 원인 분석에서 빠집니다."}`,
+          `${d.fromRepo && isOutsideDoc(d) ? "A document of a connected place. Change the original." : d.fromRepo ? "A document of a connected repository. Change it in the repository." : "A document that you added."} ${d.active ? "The AI chat looks it up and uses it as evidence." : "It is not in use, so the AI chat and the cause analysis leave it out."}`)
         : knowTx(`${target || "Azure 리소스"}에 적용하는 기본 운영 규칙입니다. AI 채팅이 답할 때 이 내용을 찾아 근거로 씁니다.`,
           `A built-in rule for ${target || "Azure resources"}. The AI chat looks it up and uses it as evidence.`);
+      const original = d.fromRepo && isOutsideDoc(d) ? outsideLink(d) : "";
       const links = [];
       if (here) links.push({ label: user && !d.fromRepo ? knowTx("문서 고치기", "Edit this document") : knowTx("복제해 편집", "Copy and edit"), onClick: () => openDocEditor(d, { fork: !user || d.fromRepo }) });
-      if (d.fromRepo) links.push({ label: knowTx("코드 저장소 보기", "See the code repositories"), href: "/governance/repositories" });
+      if (original) links.push({ label: knowTx("원본 열기", "Open the original"), href: original, side: true });
+      if (d.fromRepo && isOutsideDoc(d)) links.push({ label: knowTx("연결 보기", "See the connection"), href: selBuildUrl("knowledge", outsideOf(d)?.id || "") });
+      else if (d.fromRepo) links.push({ label: knowTx("코드 저장소 보기", "See the code repositories"), href: "/governance/repositories" });
       else links.push({ label: knowTx("운영 문서에서 열기", "Open in operational documents"), href: selBuildUrl("documents", d.id) });
       if (d.ruleId) links.push({ label: knowTx("이 규칙의 점검 결과 보기", "See what this rule found"), href: `/governance/rules?tab=rules&item=${encodeURIComponent(d.ruleId)}` });
       links.push({ label: knowTx("이 문서를 근거로 질문하기", "Ask about this document"), onClick: () => document.getElementById("fdaiDrawerAskChat")?.click() });
@@ -288,7 +293,7 @@
           [knowTx("버전", "Version"), d.version],
           [knowTx("마지막으로 고친 시각", "Last changed"), d.updatedMs ? window.fdaiTime.exact(d.updatedMs) : ""],
           [knowTx("고친 사람", "Changed by"), d.updatedBy],
-          [knowTx("원본 파일", "Original file"), d.originalFilename],
+          [d.fromRepo && isOutsideDoc(d) ? knowTx("원본", "Original") : knowTx("원본 파일", "Original file"), original || d.originalFilename],
           [knowTx("찾은 관계", "Relationships found"), knowUnit(d.distillation?.causal_edge_count)],
         ] : [
           [knowTx("적용 대상", "Applies to"), target],
@@ -330,6 +335,8 @@
       const key = String(id).replace(/^knowledge:/, "");
       const hit = DOCS.find((d) => d.id === key || d.id === `doc:${key}` || d.name === key || d.onto.includes(key));
       if (hit) return openGovernanceDocument(hit, null);
+      const source = (outsideSources() || []).find((s) => s.id === key);
+      if (source) return openOutsideSource(source, null);
       const repo = knowledgeRepositories().find((r) => r.id === key || r.name === key);
       return repo ? openRepository(repo, null) : false;
     }
@@ -341,10 +348,11 @@
       const read = docsRead === true;
       const users = DOCS.filter((d) => d.origin === "user" && !d.fromRepo);
       const services = Object.keys(REPO_SCREENS).map((id) => ({ id, s: REPO_SCREENS[id], known: repositoryService(id) }));
-      const joined = (read && DOCS.length ? 1 : 0) + services.filter((x) => x.known?.connected).length;
+      const joined = (read && DOCS.length ? 1 : 0) + services.filter((x) => x.known?.connected).length + new Set((outsideSources() || []).map((s) => s.kind)).size;
+      const possible = 1 + services.length + Object.keys(OUTSIDE).length;
       const old = users.filter(docIsOld).length;
       document.getElementById("knowFigures").replaceChildren(...parts.figures([
-        { label: knowTx("연결된 원본", "Connected sources"), value: read && knowPayload ? joined : null, unit: knowTx("/ 4곳", "of 4"), note: knowTx("문서, GitHub, GitLab, Azure DevOps", "Documents, GitHub, GitLab, Azure DevOps"), onOpen: () => document.getElementById("knowSources")?.scrollIntoView({ behavior: "smooth", block: "center" }) },
+        { label: knowTx("연결된 원본", "Connected sources"), value: read && knowPayload ? joined : null, unit: knowTx(`/ ${possible}종류`, `of ${possible}`), note: knowTx("올린 문서, 코드 저장소, 웹 페이지, 사내 문서 서비스", "Files, code repositories, web pages, document services"), onOpen: () => document.getElementById("knowSources")?.scrollIntoView({ behavior: "smooth", block: "center" }) },
         { label: knowTx("검색되는 문서", "Searchable documents"), value: read ? DOCS.filter((d) => d.active).length : null, unit: knowTx("건", ""), note: knowTx("AI 채팅이 근거로 찾아 씁니다", "The AI chat uses them as evidence"), href: "/governance/documents?doc_status=active" },
         { label: knowTx("직접 올린 문서", "Your documents"), value: read ? users.length : null, unit: knowTx("건", ""), note: read && !users.length ? knowTx("올리면 바로 검색됩니다", "Searchable as soon as you add one") : "", href: "/governance/documents?doc_status=user" },
         { label: knowTx("오래된 문서", "Old documents"), value: read ? old : null, unit: knowTx("건", ""), note: knowTx(`${DOC_OLD_DAYS}일 넘게 고치지 않은 문서`, `Not changed for ${DOC_OLD_DAYS} days`), alert: old > 0, href: "/governance/documents?doc_status=old" },
@@ -355,22 +363,23 @@
       else if (!knowPayload) sources.replaceChildren(parts.failure(null, knowRetry("knowledge")));
       else {
         sources.replaceChildren(parts.list([
-          { badge: read && !DOCS.length ? on(false) : on(true), title: knowTx("운영 문서", "Operational documents"), sub: knowTx("기본 운영 규칙과 직접 올린 PDF, Word, PowerPoint, Markdown 문서", "Built-in rules and the PDF, Word, PowerPoint and Markdown files you add"), end: read ? knowUnit(DOCS.length) : "", href: "/governance/documents" },
+          { badge: read && !DOCS.length ? on(false) : on(true), title: knowTx("운영 문서", "Operational documents"), sub: knowTx("기본 운영 규칙과 직접 올린 PDF, Word, PowerPoint, Markdown 문서", "Built-in rules and the PDF, Word, PowerPoint and Markdown files you add"), end: read ? knowUnit(DOCS.filter((d) => !d.fromRepo).length) : "", href: "/governance/documents" },
           ...services.map(({ id, s, known }) => ({ badge: on(known?.connected), title: s.name, sub: knowTx("저장소의 운영 절차 문서", "Runbooks of a repository"), end: known?.connected ? knowTx(`${known.count}개`, String(known.count)) : "", href: `/governance/repositories?repo_service=${id}` })),
+          ...outsideRows(),
         ]));
       }
       const select = document.getElementById("govKnowledgeSrcFilter");
       const src = select?.value || "all";
       const q = (document.getElementById("govKnowledgeSearch")?.value || "").trim().toLowerCase();
       const all = [...DOCS, ...knowledgeRepositories()];
-      const rows = all.filter((x) => (src === "all" || src === (x.service || "문서")) && (!q || (x.find || `${x.name} ${x.branch}`.toLowerCase()).includes(q)));
+      const rows = all.filter((x) => (src === "all" || src === (x.service || outsideOf(x)?.kind || "문서")) && (!q || (x.find || `${x.name} ${x.branch}`.toLowerCase()).includes(q)));
       paintKnowledgeList({
         prefix: "know", panelId: "knowledge", all, rows, page: knowPage,
         onPage: (p) => { knowPage = p; renderKnowledgeScreen(); },
         onReset: () => { select.value = "all"; document.getElementById("govKnowledgeSearch").value = ""; knowUrl("knowledge", { q: null, k_src: null }); renderKnowledgeScreen(); },
         empty: { title: knowTx("검색할 문서가 없습니다", "Nothing to search yet"), text: knowTx("운영 문서 화면에서 문서를 올리세요.", "Add documents on the operational documents screen.") },
         row: (x) => (x.service ? repositoryRow(x) : documentRow(x, (d) => [
-          knowCell("원본", "Source", knowTx("운영 문서", "Operational documents")),
+          knowCell("원본", "Source", OUTSIDE[outsideOf(d)?.kind]?.name() || knowTx("운영 문서", "Operational documents")),
           knowCell("연결된 대상", "Applies to", docTargetName(d) || d.onto.slice(0, 2).join(", ") || knowTx("없음", "None")),
         ])),
       });
@@ -391,6 +400,7 @@
       knowPage = 1;
       renderKnowledgeScreen();
     }, 220));
+    document.getElementById("knowConnect")?.addEventListener("click", (e) => openOutsideForm("web", e.currentTarget));
     document.getElementById("govKnowledgeSrcFilter")?.addEventListener("change", (e) => {
       knowUrl("knowledge", { k_src: e.target.value === "all" ? null : e.target.value }, { push: true });
       knowPage = 1;

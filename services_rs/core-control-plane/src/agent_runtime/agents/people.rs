@@ -401,6 +401,8 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
     let quorum = request["quorum_required"].as_u64().unwrap_or(1);
     let people = if quorum > 1 {
         format!(" Nobody can undo this change, so {quorum} different people must approve.")
+    } else if !policy && mode == "enforce" && !can_roll_back(text(&request, "rollback_contract")) {
+        String::from(" Nobody can undo this change.")
     } else {
         String::new()
     };
