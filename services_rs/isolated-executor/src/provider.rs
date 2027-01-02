@@ -11,6 +11,7 @@ use fdai_agents::change::{
     find_tag, network_access, replicas, restarted, zones, Change, Write, DRILL_ALLOWED, DRILL_TAG, TASK_FAILED,
     TASK_SUCCEEDED,
 };
+use fdai_agents::permission::usual_role;
 use fdai_agents::redundancy::Copies;
 use fdai_agents::{app_size, network_rule, open_port, waf_gateway, waf_rules};
 use fdai_contracts::arm_scope::arm_scope;
@@ -43,6 +44,9 @@ const MAX_REPORT_CHARS: usize = 2000;
 const MAX_REASON_CHARS: usize = 300;
 const MAX_OPERATION_CHARS: usize = 4096;
 const MAX_LIST_PAGES: usize = 5;
+/// Clients mount an NFS share without HTTPS, so they would lose it.
+const NFS_NEEDS_HTTP: &str = "an_nfs_share_needs_this_setting";
+const GIVE_ROLES: &str = "Microsoft.Authorization/roleAssignments/write";
 const MAX_ANSWER_BYTES: usize = 1024 * 1024;
 /// Without a managed identity, wait before asking for a token again.
 const TOKEN_RETRY: Duration = Duration::from_secs(60);
@@ -53,6 +57,13 @@ pub(crate) enum ProviderError {
     Refused(String),
     /// Nobody can say yet whether the request had an effect. The caller tries again.
     Unknown(String),
+}
+
+impl ProviderError {
+    /// Azure was busy and did not take the request, so a repeat cannot do the work twice.
+    pub(crate) fn turned_away(&self) -> bool {
+        matches!(self, Self::Unknown(why) if ["azure_409", "azure_412", "azure_429"].iter().any(|code| why.starts_with(code)))
+    }
 }
 
 /// What a resource shows now.
@@ -78,6 +89,16 @@ impl Seen {
     fn new(value: Value, settled: bool) -> Self {
         Self { value, settled, report: Value::Null }
     }
+}
+
+/// The right that Azure names in its refusal, with the built-in role that usually has it.
+fn missing_right(message: &str) -> Option<String> {
+    // For a linked resource, Azure first names the right that is there.
+    let after = message.split_once("action(s) '").or_else(|| message.split_once("action '"))?.1;
+    let right = after.split(['\'', ',']).next().unwrap_or("");
+    let plain = (1..=160).contains(&right.len())
+        && right.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '/' | '-' | '_'));
+    plain.then(|| format!("{right}:{}", usual_role(right)))
 }
 
 /// The end of a text, cut at a character.
@@ -240,8 +261,34 @@ impl Azure {
             200..=299 => Ok((answer, work)),
             // After 412, the caller reads the newer state and decides again.
             408 | 409 | 412 | 429 | 500..=599 => Err(ProviderError::Unknown(format!("azure_{status}:{code}"))),
-            _ => Err(ProviderError::Refused(format!("azure_{status}:{code}"))),
+            // A vault refuses a new way to check its callers with this code, and its text is for the portal.
+            400 if code == "InsufficientPermissions" && path.to_ascii_lowercase().contains("/microsoft.keyvault/vaults/") => {
+                Err(ProviderError::Refused(format!("azure_403:{code}:{GIVE_ROLES}:{}", usual_role(GIVE_ROLES))))
+            }
+            _ => {
+                let missing = missing_right(answer["error"]["message"].as_str().unwrap_or(""))
+                    .filter(|_| status == 403).map(|right| format!(":{right}")).unwrap_or_default();
+                Err(ProviderError::Refused(format!("azure_{status}:{code}{missing}")))
+            }
         }
+    }
+
+    /// Why this change must not happen although Azure would accept it.
+    pub(crate) async fn harm(&self, scope: &str, change: &Change) -> Result<Option<&'static str>, ProviderError> {
+        let Change::Setting { api, pointer: "/properties/supportsHttpsTrafficOnly", .. } = change else {
+            return Ok(None);
+        };
+        let account = self.get(&format!("{scope}?api-version={api}")).await?;
+        if account["properties"]["isNfsV3Enabled"] == true {
+            return Ok(Some(NFS_NEEDS_HTTP));
+        }
+        // Only this kind of account has NFS shares.
+        if account["kind"] != "FileStorage" {
+            return Ok(None);
+        }
+        let shares = self.list(&format!("{scope}/fileServices/default/shares?api-version={api}")).await?;
+        let nfs = shares.iter().any(|share| share["properties"]["enabledProtocols"].as_str().is_some_and(|name| name.eq_ignore_ascii_case("nfs")));
+        Ok(nfs.then_some(NFS_NEEDS_HTTP))
     }
 
     async fn get(&self, path: &str) -> Result<Value, ProviderError> {
@@ -672,5 +719,20 @@ impl Azure {
             Write::Put => (Method::PUT, json!({})),
             Write::Parameter => (Method::PUT, json!({"properties": {"source": "user-override"}})),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::missing_right;
+
+    #[test]
+    fn a_refusal_names_the_right_that_is_missing() {
+        let linked = "The client has permission to perform action 'microsoft.insights/diagnosticSettings/write' on scope 'a'; \
+            however, it does not have permission to perform action(s) 'Microsoft.OperationalInsights/workspaces/sharedKeys/action' on the linked scope(s) 'b'";
+        assert_eq!(missing_right(linked).as_deref(), Some("Microsoft.OperationalInsights/workspaces/sharedKeys/action:Log Analytics Contributor"));
+        for other in ["", "no right is named", "to perform action '<script>'"] {
+            assert_eq!(missing_right(other), None, "{other}");
+        }
     }
 }

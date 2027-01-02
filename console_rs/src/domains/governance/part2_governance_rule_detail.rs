@@ -1265,6 +1265,7 @@ pub(super) async fn handle_governance_knowledge(
     if state.db.is_configured() {
         let mut stored = gov_repo::fetch_knowledge(&state.db, p_filter).await;
         stored["repositories"] = crate::repos::repository_documents::overview(&state.db).await;
+        stored["document_sources"] = crate::repos::outside_documents::overview(&state.db).await;
         if is_repo_measured(&stored) {
             return postgres_measured_envelope(endpoint, stored, contract);
         }

@@ -258,7 +258,7 @@ use security_vulns::{
 };
 pub use security_vulns::{fetch_lineage_graph, fetch_security_governance_posture};
 mod document_upload_parser;
-pub use document_upload_parser::distill_document_to_causal_ontology;
+pub use document_upload_parser::{distill_document_to_causal_ontology, text_of_file};
 #[allow(unused_imports)]
 use document_upload_parser::{
     blocks_to_markdown, build_document_chunks, canonicalize_concept_id,
@@ -286,7 +286,7 @@ pub use document_causal_distiller::{
     analyze_document_upload, commit_document_upload, distill_operational_document_now,
     fetch_governance_interview_queue, fetch_operational_documents_unified,
     infer_document_causal_ontology,
-    revert_operational_document, save_operational_document, save_repository_document,
+    revert_operational_document, save_operational_document, save_connected_document,
     toggle_operational_document_active,
 };
 #[allow(unused_imports)]

@@ -172,6 +172,28 @@
     };
   }
 
+  function desks() {
+    const D = window.fdaiAlertDesks;
+    const base = {
+      id: "integration:alert-desks", title: t("장애 대응 도구", "Incident response tools"),
+      summary: t("PagerDuty와 ServiceNow로 긴급·높음 알림을 보내고, 확인과 해결 상태를 양쪽에 맞춥니다. Azure가 보낸 경고는 Azure Portal의 상태도 맞출 수 있습니다.", "Sends critical and high alerts to PagerDuty and ServiceNow, and keeps checks and ends the same on both sides. For alerts that Azure sent, the state in the Azure portal can follow too."),
+      links: [goTo("channels", t("장애 대응 도구 설정", "Incident response settings"), "slAlertDesksCard")],
+    };
+    if (failed("alert-desks")) return { ...base, badge: { text: t("확인하지 못함", "Not checked"), tone: "neutral" } };
+    if (waiting("alert-desks")) return { ...base, loading: true };
+    const all = list(data("alert-desks").places);
+    base.sections = [{ title: t("연결", "Connections"), list: all.map((p) => ({ name: D.name(p), sub: D.what(p), badge: D.stateOf(p) })) }];
+    const set = all.filter((p) => p.set);
+    if (!set.length) return { ...base, badge: NOT_USED(), sub: t("PagerDuty나 ServiceNow를 쓰면 연결하세요", "Connect it when your team uses PagerDuty or ServiceNow") };
+    const states = set.map((p) => ({ p, state: D.stateOf(p) }));
+    const worst = ["sec", "sre", "live"].map((tone) => states.find((s) => s.state.tone === tone)).find(Boolean) || states[0];
+    const bad = states.find((s) => s.p.used && s.p.problem);
+    const [seen, fix] = bad ? D.problemText(bad.p, bad.p.problem) : [];
+    return {
+      ...base, badge: worst.state, sub: bad ? `${D.name(bad.p)}: ${seen}` : set.map((p) => D.name(p)).join(", "), step: bad ? fix : "",
+    };
+  }
+
   function mail() {
     const signIn = data("mail-sign-in"), graph = data("graph-mail");
     const base = { id: "integration:email-advisory", title: t("메일 발송", "Sending mail"), links: [goTo("mail", t("메일 설정", "Mail settings"), "slGraphMailCard")] };
@@ -269,7 +291,7 @@
     };
   }
 
-  const ORDER = [teams, slack, telegram, mail, intake, webhooks, ocr, easm, tools];
+  const ORDER = [teams, slack, telegram, mail, desks, intake, webhooks, ocr, easm, tools];
   const weight = (r) => (r.badge?.tone === "sec" ? 0 : r.badge?.tone === "sre" ? 1 : 2);
   const connections = () => ORDER.map((read) => read()).sort((a, b) => weight(a) - weight(b));
 
@@ -278,7 +300,7 @@
   const setText = (id, value) => { const node = byId(id); if (node) node.textContent = value; };
   const badge = (b) => page().badge(b.text, b.tone);
   // Drawings of the panel template: the marks of the messengers and one plain picture for every other connection.
-  const ICONS = { teams: "teams", slack: "slack", telegram: "telegram", email: "mail", "email-advisory": "mail", webhook: "webhook", webhooks: "webhook", "azure-alerts": "intake", "document-ocr": "ocr", "easm-byok": "easm", mcp: "mcp", code: "code", book: "book", pulse: "pulse" };
+  const ICONS = { teams: "teams", slack: "slack", telegram: "telegram", email: "mail", "email-advisory": "mail", webhook: "webhook", webhooks: "webhook", "alert-desks": "pulse", "azure-alerts": "intake", "document-ocr": "ocr", "easm-byok": "easm", mcp: "mcp", code: "code", book: "book", pulse: "pulse" };
   function icon(kind) {
     const name = ICONS[low(kind)];
     if (!name) return null;
@@ -447,5 +469,5 @@
   }
 
   P.integrations = { channelName, alertName, tookMs, isSent, isFailed, webhookName, webhookSource, named, icon, el };
-  P.screen("settings-integrations", { sources: ["integrations", "delivery", "intake", "mail-sign-in", "graph-mail", "mcp"], draw, describe });
+  P.screen("settings-integrations", { sources: ["integrations", "delivery", "intake", "mail-sign-in", "graph-mail", "mcp", "alert-desks"], draw, describe });
 })();

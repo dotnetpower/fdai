@@ -72,6 +72,8 @@ acdd72a7-3385-48ef-bd42-f606fba81ae7 Reader
 f58310d9-a9f6-439a-9e8d-f62e7b41a168 Role Based Access Control Administrator
 fb1c8493-542b-48eb-b624-b4c8fea62acd Security Admin
 39bc4728-0917-49c7-9d2c-d95423bc2eb4 Security Reader
+056cd41c-7e88-42e1-933e-88ba6a50c9c3 SQL Security Manager
+6d8ee4ec-f05a-4a1d-8b00-a9b17e38b437 SQL Server Contributor
 17d1049b-9a84-46fb-8f53-869881c3d3ab Storage Account Contributor
 81a9662b-bebf-436f-a333-f67b29880f12 Storage Account Key Operator Service Role
 ba92f5b4-2d11-453d-a403-e96b0029c9fe Storage Blob Data Contributor
@@ -81,6 +83,7 @@ a235d3ee-5935-4cfb-8cc5-a3303ad5995e Storage File Data SMB MI Admin
 4a9ae827-6dc8-4573-8ac7-8239d42aa03f Tag Contributor
 18d7d88d-d35e-4fb5-a5c3-7773c20a72d9 User Access Administrator
 9980e02c-c2be-4d73-94e8-173b1dc7cf3c Virtual Machine Contributor
+2cc479cb-7b4d-49a8-b449-8c00fd0f0a4b Web Plan Contributor
 de139f84-1756-47ae-9be6-808fbbe84772 Website Contributor
 
 # Microsoft Entra roles

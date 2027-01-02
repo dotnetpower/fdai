@@ -1,6 +1,6 @@
 ---
 translation_of: runtime-deployment-profiles.md
-translation_source_sha: 9854dbb9db73ad0a2bdb90f09cb2e43b1e559487
+translation_source_sha: b4102cb3cb502d8e36b426573fd57493fc049079
 translation_revised: 2026-12-26
 ---
 # 런타임 배포 프로파일
@@ -89,6 +89,7 @@ FDAI는 모든 컨테이너가 노드에 들어가는지 계산하지 않으며,
 **서비스 추가.** `scripts/deployment/azure/expand-enterprise-topology.sh`는 이미 설치한 환경에 격리 실행기와 canary를 더합니다. 가장
 큰 에디션에서는 비용 수집기와, 바이러스 검사기를 갖춘 문서 처리도 더합니다. canary는
 [운영 및 검증](../operations/operating-and-verification-ko.md)에서 설명합니다.
+실행기는 `--image-tag`로 지정한 서명된 릴리스에서 가져오며, Azure가 설치 환경의 레지스트리로 복사합니다. 설치한 버전을 지정하세요.
 
 **구현되지 않은 것:** 설치 프로그램에 포함된 근거 검증기, 사설 네트워크 인증, 카탈로그 검토와 보관을 위한 작업입니다.
 

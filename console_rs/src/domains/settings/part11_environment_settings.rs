@@ -240,7 +240,7 @@ pub(super) async fn api_settings_environment_variables_patch(
 
 /// Saves one registered setting, or removes the saved value when `value` is `None`. Other settings
 /// screens use it too, so a value has one place. The caller checks who may change it.
-pub(super) async fn save_environment_setting(
+pub(crate) async fn save_environment_setting(
     state: &AppState,
     name: &str,
     value: Option<&str>,

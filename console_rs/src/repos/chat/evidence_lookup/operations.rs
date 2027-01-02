@@ -292,6 +292,7 @@ fn reason_in_words(code: &str) -> Option<&'static str> {
         "undo_not_tested" => "FDAI has never undone this kind of change, so it has to test the undo once. \
             For that, a resource that may be used for the test needs the tag fdai-drill=allowed (for an app, its cluster). \
             FDAI then puts the test on the list of approval requests, and a person approves it. FDAI checks the result of the test itself, and then this request goes on by itself",
+        "another_change_works_on_it" => "another change works on the same resource. The request goes on when that has ended",
         "executor_not_available" => "the service that carries out changes cannot be reached. The request goes on when it can",
         "the_executor_needs_an_update" => "the service that carries out changes is older than the rest of FDAI and needs an update",
         "installation_not_activated" => "FDAI is not activated here, so it carries out no change",

@@ -550,7 +550,8 @@ pub(crate) fn spawn_finding_delivery_worker(dsn: &str) {
     if STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
-    let digest = cfg.clone();
+    let (digest, desks) = (cfg.clone(), cfg.clone());
+    crate::keep_running::keep_running("alert-desks", move || super::alert_desks::run_worker(desks.clone()));
     crate::keep_running::keep_running("alert-digest", move || super::alert_digest::run_worker(digest.clone()));
     crate::keep_running::keep_running("finding-delivery", move || {
         let cfg = cfg.clone();

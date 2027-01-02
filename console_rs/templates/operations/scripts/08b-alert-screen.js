@@ -138,6 +138,21 @@
       });
     }
 
+    /** Where else people handle this alert, as Core read it last. */
+    function aqDeskSections(al) {
+      const desks = aqList(al.desks);
+      if (!desks.length) return [];
+      const names = { pagerduty: "PagerDuty", servicenow: "ServiceNow", azure: "Azure Monitor" };
+      const states = { open: [opsTx("아직 확인 안 함", "Not acknowledged"), "sre"], acknowledged: [opsTx("확인함", "Acknowledged"), "live"], resolved: [opsTx("끝남", "Ended"), "neutral"] };
+      return [{
+        title: opsTx("다른 도구에서의 처리", "In your other tools"),
+        list: desks.map((d) => {
+          const [text, tone] = d.problem ? [opsTx("보내지 못함", "Not sent"), "sec"] : states[d.state] || states.open;
+          return { name: [names[d.place] || d.place, d.number].filter(Boolean).join(" "), sub: [d.who, d.note].filter(Boolean).join(" · "), badge: { text, tone }, ...(d.link ? { href: d.link } : {}) };
+        }),
+      }];
+    }
+
     function openOpsAlert(a, trigger, named = false) {
       const { al } = a;
       if (al.finding) return openShieldFinding(a, trigger);
@@ -180,6 +195,7 @@
           ...aqOtherSection(al),
           ...opsOtherInstallationSections(al),
           ...opsMissedAlertSections(al),
+          ...aqDeskSections(al),
           // A decision with a reason stays; a plain acknowledgement can be taken back by the same person.
           a.state === "acknowledged" && !al.disposition && !al.incident_id ? { title: opsTx("확인 되돌리기", "Take the check back"), text: opsTx("잘못 눌렀다면 다시 확인할 알림으로 돌려놓을 수 있습니다. 확인한 사람만 되돌릴 수 있습니다.", "If this was a mistake, put the alert back to be checked. Only the person who checked it can do this."), node: aqReopenButton(a.id) } : null,
           a.state === "open" && !al.incident_is_open ? { title: opsTx("판단하기", "Decide"), node: mountAlertDecision(a.id, a.title, aqAckButton(a.id)) } : null,

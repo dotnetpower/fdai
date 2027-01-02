@@ -343,6 +343,10 @@ async fn restore(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
             // Whatever proved this undo before, it does not work now.
             let kind = text(&run["undo"], "kind").to_string();
             tx.delete_state(&safeguards::proof_key(&kind)).await?;
+            // People need to read why the undo failed, and not why the change was made.
+            let body = &run["rollback_answer"]["body"];
+            let why = [text(body, "message"), text(body, "error"), "no_reason"].into_iter().find(|why| !why.is_empty());
+            run["reason"] = json!(format!("rollback_refused:{}", why.unwrap_or_default()));
             "rollback_failed"
         }
     };
@@ -566,6 +570,20 @@ async fn prepare(tx: &mut AgentTx<'_>, mut run: Value) -> Result<Option<Value>, 
     let (checked, undo) = match checked {
         Ok(known) => known,
         Err(Blocked::Wait(reason)) => {
+            // A change that the executor will refuse in any case must not wait for a rehearsal first.
+            // While another change works on the resource, what it shows now says nothing about later.
+            let at_rest = tx.state(&format!("lock:{resource}")).await?.is_none_or(|holder| holder["run_id"] == run["run_id"]);
+            let now = super::cost::seen(tx, resource).await?.filter(|_| at_rest).and_then(|row| change.observed(&row));
+            match now.map(|now| change.outlook(&now)) {
+                Some(Err(code)) if reason == UNDO_NOT_TESTED => {
+                    return end(tx, run, "failed", &format!("dry_run_refused:{code}")).await.map(|()| None);
+                }
+                // Loki proposes no rehearsal where nothing would change, so the wait would never end.
+                Some(Ok(false)) if reason == UNDO_NOT_TESTED => {
+                    return end(tx, run, "superseded", "the_resource_already_has_a_value").await.map(|()| None);
+                }
+                _ => {}
+            }
             // Loki reads this and proposes a rehearsal of the same kind.
             run["undo"] = json!({"kind": change.undo_kind(text(&run, "resource_ref"))});
             return hold(tx, run, reason).await.map(|()| None);
@@ -578,6 +596,12 @@ async fn prepare(tx: &mut AgentTx<'_>, mut run: Value) -> Result<Option<Value>, 
     run["stop_condition_text"] = json!(checked.stop.describe());
     run["impact"] = checked.impact;
     run["undo"] = undo;
+    // Before the question nobody holds the resource. What a dry run finds while another change works on
+    // it is soon over, such as a database without its second server or the value of a rehearsal.
+    let holder = tx.state(&format!("lock:{}", text(&run, "resource_ref"))).await?;
+    if holder.is_some_and(|holder| holder["run_id"] != run["run_id"]) {
+        return hold(tx, run, "another_change_works_on_it").await.map(|()| None);
+    }
     let ports = tx.ports.clone();
     let answer = ports.executor.call("/internal/executor/dry-run", &request_of(&run)).await;
     let (status, dry_run) = match answer {

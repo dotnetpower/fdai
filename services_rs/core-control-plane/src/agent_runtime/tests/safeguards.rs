@@ -205,6 +205,126 @@ agent_tests! {
         assert_eq!(lab.run("vm-1").await["request"]["rollback_tested"], true);
     }
 
+    a_setting_that_azure_never_takes_back_says_so_and_needs_no_test_of_its_undo(lab) {
+        const TLS: &str = "remediate.set-tls-policy";
+        let account = format!("{GROUP}/microsoft.storage/storageaccounts/st");
+        // The catalog entry of a change that has an undo, under the name of this action.
+        lab.declare(fdai_agents::diagnostics::ENABLE, "name", json!(TLS)).await;
+        lab.enforced(TLS).await;
+        lab.vm(&account, "", json!({})).await;
+        let mut client = PgWireClient::connect(&lab.db.cfg).await.expect("connect");
+        for (rule, parameters) in [("r.tls", json!({"min_tls_version": "TLS1_2"})), ("r.https", json!({"https_only": true}))] {
+            let change = json!({"change": "opened", "finding_id": rule, "rule_id": rule, "action_type": TLS,
+                "category": "security", "severity": "medium", "resource_ref": account, "resource_name": "st",
+                "resource_type": "object-storage", "reason": "old", "parameters": parameters});
+            remember_findings(&mut client, &[change]).await.expect("remember");
+        }
+        client.terminate().await.expect("close");
+        lab.settle().await;
+        let verdict = |rule: &str, contract: &str| format!("payload->>'rule_id' = '{rule}' AND payload->>'rollback_contract' = '{contract}' AND payload->>'route' = 'hil'");
+        assert_eq!(lab.count(topic::VERDICT, &verdict("r.tls", "state_forward_only")).await, 1);
+        assert_eq!(lab.count(topic::VERDICT, &verdict("r.https", "snapshot_restore")).await, 1);
+        let held = |rule: &str| format!("payload->>'rule_id' = '{rule}' AND payload->>'hold_reason' = 'undo_not_tested'");
+        assert_eq!(lab.count(topic::ACTION_RUN, &held("r.tls")).await, 0);
+    }
+
+    people_read_why_an_undo_failed(lab) {
+        lab.enforce().await;
+        *lab.executor.rollback.lock().expect("rollback") =
+            Some((409, json!({"error": "restore_failed", "message": "azure_400:InvalidRequestPropertyValue"})));
+        lab.finding("vm-1", "high").await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        let mut later = lab;
+        later.runtime.clock_offset_s = 3600;
+        later.observed(-3600).await;
+        later.settle().await;
+        let run = later.run("vm-1").await;
+        assert_eq!((&run["state"], &run["reason"]), (&json!("rollback_failed"), &json!("rollback_refused:azure_400:InvalidRequestPropertyValue")));
+    }
+
+    a_test_of_an_undo_that_a_missing_role_stopped_comes_again_within_hours(lab) {
+        lab.enforced(ACTION).await;
+        lab.vm(VM, "running", json!({"tags": {"fdai-drill": "allowed"}})).await;
+        let refusal = "azure_403:AuthorizationFailed:Microsoft.Resources/tags/write:Tag Contributor";
+        lab.answer(200, json!({"execution_id": "exec-1"}));
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        let tests = "payload->>'trigger' = 'undo_not_tested'";
+        assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, tests).await, 1);
+        lab.answer(403, json!({"error": "provider_refused", "message": refusal}));
+        lab.decide_all("approve").await;
+        let run = lab.run(VM).await;
+        assert_eq!((&run["state"], &run["reason"]), (&json!("failed"), &json!(format!("executor_refused:{refusal}"))));
+        lab.tick_all().await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, tests).await, 1, "not with every tick");
+        assert_eq!(lab.questions().await.len(), 0);
+
+        // An hour later somebody has given the role.
+        lab.db.query("UPDATE agent_state SET value = value || jsonb_build_object('proposed_s', (value->>'proposed_s')::bigint - 3601) \
+            WHERE agent = 'Loki' AND key = 'wanted:tag'").await;
+        lab.answer(200, json!({"execution_id": "exec-1"}));
+        lab.tick_all().await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, tests).await, 2);
+        assert_eq!(lab.run_state(VM).await, "awaiting_approval");
+    }
+
+    an_earlier_version_is_tested_on_its_own_app_and_a_sure_refusal_does_not_wait(lab) {
+        const ROLLBACK: &str = "ops.rollback-container-app";
+        const DELETE: &str = "remediate.remove-orphan-resource";
+        let app = format!("{GROUP}/microsoft.app/containerapps/web");
+        let disk = format!("{GROUP}/microsoft.compute/disks/disk-1");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (shipped, _) = crate::catalog_materializer::build_action_types(&root);
+        lab.setting(crate::catalog_materializer::ACTION_TYPE_LIST_KEY, &shipped).await;
+        lab.enforced(ROLLBACK).await;
+        lab.enforced(DELETE).await;
+        const CLOSE: &str = "remediate.disable-public-access";
+        let account = format!("{GROUP}/microsoft.storage/storageaccounts/store1");
+        lab.enforced(CLOSE).await;
+        let subscription = "00000000-0000-0000-0000-000000000001";
+        // The inventory does not list the earlier revisions. Only the executor reads them.
+        for (id, row) in [
+            (&app, json!({"subscriptionId": subscription, "tags": {"fdai-drill": "allowed"}, "properties": {
+                "configuration": {"activeRevisionsMode": "Single"}, "latestReadyRevisionName": "web--0000002",
+                "latestRevisionName": "web--0000002"}})),
+            (&disk, json!({"subscriptionId": subscription, "managedBy": "/vm-1", "properties": {"diskState": "Attached"}})),
+            (&account, json!({"subscriptionId": subscription, "properties": {"allowBlobPublicAccess": false}})),
+        ] {
+            lab.db.query(&format!("INSERT INTO ontology_resource (id, object_type, properties) VALUES ({}, 'Resource', {}::jsonb)",
+                pg_quote_literal(id), store::json_literal(&json!({"properties": row})))).await;
+        }
+        for (id, action, resource, parameters) in
+            [("ask-1", ROLLBACK, &app, json!({"revision": "web--0000001"})), ("ask-2", DELETE, &disk, json!({})),
+                ("ask-3", CLOSE, &account, json!({}))]
+        {
+            lab.setting(&format!("hil_park:{id}"), &json!({
+                "approval_id": id, "status": "pending", "submitter_oid": "person-9", "correlation_id": id,
+                "action_type": action, "severity": "medium", "parked_at": "2026-12-29T05:00:00Z",
+                "action": {"target_resource_ref": resource, "parameters": parameters},
+                "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
+            })).await;
+        }
+        // While somebody else's change runs there, what the disk shows decides nothing.
+        let lock = format!("agent = 'Thor' AND key = 'lock:{disk}'");
+        lab.db.query(&format!("INSERT INTO agent_state (agent, key, value) VALUES ('Thor', 'lock:{disk}', '{{\"run_id\":\"other\"}}')")).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state(&disk).await, "held");
+        lab.db.query(&format!("DELETE FROM agent_state WHERE {lock}")).await;
+        lab.db.query("UPDATE agent_state SET value = value - 'not_before_s' WHERE agent = 'Thor' AND key LIKE 'waiting:%'").await;
+        lab.settle().await;
+        lab.tick_all().await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, &format!("payload->>'kind' = 'undo_rehearsal' \
+            AND payload->>'resource_ref' = '{app}' AND payload->'parameters'->>'revision' = 'web--0000001'")).await, 1);
+        let run = lab.run(&disk).await;
+        assert_eq!((&run["state"], &run["reason"]), (&json!("failed"), &json!("dry_run_refused:the_disk_is_in_use")));
+        let run = lab.run(&account).await;
+        assert_eq!((&run["state"], &run["reason"]), (&json!("superseded"), &json!("the_resource_already_has_a_value")));
+    }
+
     a_change_in_a_freeze_waits_for_an_administrator(lab) {
         lab.freeze("freeze-1", "vm-1/*").await;
         lab.freeze("freeze-elsewhere", "vm-2/*").await;
@@ -364,6 +484,49 @@ agent_tests! {
         let missed = "payload->>'outcome' = 'undo_not_observed' AND payload->>'run_id' = 'run-seen'";
         assert_eq!(later.count(topic::RECOVERY_EFFECT_OBSERVATION, missed).await, 1);
         assert_eq!(later.count(topic::RECOVERY_EFFECT_OBSERVATION, "true").await, 1);
+    }
+
+    a_question_waits_while_another_change_works_on_the_resource(lab) {
+        lab.enforce().await;
+        lab.db.query("INSERT INTO agent_state (agent, key, value) VALUES ('Thor', 'lock:vm-1', '{\"run_id\":\"other\"}')").await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        let run = lab.run("vm-1").await;
+        assert_eq!((&run["state"], &run["hold_reason"]), (&json!("held"), &json!("another_change_works_on_it")));
+        assert_eq!(lab.executor.called("/dry-run"), 0);
+        lab.db.query("DELETE FROM agent_state WHERE agent = 'Thor' AND key = 'lock:vm-1'").await;
+        let mut later = lab;
+        later.runtime.clock_offset_s = 60;
+        later.tick_all().await;
+        later.settle().await;
+        assert_eq!(later.run_state("vm-1").await, "awaiting_approval");
+    }
+
+    a_new_gateway_counts_before_its_network_shows_it(lab) {
+        const DEPLOY: &str = "ops.deploy-waf-gateway";
+        let network = format!("{GROUP}/microsoft.network/virtualnetworks/vnet-1");
+        let gateway = format!("{GROUP}/microsoft.network/applicationgateways/agw-fdai-waf-vnet-1");
+        let parameters = fdai_agents::change::example_parameters(DEPLOY, &network);
+        // Azure's list of networks knows the new subnet, and not yet the gateway in it.
+        let row = |id: &str, shown: Value| format!("INSERT INTO ontology_resource (id, object_type, properties) \
+            VALUES ({}, 'Resource', {}::jsonb)", pg_quote_literal(id), store::json_literal(&json!({"properties": {"properties": shown}})));
+        lab.db.query(&row(&network, json!({"subnets": [
+            {"name": "snet-fdai-waf", "properties": {"addressPrefix": "10.0.0.0/24"}}]}))).await;
+        let run = json!({"run_id": "run-gateway", "resource_ref": network, "action_type": DEPLOY, "state": "executed",
+            "parameters": parameters, "value_before": {"gateway": null},
+            "value_after": {"gateway": {"subnet": "10.0.0.0/24", "attached": true}}});
+        lab.publish(NewEvent::new(topic::ACTION_RUN, "waf", "run:run-gateway:1", run).ordered_by(&network)).await;
+        lab.settle().await;
+        let mut later = lab;
+        later.runtime.clock_offset_s = 20 * 60;
+        later.observed(-20 * 60).await;
+        later.settle().await;
+        assert_eq!(later.count(topic::RECOVERY_EFFECT_OBSERVATION, "true").await, 0);
+        later.db.query(&row(&gateway, json!({"provisioningState": "Succeeded", "gatewayIPConfigurations": [
+            {"id": "x", "properties": {"subnet": {"id": format!("{network}/subnets/snet-fdai-waf")}}}]}))).await;
+        later.runtime.clock_offset_s = 25 * 60;
+        later.settle().await;
+        assert_eq!(later.count(topic::RECOVERY_EFFECT_OBSERVATION, "payload->>'outcome' = 'verified'").await, 1);
     }
 
     the_person_approves_what_the_dry_run_showed_and_nothing_else(lab) {

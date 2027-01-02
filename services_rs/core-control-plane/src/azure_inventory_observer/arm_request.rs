@@ -5,7 +5,7 @@
 
 use super::*;
 
-pub(super) async fn send_arm_json(
+pub(crate) async fn send_arm_json(
     method: Method,
     url: &str,
     bearer_token: &str,

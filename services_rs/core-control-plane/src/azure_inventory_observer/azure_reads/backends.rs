@@ -102,6 +102,14 @@ fn balancer_lines(own: &Value) -> Vec<String> {
     lines
 }
 
+/// Which parts of an answer are missing because Azure refused or did not answer, so that silence is not taken for
+/// "nothing happened". A metric that this kind or size does not have is no gap.
+pub(super) fn not_read(parts: &[(&str, Option<&String>)]) -> Option<String> {
+    let missing: Vec<(&str, &String)> = parts.iter().filter_map(|(what, why)| Some((*what, (*why)?))).filter(|(_, why)| !why.contains("Failed to find metric")).collect();
+    let (_, first) = missing.first()?;
+    Some(format!("NOT READ, so nothing is known about it: {} ({})", missing.iter().map(|one| one.0).collect::<Vec<_>>().join(", "), plain_error(first, "").chars().take(160).collect::<String>()))
+}
+
 impl Reader<'_> {
     /// The one resource of these types that a name means.
     pub(super) async fn one_target(&self, read: &Value, kinds: &[&str], they: &str) -> Result<String, String> {

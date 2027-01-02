@@ -555,8 +555,8 @@ pub fn build_catalog_digest_version_map(export_json: &Value) -> BTreeMap<String,
         let Some(manifest) = manifest_val else {
             continue;
         };
-        if let Some(images) = manifest.get("images").and_then(Value::as_array) {
-            for item in images {
+        for key in ["images", "optional_images"] {
+            for item in manifest.get(key).and_then(Value::as_array).into_iter().flatten() {
                 let dg = item
                     .get("image_digest")
                     .or_else(|| item.get("digest"))

@@ -30,6 +30,8 @@ case "$*" in
   "cloud show"*) echo '{}' ;;
   "group show"*) echo koreacentral ;;
   "acr list"*loginServer*) echo acrtop.azurecr.io ;;
+  "acr repository show-tags"*) [[ -z "${MOCK_TAG:-1}" ]] || echo "${MOCK_TAG:-1.2.0}" ;;
+  "acr import"*) : ;;
   "acr list"*) echo '[{"id":"/acr","name":"acrtop","loginServer":"acrtop.azurecr.io","publicNetworkAccess":"Enabled"}]' ;;
   "containerapp env show"*defaultDomain*) echo env.example.invalid ;;
   "containerapp env show"*) echo /env/id ;;
@@ -132,6 +134,19 @@ for n in ca-fdai-executor caj-fdai-canary ca-fdai-ingestion ca-fdai-doc-worker c
     and .properties.template.containers[0].volumeMounts == [{volumeName:"fdai-postgres-ca", mountPath:"/etc/fdai/pg-ca"}]' \
     "$MOCK_DIR/put-${n}.json" >/dev/null || fail "${n} has no CA file"
 done
+
+echo "[test] 1c. The executor comes from the signed release when the registry does not have it"
+printf '#!/usr/bin/env bash\ncase "$1" in --help) echo verify-image-signatures ;; verify-installation-release) [[ "$3 $4" == "all 1.2.0" ]] && printf "%%s" "$MOCK_RELEASE" ;; verify-image-signatures) echo "{\\"status\\":\\"verified\\",\\"signatures\\":{}}" ;; esac\n' > "$T/bin/hub-helper"
+chmod +x "$T/bin/hub-helper"
+digest="sha256:$(printf 'e%.0s' {1..64})"
+export FDAI_ENROLLMENT_HELPER=hub-helper
+MOCK_RELEASE="{\"registry\":\"pub.azurecr.io\",\"images\":{\"isolated-executor\":\"$digest\"}}" MOCK_TAG=0.9.0 MOCK_KV=1 run --runtime aca --image-tag 1.2.0
+[[ "$RC" -eq 0 ]] && grep -qF "acr import -n acrtop --source pub.azurecr.io/fdai-isolated-executor@$digest -t fdai-isolated-executor:1.2.0" "$MOCK_LOG" || fail "the executor was not copied"
+MOCK_RELEASE='{"registry":"pub.azurecr.io","images":{}}' MOCK_TAG=0.9.0 MOCK_KV=1 run --runtime aca --image-tag 1.2.0
+[[ "$RC" -eq 1 && -z "$(ls "$MOCK_DIR")" ]] && grep -q 'has no image of the executor' "$T/out" && ! grep -q 'identity create' "$MOCK_LOG" || fail "a release without an executor must stop before any change"
+MOCK_TAG=1.2.0 MOCK_KV=1 run --runtime aca --image-tag 1.2.0
+[[ "$RC" -eq 0 ]] && ! grep -q 'acr import' "$MOCK_LOG" || fail "an existing image is not copied again"
+unset FDAI_ENROLLMENT_HELPER
 
 echo "[test] 2. ACA without Key Vault: values are copied as before, and nobody gets a vault role"
 run --runtime aca

@@ -44,8 +44,8 @@
       if (!res?.ok || !data?.saved) throw new Error(repoProblem(String(data?.error?.code || data?.error || "")));
       return data.data;
     }
-    async function repositoriesChanged() {
-      await probeGovernanceApi("repositories", true);
+    async function repositoriesChanged(panelId) {
+      await probeGovernanceApi(panelId || "repositories", true);
       void loadKnowledgeDocuments();
     }
 

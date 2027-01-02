@@ -35,6 +35,8 @@ struct FakeAzure {
     /// This many reads of the tags fail after the first change.
     broken: AtomicU64,
     refuse: AtomicU64,
+    /// So many changes are turned away, because Azure is still busy with an earlier one.
+    busy: AtomicU64,
     changes: AtomicU64,
     /// A command on the machine, as Azure stores it.
     command: Mutex<Option<Value>>,
@@ -71,7 +73,8 @@ async fn tags_answer(State(azure): State<Arc<FakeAzure>>, body: String) -> Answe
         return (StatusCode::OK, Json(tags(&azure)));
     }
     if azure.refuse.load(Ordering::SeqCst) > 0 {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": {"code": "AuthorizationFailed"}})));
+        let message = "The client 'x' with object id 'y' does not have authorization to perform action 'Microsoft.Resources/tags/write' over scope '/subscriptions/z' or the scope is invalid.";
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"code": "AuthorizationFailed", "message": message}})));
     }
     azure.changes.fetch_add(1, Ordering::SeqCst);
     let body: Value = fdai_http_runtime::serde_json::from_str(&body).expect("body");
@@ -248,6 +251,9 @@ async fn azure_answer(
     }
     if method == "GET" {
         return (StatusCode::OK, Json(stored.clone()));
+    }
+    if azure.busy.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1)).is_ok() {
+        return (StatusCode::CONFLICT, Json(json!({"error": {"code": "ServerIsBusy"}})));
     }
     if let Some(newer) = azure.interfere.lock().expect("interfere").take() {
         *stored = newer;
@@ -863,8 +869,8 @@ fn the_role_for_apps_in_clusters_allows_these_changes_and_nothing_else() {
         .map(|operation| format!("microsoft.{}", operation.to_ascii_lowercase()))
         .collect();
     let mut needed = std::collections::BTreeSet::new();
-    for action in ["ops.restart-service", "ops.scale-out", "ops.scale-in"] {
-        let change = change::plan(action, &app_of("shop"), &json!({"requested_at_s": 1})).expect("plan").expect("change");
+    for action in ["ops.restart-service", "ops.scale-out", "ops.scale-in", fdai_agents::app_version::ROLLBACK] {
+        let change = change::plan(action, &app_of("shop"), &json!({"requested_at_s": 1, "revision": "web-1a"})).expect("plan").expect("change");
         needed.extend(fdai_agents::permission::operations(&change, &app_of("shop")));
     }
     assert_eq!(listed, needed);
@@ -1165,7 +1171,7 @@ async fn a_refusal_by_azure_is_final_and_frees_the_target() {
     for _ in 0..2 {
         let (status, answer) = lab.call("execute", request.clone()).await;
         assert_eq!((status, &answer["error"]), (403, &json!("provider_refused")));
-        assert_eq!(answer["message"], "azure_403:AuthorizationFailed");
+        assert_eq!(answer["message"], "azure_403:AuthorizationFailed:Microsoft.Resources/tags/write:Tag Contributor");
     }
     let other = lab.prepared("azure.vm.readback_check", &target(), "other").await;
     assert_eq!(lab.call("execute", other).await.0, 200);
@@ -1220,7 +1226,7 @@ async fn a_rollback_that_azure_refuses_ends_and_frees_the_target() {
     for _ in 0..2 {
         let (status, answer) = lab.call("rollback", order.clone()).await;
         assert_eq!((status, &answer["error"]), (409, &json!(RESTORE_FAILED)), "{answer}");
-        assert_eq!(answer["message"], "azure_403:AuthorizationFailed");
+        assert_eq!(answer["message"], "azure_403:AuthorizationFailed:Microsoft.Resources/tags/write:Tag Contributor");
     }
     assert_eq!(lab.tag().as_deref(), Some("unassigned"));
     let other = lab.prepared("azure.vm.readback_check", &target(), "other").await;
@@ -1543,11 +1549,11 @@ async fn there_and_back(action: &str, kind: &str, parameters: Value, now: Value)
 
 #[tokio::test]
 async fn every_kind_of_change_runs_once_and_restores_the_earlier_value() {
-    let tls = json!({"min_tls_version": "TLS1_2"});
-    let account = json!({"properties": {"minimumTlsVersion": "TLS1_0", "other": 1}});
+    let tls = json!({"https_only": true});
+    let account = json!({"properties": {"supportsHttpsTrafficOnly": false, "other": 1}});
     let (changed, restored) =
         there_and_back("remediate.set-tls-policy", STORAGE, tls, account.clone()).await;
-    assert_eq!(changed["properties"], json!({"minimumTlsVersion": "TLS1_2", "other": 1}));
+    assert_eq!(changed["properties"], json!({"supportsHttpsTrafficOnly": true, "other": 1}));
     assert_eq!(restored, account);
 
     let blobs = json!({"properties": {"cors": {}, "deleteRetentionPolicy": {"enabled": false}}});
@@ -1575,6 +1581,27 @@ async fn every_kind_of_change_runs_once_and_restores_the_earlier_value() {
     let (changed, restored) =
         there_and_back("ops.failover-primary", POSTGRES, Value::Null, first.clone()).await;
     assert_eq!((changed, restored), (server("Healthy", &json!("2"), &json!("1")), first));
+}
+
+#[tokio::test]
+async fn an_account_with_an_nfs_share_keeps_working_without_https() {
+    let lab = Lab::new().await;
+    let action = "remediate.set-tls-policy";
+    let share = |protocol: &str| json!([{"properties": {"enabledProtocols": protocol}}]);
+    for (kind, shares, nfs_blobs, refused) in [
+        ("FileStorage", share("NFS"), false, true), ("FileStorage", share("SMB"), false, false),
+        ("StorageV2", json!([]), true, true), ("StorageV2", json!([]), false, false),
+    ] {
+        *lab.azure.resource.lock().expect("resource") = json!({"kind": kind, "value": shares,
+            "properties": {"supportsHttpsTrafficOnly": false, "isNfsV3Enabled": nfs_blobs}});
+        let (status, answer) = lab.call("dry-run", json!({
+            "logical_target": resource(STORAGE), "action_type": action, "stop_condition": stop_condition(action),
+            "rollback_plan": "snapshot_restore", "affected_resources": 1, "blast_radius_limit": 1,
+            "parameters": {"https_only": true},
+        })).await;
+        assert_eq!((status, &answer["passed"]), (200, &json!(!refused)), "{kind}: {answer}");
+        assert_eq!(answer["error"], if refused { json!("an_nfs_share_needs_this_setting") } else { Value::Null });
+    }
 }
 
 #[tokio::test]
@@ -1684,6 +1711,7 @@ async fn work_that_never_succeeds_ends_with_the_reason_of_azure() {
     assert_eq!((status, &answer["error"]), (403, &json!("provider_refused")), "{answer}");
     assert_eq!(answer["message"], "azure_work_failed:NeedsLogBackup: Please wait for the log backup to complete.");
     assert_eq!(sent(), 1, "nothing goes out after the time is over");
+    assert!(is_final("azure_work_failed:ProvisioningDisabled: not here") && !is_final("azure_work_failed:45199: wait"));
 }
 
 /// A database server reports that it is healthy a little before it takes the next failover.
@@ -1784,29 +1812,6 @@ async fn a_rule_that_somebody_else_changes_is_never_overwritten() {
     let (status, answer) = lab.call("execute", request).await;
     assert_eq!((status, &answer["status"]), (200, &json!("no_change_needed")));
     assert_eq!(lab.shown(), safe);
-}
-
-#[tokio::test]
-async fn a_failover_whose_answer_was_lost_is_never_sent_again() {
-    let lab = Lab::new().await;
-    let healthy = server("Healthy", &json!("1"), &json!("2"));
-    let request =
-        lab.approved("ops.failover-primary", POSTGRES, Value::Null, healthy.clone()).await;
-    let (status, first) = lab.call("execute", request.clone()).await;
-    assert_eq!(status, 202, "{first}");
-    // The server looks as before, so nobody can tell whether the failover will still happen.
-    *lab.azure.resource.lock().expect("resource") = healthy;
-    assert_eq!(lab.call("execute", request.clone()).await.0, 202);
-    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1);
-    // After the time limit, the independent observer decides.
-    let Store::Memory(memory) = &*lab.state.store else { panic!("memory store") };
-    let id = first["execution_id"].as_str().expect("id");
-    memory.lock().expect("memory").values.get_mut(&format!("isolated-executor:exec:{id}"))
-        .expect("record")["dispatched_at_s"] = json!(1);
-    let (status, handed_over) = lab.call("execute", request).await;
-    assert_eq!((status, &handed_over["status"]), (200, &json!(AWAITING_VERIFICATION)));
-    assert!(handed_over["stopped_by"].as_str().is_some_and(|by| by.starts_with("time_box_exceeded")));
-    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

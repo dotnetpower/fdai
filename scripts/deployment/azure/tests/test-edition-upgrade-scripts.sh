@@ -96,6 +96,28 @@ grep -q "ca-fdai-operator-api" "$MOCK_LOG"
 # Verify ca-fdai-core was included in convergence polling when ATTACH_UPGRADE_PROFILE=1
 grep -q "containerapp show -g rg-fdai-mock -n ca-fdai-core" "$MOCK_LOG"
 
+echo "[test] 3a. A new installation gets its Trial also in a group that only holds the network"
+# trial <resource types as JSON>: prints the number of Trial receipts that the installation wrote.
+trial() (
+  umask 077
+  export PATH="$MOCK_BIN:$PATH" MOCK_LOG="$MOCK_LOG" FDAI_INSTALLATION_PROFILES_DIR="$TMPDIR_TEST/profiles-$RANDOM$RANDOM"
+  # shellcheck source=/dev/null
+  source "$SCRIPTS_DIR/lib/az-common.sh"
+  # shellcheck source=/dev/null
+  source "$SCRIPTS_DIR/console-installation-licensing.sh"
+  types="$1"
+  az() { case "$*" in "group exists"*) echo true ;; "resource list"*) [[ -n "$types" ]] && printf '%s\n' "$types" ;; esac; }
+  EDITION="full-enterprise" RUNTIME="aca" RG="rg-fdai-mock" SUB_ID="11111111-2222-3333-4444-555555555555"
+  TENANT_ID="$SUB_ID" ACTIVATE_EXISTING=0 ENROLLMENT_TENANT="" EXISTING_PG_SERVER="" RELEASE_HUB_URL=""
+  CORE_LICENSING_ENV=()
+  prepare_installation_licensing 2>/dev/null || return 1
+  grep -c '^FDAI_TRIAL_COMMISSIONING_RECEIPT_JSON=' <<<"$(printf '%s\n' "${CORE_LICENSING_ENV[@]}")" || true
+)
+[[ "$(trial '["Microsoft.Network/virtualNetworks","Microsoft.Network/privateDnsZones"]')" == 1 ]] || { echo "FAIL: no Trial in a group with only a network" >&2; exit 1; }
+for types in '["Microsoft.App/containerApps"]' '["microsoft.dbforpostgresql/flexibleservers"]' '["Microsoft.ContainerService/managedClusters"]' ''; do
+  [[ "$(trial "$types")" == 0 ]] || { echo "FAIL: an earlier installation must not get a new Trial: ${types:-no answer}" >&2; exit 1; }
+done
+
 echo "[test] 4. apply_in_place_edition_upgrade preserves FDAI_STENCIL_ENABLED_PANELS when STENCIL_PROFILE is set"
 : > "$MOCK_LOG"
 (

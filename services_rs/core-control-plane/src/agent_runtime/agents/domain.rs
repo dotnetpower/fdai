@@ -160,8 +160,8 @@ pub(super) async fn loki(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
         topic::EVENT => return Ok(()),
         topic::ACTION_RUN => match event.text("state") {
             "held" | "awaiting_approval" => return want_rehearsal(tx, event).await,
-            // Nothing changed, for example because a safeguard was missing.
-            "failed" if event.text("execution_id").is_empty() => return Ok(()),
+            // Nothing changed, for example because a safeguard or a role was missing.
+            "failed" if event.text("execution_id").is_empty() => return ask_sooner(tx, event).await,
             "succeeded" if event.number("anomalies_in_drill").unwrap_or(0.0) > 0.0 => {
                 ("failed", event.text("resource_ref"))
             }
@@ -220,6 +220,7 @@ pub(super) async fn loki(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
 
 const DRILL_EVERY_S: i64 = 7 * 24 * 3600;
 const REHEARSAL_EVERY_S: i64 = 30 * 24 * 3600;
+const TRY_AGAIN_S: i64 = 3600;
 const SCALE_OUT: &str = "ops.scale-out";
 /// A change that waits longer than this has ended.
 const WANTED_FOR_S: i64 = 30 * 24 * 3600;
@@ -249,6 +250,21 @@ pub(super) async fn is_due(tx: &mut AgentTx<'_>, key: &str, every_s: i64) -> Res
     }
     tx.set_state(key, &json!({"at_s": tx.now_s})).await?;
     Ok(last.is_some())
+}
+
+/// A test of an undo that could not start says nothing about the undo. As soon as the role is there, people
+/// expect the next try, and until then the dry run fails before anybody is asked.
+async fn ask_sooner(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    let kind = text(&event.payload["undo"], "kind");
+    if event.payload["drill"] != true || kind.is_empty() {
+        return Ok(());
+    }
+    let key = format!("wanted:{kind}");
+    let Some(mut record) = tx.state(&key).await? else {
+        return Ok(());
+    };
+    record["proposed_s"] = json!(tx.now_s - DRILL_EVERY_S + TRY_AGAIN_S);
+    tx.set_state(&key, &record).await
 }
 
 /// Remembers which kind of undo a waiting change needs, until a run shows that it was tested.
@@ -309,7 +325,7 @@ async fn propose_wanted(tx: &mut AgentTx<'_>) -> Result<(), String> {
                 continue;
             }
             let now = super::cost::seen(tx, resource).await?.and_then(|row| change.observed(&row));
-            if !now.is_some_and(|now| matches!(change.goal(&now), Ok(Some(_)))) {
+            if !now.is_some_and(|now| change.outlook(&now) == Ok(true)) {
                 continue;
             }
             let payload = json!({

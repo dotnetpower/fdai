@@ -2,7 +2,7 @@
   <div class="fp-stack">
     <div id="knowFigures" class="fp-figures" role="group" aria-label="지식 관리 요약"></div>
     <section class="fp-card" aria-label="통합 지식 원본 현황">
-      <div class="fp-card-head"><h3>통합 지식 원본 현황</h3><a class="fp-link" href="/settings/integrations" data-action-surface="navigate">외부 연동 설정</a></div>
+      <div class="fp-card-head"><h3>통합 지식 원본 현황</h3><a class="fp-link" href="/settings/integrations" data-action-surface="navigate">외부 연동 설정</a><button type="button" class="cs-btn" id="knowConnect" data-action-surface="none">문서 연결</button></div>
       <div id="knowSources"></div>
     </section>
     <section class="fp-card" aria-label="검색되는 문서">
@@ -19,6 +19,10 @@
             <option value="github">GitHub</option>
             <option value="gitlab">GitLab</option>
             <option value="azure-devops">Azure DevOps</option>
+            <option value="web">웹 페이지</option>
+            <option value="notion">Notion</option>
+            <option value="confluence">Confluence</option>
+            <option value="sharepoint">SharePoint</option>
           </select>
           <button type="button" class="cs-btn is-end" data-open-chat-context data-action-surface="chat">문서를 근거로 질문하기</button>
           <button type="button" class="cs-btn" data-jump-panel="documents" data-action-surface="navigate">운영 문서 보기</button>

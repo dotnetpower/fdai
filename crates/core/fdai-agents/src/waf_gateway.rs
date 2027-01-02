@@ -87,6 +87,33 @@ pub fn state(properties: &Value) -> Option<Value> {
     Some(json!({"gateway": gateway, "_space": space, "_used": used}))
 }
 
+/// The resource of our gateway beside a virtual network, when the network shows its subnet.
+#[must_use]
+pub fn gateway_of(network: &str, properties: &Value) -> Option<String> {
+    let (group, name) = network.split_once("/microsoft.network/virtualnetworks/").filter(|(_, name)| !name.contains('/'))?;
+    let subnets = properties["subnets"].as_array()?;
+    let ours = subnets.iter().any(|subnet| subnet["name"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(SUBNET)));
+    ours.then(|| format!("{group}/microsoft.network/applicationgateways/{}", part_name("agw", name)))
+}
+
+/// Adds the gateway to what the inventory shows of its network. Azure's list learns of the subnet at
+/// once, but can keep a network without the gateway in it for more than an hour.
+pub fn add_gateway(properties: &mut Value, gateway: &Value) {
+    let here = |one: &&Value| one["properties"]["subnet"]["id"].as_str().and_then(|id| id.rsplit('/').next())
+        .is_some_and(|name| name.eq_ignore_ascii_case(SUBNET));
+    let Some(found) = gateway["gatewayIPConfigurations"].as_array().into_iter().flatten().find(here) else {
+        return;
+    };
+    if gateway["provisioningState"] != "Succeeded" {
+        return;
+    }
+    for subnet in properties["subnets"].as_array_mut().into_iter().flatten() {
+        if subnet["name"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(SUBNET)) {
+            subnet["properties"]["applicationGatewayIPConfigurations"] = json!([{"id": found["id"]}]);
+        }
+    }
+}
+
 /// The gateway to deploy, or `None` when it is there.
 ///
 /// # Errors
@@ -266,6 +293,18 @@ mod tests {
         assert_eq!(goal(&done), Ok(None));
         let half = state(&network(json!([subnet, ours(json!([]))]))).expect("state");
         assert_eq!(goal(&half), Err("an_unfinished_gateway_is_in_this_network"));
+        // The gateway itself is in the inventory before its network shows it.
+        let vnet = "scope-1/resource-group/rg/providers/microsoft.network/virtualnetworks/vnet-1";
+        let mut early = network(json!([subnet, ours(Value::Null)]));
+        assert_eq!(gateway_of(vnet, &early).as_deref(),
+            Some("scope-1/resource-group/rg/providers/microsoft.network/applicationgateways/agw-fdai-waf-vnet-1"));
+        assert_eq!(gateway_of(vnet, &network(json!([subnet]))), None);
+        let gateway = |state: &str| json!({"provisioningState": state, "gatewayIPConfigurations": [
+            {"id": "x", "properties": {"subnet": {"id": format!("{vnet}/subnets/{SUBNET}")}}}]});
+        add_gateway(&mut early, &gateway("Updating"));
+        assert_eq!(state(&early).expect("state")["gateway"]["attached"], false);
+        add_gateway(&mut early, &gateway("Succeeded"));
+        assert_eq!(state(&early).expect("state")["gateway"], next["gateway"]);
         let mut unknown = before.clone();
         unknown["_backends"] = json!([]);
         assert_eq!(goal(&unknown), Err("no_private_address_of_the_servers"));

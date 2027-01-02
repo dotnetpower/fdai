@@ -411,6 +411,9 @@ async fn dry_run(state: &IsolatedExecutorState, body: &Value) -> Result<Value, D
                 problem = Some(code);
                 None
             });
+            if goal.is_some() {
+                problem = state.azure.harm(&target.scope, &target.change).await.map_err(provider_failed)?;
+            }
             json!({
                 "would_change": goal.is_some(), "subject": target.change.subject(),
                 "value_before": seen.value, "value_after": goal,
@@ -715,6 +718,13 @@ enum LastRequest {
     Failed,
 }
 
+/// Azure accepts some changes and then says that this subscription cannot have them in this region. The same
+/// request an hour later ends the same way.
+fn is_final(reason: &str) -> bool {
+    const CODES: &[&str] = &["ProvisioningDisabled", "45122", "SkuNotAvailable", "QuotaExceeded", "RequestDisallowedByPolicy"];
+    reason.strip_prefix("azure_work_failed:").and_then(|rest| rest.split(':').next()).is_some_and(|code| CODES.contains(&code))
+}
+
 /// Asks Azure what became of the last request, and keeps the reason when Azure gave up on it.
 async fn last_request(state: &IsolatedExecutorState, record: &mut Value) -> LastRequest {
     let Some(path) = record["work"].as_str() else {
@@ -806,7 +816,10 @@ async fn dispatch(
         }
         state.store.save(&mut record, false).await.map_err(store_failed)?;
         match write(state, &scope, &change, &record["value_after"], &seen.value).await {
-            Err(error) => return provider_error(state, record, error).await,
+            Err(error) => {
+                record["turned_away"] = json!(error.turned_away());
+                return provider_error(state, record, error).await;
+            }
             Ok(Err(reason)) => return refuse(state, record, &reason).await,
             Ok(Ok(work)) => {
                 if let Change::Reboot { machine } = &change {
@@ -829,10 +842,11 @@ async fn dispatch(
             LastRequest::Running
         };
         // The unchanged value and the answer of Azure together say that the failed request did nothing.
-        let may_send = last == LastRequest::Failed || !change.must_not_repeat();
+        let may_send = last == LastRequest::Failed || record["turned_away"] == true || !change.must_not_repeat();
         if untouched && may_change && may_send {
             let reason = record["provider_error"].as_str().map(String::from);
-            if let (true, Some(reason)) = (worked_s(&record).unwrap_or(0) > limit_s(&record), reason) {
+            let over = worked_s(&record).unwrap_or(0) > limit_s(&record) || reason.as_deref().is_some_and(is_final);
+            if let (true, Some(reason)) = (over, reason) {
                 match last {
                     // Nothing changed, so there is nothing to observe or undo.
                     LastRequest::Ended | LastRequest::Failed => return refuse(state, record, &reason).await,
@@ -840,8 +854,12 @@ async fn dispatch(
                     LastRequest::Running => {}
                 }
             } else if matches!(last, LastRequest::Ended | LastRequest::Failed) {
+                send_again(state, &mut record).await?;
                 match write(state, &scope, &change, &record["value_after"], &seen.value).await {
-                    Err(error) => return provider_error(state, record, error).await,
+                    Err(error) => {
+                        record["turned_away"] = json!(error.turned_away());
+                        return provider_error(state, record, error).await;
+                    }
                     Ok(Err(reason)) => return refuse(state, record, &reason).await,
                     Ok(Ok(work)) => sent(state, &mut record, work).await?,
                 }
@@ -872,11 +890,12 @@ async fn dispatch(
     }
     let done = seen.settled && Change::shows(&seen.value, &record["value_after"]);
     // Nobody waits for a deployment that Azure already gave up on. What it left behind is undone.
-    let broke_off = !done && seen.settled && change.is_partly_done(&seen.value);
+    let worked = worked_s(&record).unwrap_or(0);
+    let broke_off = !done && seen.settled && change.is_partly_done(&seen.value)
+        && worked >= change.second_part_within_s();
     if done {
         record["provider_error"] = Value::Null;
     }
-    let worked = worked_s(&record).unwrap_or(0);
     let time_box = StopCondition::parse(&record["stop_condition"]).ok().and_then(|it| it.time_box_s());
     let outcome = if done {
         "provider_accepted_the_change"
@@ -942,6 +961,16 @@ async fn provider_error(
     step(&mut record, AWAITING_VERIFICATION, &executor, "stopped_by_provider_errors");
     state.store.save(&mut record, false).await.map_err(store_failed)?;
     Ok(record)
+}
+
+/// Forgets that Azure turned the last request away, before the next one goes out. Should its answer
+/// get lost, nobody takes it for a request that did nothing.
+async fn send_again(state: &IsolatedExecutorState, record: &mut Value) -> Result<(), Denied> {
+    if record["turned_away"] != true {
+        return Ok(());
+    }
+    record["turned_away"] = Value::Null;
+    state.store.save(record, false).await.map_err(store_failed)
 }
 
 /// The result is stored, so a command that stays behind does no harm.
@@ -1051,18 +1080,27 @@ async fn roll_back(state: &IsolatedExecutorState, body: &Value) -> Result<Value,
             record["restoring_at_s"] = json!(now_unix_secs());
             record["undo_waits"] = json!(false);
             record["work"] = Value::Null;
+            record["turned_away"] = Value::Null;
             record["provider_error"] = Value::Null;
             step(&mut record, RESTORING, "Vidar", "restoring_the_previous_state");
             state.store.save(&mut record, false).await.map_err(store_failed)?;
         }
         let ours = ours || change.is_partly_done(&seen.value);
         let last = if ours { last_request(state, &mut record).await } else { LastRequest::Running };
-        let may_send = first || last == LastRequest::Failed || !change.must_not_repeat();
+        let may_send = first || last == LastRequest::Failed || record["turned_away"] == true || !change.must_not_repeat();
         if may_send && matches!(last, LastRequest::Ended | LastRequest::Failed) {
+            send_again(state, &mut record).await?;
             match state.azure.write(&scope, &change, &goal, &seen.value).await {
                 Ok(work) => sent(state, &mut record, work).await?,
                 Err(ProviderError::Refused(reason)) => return give_up(state, record, &reason).await,
-                Err(unknown) => return Err(provider_failed(unknown)),
+                Err(unknown) => {
+                    // A server is often still busy with the change itself when the undo arrives.
+                    if unknown.turned_away() {
+                        record["turned_away"] = json!(true);
+                        state.store.save(&mut record, false).await.map_err(store_failed)?;
+                    }
+                    return Err(provider_failed(unknown));
+                }
             }
             seen = state.azure.read(&scope, &change).await.map_err(provider_failed)?;
         }

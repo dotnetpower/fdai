@@ -73,6 +73,7 @@ pub(crate) mod threat_map;
 pub use threat_map::fetch_threat_map;
 mod threat_coverage;
 pub use threat_coverage::fetch_live_threat_coverage_matrix;
+pub(crate) mod alert_desks;
 mod alert_measurement;
 mod deleted_resource_alerts;
 pub use deleted_resource_alerts::{close_deleted_resource_alerts, fetch_deleted_resource_alerts};

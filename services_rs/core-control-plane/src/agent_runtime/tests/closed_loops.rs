@@ -542,6 +542,21 @@ agent_tests! {
         assert!(shown(56).await.0["target"].is_null());
     }
 
+    a_rehearsal_and_a_missing_role_teach_nothing_about_a_rule(lab) {
+        let refused = "dry_run_refused:azure_403:AuthorizationFailed:microsoft.storage/storageaccounts/write:Contributor";
+        for (rule, reason) in [("signal.undo-rehearsal", "azure_work_failed"), ("rule-a", refused), ("rule-b", "azure_work_failed")] {
+            for n in 0..3 {
+                let id = format!("case:{rule}:{n}");
+                let case = json!({"case_id": id, "outcome": "failed", "rule_id": rule,
+                    "action_type": "remediate.tag-add", "severity": "low", "reason": reason});
+                lab.publish(NewEvent::new(topic::CONTEXT_INDEX, id.clone(), id, case)).await;
+            }
+        }
+        lab.settle().await;
+        assert_eq!(lab.count(topic::RULE_CANDIDATE, "payload->>'rule_id' = 'rule-b'").await, 1);
+        assert_eq!(lab.count(topic::RULE_CANDIDATE, "true").await, 1, "the other two are no fault of a rule");
+    }
+
     a_person_reads_that_a_fixed_problem_came_back(lab) {
         let case = |id: &str, resource: &str, mode: &str, outcome: &str| format!(
             "INSERT INTO case_history (case_id, kind, correlation_id, purpose, access_scope_digest, \

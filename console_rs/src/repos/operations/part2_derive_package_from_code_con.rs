@@ -828,6 +828,7 @@ pub async fn fetch_alert_quality(db: &DbHandle, linked_alert: Option<&str>) -> V
         }
     }
     readable_refs::name_azure_policies(db, &mut operational_alerts).await;
+    alert_desks::attach(db, &mut operational_alerts).await;
     let ack_summary = operational_alert_summary(alert_counts.as_deref(), operational_alerts.len());
 
     json!({

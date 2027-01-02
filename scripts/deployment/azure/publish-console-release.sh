@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Generic, customer-agnostic Release Hub publisher for the Pure-Rust FDAI Console stack
-# (fdai-console-v1 + fdai-operator-service + fdai-core-control-plane + fdai-pg-migrator
+# (fdai-console-v1 + fdai-operator-service + fdai-core-control-plane + fdai-isolated-executor + fdai-pg-migrator
 #  + fdai-lifecycle-agent, built from deploy_rs/Dockerfile.hubs.rust target `lifecycle-agent`).
 #
 # Resolves immutable sha256 image digests from ACR (optionally building & pushing first,
@@ -407,6 +407,7 @@ declare -A COMP_REPOS=(
   ["console-v1"]="fdai-console-v1"
   ["operator-service"]="fdai-operator-service"
   ["core-control-plane"]="fdai-core-control-plane"
+  ["isolated-executor"]="fdai-isolated-executor"
   ["pg-migrator"]="fdai-pg-migrator"
   ["lifecycle-agent"]="fdai-lifecycle-agent"
 )
@@ -679,7 +680,7 @@ MIG_DOCKER_EOF
         early_mirror_names+=("fdai-pg-migrator")
       fi
 
-      console_stack_bin_args="-p fdai-console-v1 --bin fdai-console-v1 -p fdai-operator-service --bin fdai-operator-service -p fdai-core-control-plane --bin fdai-core-control-plane --bin fdai-aks-observer"
+      console_stack_bin_args="-p fdai-console-v1 --bin fdai-console-v1 -p fdai-operator-service --bin fdai-operator-service -p fdai-core-control-plane --bin fdai-core-control-plane --bin fdai-aks-observer -p fdai-isolated-executor --bin fdai-isolated-executor"
       common_build_args=(
         -f "$ROOT/deploy_rs/Dockerfile.distroless"
         --build-arg "RUST_BASE_IMAGE=${rust_base_image}"
@@ -729,6 +730,7 @@ MIG_DOCKER_EOF
       console_tag="${ACR_LOGIN}/fdai-console-v1:${IMAGE_TAG}"
       operator_tag="${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}"
       core_tag="${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}"
+      executor_tag="${ACR_LOGIN}/fdai-isolated-executor:${IMAGE_TAG}"
 
       scan_console_with_cache_retry() {
         if scan_image "$console_tag"; then
@@ -762,17 +764,17 @@ MIG_DOCKER_EOF
           || echo "[publish-console-release] WARN: could not upload the build cache; the next build starts without it." >&2
       }
 
-      # True when all three images of this commit are in the registry and still pass the scan. The
+      # True when all four images of this commit are in the registry and still pass the scan. The
       # workflow pushes them at merge time, while CI runs, and only after they passed a scan.
       stack_images_are_ready() {
         local tag revision
-        for tag in "$console_tag" "$operator_tag" "$core_tag"; do
+        for tag in "$console_tag" "$operator_tag" "$core_tag" "$executor_tag"; do
           revision="$(docker buildx imagetools inspect "$tag" --format '{{json .Image}}' 2>/dev/null \
             | jq -r '.config.Labels["org.opencontainers.image.revision"] // empty' 2>/dev/null || true)"
           [[ -n "$SOURCE_COMMIT" && "$revision" == "$SOURCE_COMMIT" ]] || return 1
         done
         if [[ "$TRIVY_SCAN" -eq 1 ]]; then
-          for tag in "$console_tag" "$operator_tag" "$core_tag"; do
+          for tag in "$console_tag" "$operator_tag" "$core_tag" "$executor_tag"; do
             scan_image "$tag" || return 1
           done
         fi
@@ -785,7 +787,7 @@ MIG_DOCKER_EOF
       fi
 
       # Build console first so the shared builder stage runs once; then overlap console's
-      # scan+push(+mirror) with parallel operator/core builds+scans+pushes(+mirrors).
+      # scan+push(+mirror) with parallel operator/core/executor builds+scans+pushes(+mirrors).
       if [[ "$stack_reused" -eq 0 ]]; then
         build_stack_target "console" "$console_tag"
       fi
@@ -821,7 +823,8 @@ MIG_DOCKER_EOF
       ) &
       stack_job_pids+=("$!")
 
-      for pair in "operator:fdai-operator-service:${operator_tag}" "core:fdai-core-control-plane:${core_tag}"; do
+      for pair in "operator:fdai-operator-service:${operator_tag}" "core:fdai-core-control-plane:${core_tag}" \
+        "isolated-executor:fdai-isolated-executor:${executor_tag}"; do
         IFS=: read -r target repo full_tag <<<"$pair"
         (
           if [[ "$stack_reused" -eq 0 ]]; then
@@ -954,9 +957,9 @@ MIG_DOCKER_EOF
 fi
 
 # Resolve digests in parallel (or validate explicitly provided --component-digest entries).
-RESOLVE_COMPS=(core-control-plane operator-service console-v1 pg-migrator lifecycle-agent)
+RESOLVE_COMPS=(core-control-plane operator-service console-v1 isolated-executor pg-migrator lifecycle-agent)
 if [[ "$ONLY_STACK" -eq 1 ]]; then
-  RESOLVE_COMPS=(core-control-plane operator-service console-v1 pg-migrator)
+  RESOLVE_COMPS=(core-control-plane operator-service console-v1 isolated-executor pg-migrator)
 elif [[ "$ONLY_AGENT" -eq 1 ]]; then
   RESOLVE_COMPS=(lifecycle-agent)
 fi
@@ -979,7 +982,7 @@ if [[ "${#COMPONENT_DIGEST_ARGS[@]}" -gt 0 ]]; then
     fi
     COMP_DIGESTS["$comp"]="$dg"
   done
-  for req in core-control-plane operator-service console-v1 pg-migrator lifecycle-agent; do
+  for req in core-control-plane operator-service console-v1 isolated-executor pg-migrator lifecycle-agent; do
     if [[ -z "${COMP_DIGESTS[$req]:-}" ]]; then
       echo "ERROR: --component-digest missing required component '${req}'" >&2
       exit 2
@@ -1040,8 +1043,8 @@ if [[ "${#COMPONENT_DIGEST_ARGS[@]}" -gt 0 ]]; then
 elif [[ "$SKIP_BUILD" -eq 1 && "$ALREADY_REGISTERED" -gt 0 ]]; then
   echo "[publish-console-release] Release ${VERSION} already registered (--skip-build); reusing existing signed digests for promotion..."
   EXISTING_MANIFEST="$(printf '%s' "$CAT_PREFLIGHT" | jq -r --arg v "$VERSION" '.releases[] | select(.id == $v) | .manifest')"
-  for comp in core-control-plane operator-service console-v1 pg-migrator lifecycle-agent; do
-    dg="$(printf '%s' "$EXISTING_MANIFEST" | jq -r --arg c "$comp" '.images[]? | select(.component == $c) | .image_digest' | head -n 1)"
+  for comp in core-control-plane operator-service console-v1 isolated-executor pg-migrator lifecycle-agent; do
+    dg="$(printf '%s' "$EXISTING_MANIFEST" | jq -r --arg c "$comp" '.images[]?, .optional_images[]? | select(.component == $c) | .image_digest' | head -n 1)"
     if [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
       COMP_DIGESTS["$comp"]="$dg"
     fi
@@ -1079,7 +1082,7 @@ else
       echo "[publish-console-release] Resolved ${comp} -> ${ACR_LOGIN}/${repo}@${dg}"
     elif [[ "$DRY_RUN" -eq 1 ]]; then
       COMP_DIGESTS["$comp"]="sha256:0000000000000000000000000000000000000000000000000000000000000000"
-    elif [[ "$SKIP_BUILD" -eq 0 || ( "$comp" != "pg-migrator" && "$comp" != "lifecycle-agent" ) ]]; then
+    elif [[ "$SKIP_BUILD" -eq 0 || ( "$comp" != "isolated-executor" && "$comp" != "pg-migrator" && "$comp" != "lifecycle-agent" ) ]]; then
       echo "ERROR: failed to resolve immutable sha256 digest for ${ACR_LOGIN}/${repo}:${IMAGE_TAG} (got '${dg}')" >&2
       exit 1
     fi
@@ -1150,6 +1153,8 @@ if [[ "$CHANGES_JSON" == "null" ]]; then
   echo "[publish-console-release] No change titles recorded: the commit range since the previous release is not available here."
 fi
 
+# Only some installations have the executor. Lifecycle Agents refuse a plan with an app that they do not have, and
+# the Hub puts all of `images` into a plan, so the executor stands in a field of its own.
 MANIFEST_JSON="$(jq -cn \
   --arg ver "$VERSION" \
   --arg commit "$SOURCE_COMMIT" \
@@ -1158,6 +1163,7 @@ MANIFEST_JSON="$(jq -cn \
   --arg dg_console "${COMP_DIGESTS[console-v1]:-}" \
   --arg dg_operator "${COMP_DIGESTS[operator-service]:-}" \
   --arg dg_core "${COMP_DIGESTS[core-control-plane]:-}" \
+  --arg dg_executor "${COMP_DIGESTS[isolated-executor]:-}" \
   --arg dg_migrator "${COMP_DIGESTS[pg-migrator]:-}" \
   --arg dg_agent "${COMP_DIGESTS[lifecycle-agent]:-}" \
   --argjson anon_pull "$([[ "$ENABLE_ANONYMOUS_PULL" -eq 1 ]] && echo true || echo false)" \
@@ -1187,7 +1193,10 @@ MANIFEST_JSON="$(jq -cn \
     + (if $dg_agent != "" then [
       { component: "lifecycle-agent", repository: "fdai-lifecycle-agent", image_digest: $dg_agent, image_ref: ($reg + "/fdai-lifecycle-agent@" + $dg_agent) }
     ] else [] end))
-  } + (if $changes != null then { changes: $changes } else {} end)')"
+  } + (if $dg_executor != "" then { optional_images: [
+      { component: "isolated-executor", repository: "fdai-isolated-executor", image_digest: $dg_executor, image_ref: ($reg + "/fdai-isolated-executor@" + $dg_executor) }
+    ] } else {} end)
+  + (if $changes != null then { changes: $changes } else {} end)')"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "[publish-console-release] DRY-RUN manifest:"
@@ -1210,7 +1219,7 @@ if [[ "$SIGN_IMAGES" -eq 1 ]]; then
   sign_pids=()
   sign_image publish-console-release "${ACR_LOGIN}/${db_image}" &
   sign_pids+=("$!")
-  for comp in core-control-plane operator-service console-v1 pg-migrator lifecycle-agent; do
+  for comp in core-control-plane operator-service console-v1 isolated-executor pg-migrator lifecycle-agent; do
     dg="${COMP_DIGESTS[$comp]:-}"
     [[ -n "$dg" ]] || continue
     (
@@ -1239,7 +1248,7 @@ fi
 
 # 1. Upload OCI manifest pointers for each component (skip when promoting an already-registered release).
 if [[ "$ALREADY_REGISTERED" -eq 0 ]]; then
-  for comp in core-control-plane operator-service console-v1 pg-migrator lifecycle-agent; do
+  for comp in core-control-plane operator-service console-v1 isolated-executor pg-migrator lifecycle-agent; do
     repo="${COMP_REPOS[$comp]}"
     dg="${COMP_DIGESTS[$comp]:-}"
     [[ -n "$dg" ]] || continue

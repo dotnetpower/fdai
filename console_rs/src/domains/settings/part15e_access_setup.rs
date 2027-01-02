@@ -63,7 +63,7 @@ const ROLES: [(&str, &str); 20] = [
 
 /// The roles with which the identity that carries out approved changes can change one kind of resource. They are
 /// offered only for that identity, only on the one resource of an order, and only when Azure would refuse it.
-const CHANGE_ROLES: [(&str, &str); 10] = [
+const CHANGE_ROLES: [(&str, &str); 13] = [
     ("Tag Contributor", "4a9ae827-6dc8-4573-8ac7-8239d42aa03f"),
     ("Disk Snapshot Contributor", "7efff54f-a5b4-42b5-a1c5-5411624893ce"),
     ("Virtual Machine Contributor", "9980e02c-c2be-4d73-94e8-173b1dc7cf3c"),
@@ -74,6 +74,9 @@ const CHANGE_ROLES: [(&str, &str); 10] = [
     ("SQL DB Contributor", "9b7fa17d-e63e-47b0-bb0a-15c516ac86ec"),
     ("Log Analytics Contributor", "92aaf0da-9dab-42b6-94a3-d43ce8d16293"),
     ("Container Apps Contributor", "358470bc-b998-42bd-ab17-a7e34c199c0f"),
+    ("SQL Security Manager", "056cd41c-7e88-42e1-933e-88ba6a50c9c3"),
+    ("SQL Server Contributor", "6d8ee4ec-f05a-4a1d-8b00-a9b17e38b437"),
+    ("Web Plan Contributor", "2cc479cb-7b4d-49a8-b449-8c00fd0f0a4b"),
 ];
 /// The parts of FDAI that carry out approved changes, by their names in `azure-identity-manifest.json`.
 pub(super) const CHANGERS: [&str; 6] = ["isolated-executor", "core-executor", "devgw-executor", "vertical-change", "vertical-resilience", "vertical-finops"];

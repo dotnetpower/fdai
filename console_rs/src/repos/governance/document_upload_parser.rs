@@ -931,6 +931,19 @@ pub(super) fn scan_upload_security(raw: &[u8], ext: &str) -> Result<&'static str
     Ok("파일 형식 검사 통과")
 }
 
+/// The title and the text of a file that FDAI read at a connected place. It passes the same checks as an upload.
+pub fn text_of_file(raw: &[u8], ext: &str) -> Result<(Option<String>, String), &'static str> {
+    scan_upload_security(raw, ext)?;
+    let (title, text) = match ext {
+        "docx" => extract_docx_content(raw).map(|(title, text, _)| (title, text))?,
+        "pptx" => extract_pptx_content(raw).map(|(title, text, _)| (title, text))?,
+        "pdf" => extract_pdf_content(raw).map(|(title, text, _)| (title, text))?,
+        "md" | "txt" => (None, std::str::from_utf8(raw).map_err(|_| "The file is not UTF-8 text.")?.trim_start_matches('\u{feff}').to_string()),
+        _ => return Err("This kind of file has no readable text."),
+    };
+    Ok((title.filter(|title| !title.trim().is_empty()), text))
+}
+
 pub(super) fn normalize_document_stem(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name).trim();
     let without_ext = match base.rsplit_once('.') {

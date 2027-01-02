@@ -55,3 +55,56 @@ async fn one_rule_is_written_or_deleted_and_the_others_stay() {
     assert_eq!(changed["properties"]["securityRules"].as_array().expect("rules").len(), count - 1);
     assert_eq!(restored["properties"]["securityRules"][count - 1]["name"], last);
 }
+
+#[tokio::test]
+async fn a_failover_whose_answer_was_lost_is_never_sent_again() {
+    let lab = Lab::new().await;
+    let healthy = server("Healthy", &json!("1"), &json!("2"));
+    let request =
+        lab.approved("ops.failover-primary", POSTGRES, Value::Null, healthy.clone()).await;
+    let (status, first) = lab.call("execute", request.clone()).await;
+    assert_eq!(status, 202, "{first}");
+    // The server looks as before, so nobody can tell whether the failover will still happen.
+    *lab.azure.resource.lock().expect("resource") = healthy;
+    assert_eq!(lab.call("execute", request.clone()).await.0, 202);
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1);
+    // After the time limit, the independent observer decides.
+    let Store::Memory(memory) = &*lab.state.store else { panic!("memory store") };
+    let id = first["execution_id"].as_str().expect("id");
+    memory.lock().expect("memory").values.get_mut(&format!("isolated-executor:exec:{id}"))
+        .expect("record")["dispatched_at_s"] = json!(1);
+    let (status, handed_over) = lab.call("execute", request).await;
+    assert_eq!((status, &handed_over["status"]), (200, &json!(AWAITING_VERIFICATION)));
+    assert!(handed_over["stopped_by"].as_str().is_some_and(|by| by.starts_with("time_box_exceeded")));
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1);
+}
+
+/// The zones of a server show the change minutes before Azure's own work on it ends.
+#[tokio::test]
+async fn a_failover_that_azure_turned_away_goes_out_again_also_as_the_undo() {
+    let lab = Lab::new().await;
+    let sent = || lab.azure.changes.load(Ordering::SeqCst);
+    let healthy = server("Healthy", &json!("1"), &json!("2"));
+    let request = lab.approved("ops.failover-primary", POSTGRES, Value::Null, healthy.clone()).await;
+    lab.azure.busy.store(1, Ordering::SeqCst);
+    assert_eq!((lab.call("execute", request.clone()).await.0, sent()), (502, 0));
+    assert_eq!((lab.call("execute", request.clone()).await.0, sent()), (202, 1));
+    let changed = server("Healthy", &json!("2"), &json!("1"));
+    *lab.azure.resource.lock().expect("resource") = changed.clone();
+    let (_, done) = lab.call("execute", request).await;
+    assert_eq!(done["status"], AWAITING_VERIFICATION, "{done}");
+
+    let order = lab.order_rollback(&done).await;
+    lab.azure.busy.store(2, Ordering::SeqCst);
+    for _ in 0..2 {
+        assert_eq!((lab.call("rollback", order.clone()).await.0, sent()), (502, 1));
+    }
+    lab.call("rollback", order.clone()).await;
+    assert_eq!(sent(), 2);
+    // Azure took this one. The server still looks unchanged, and it must not go out twice.
+    *lab.azure.resource.lock().expect("resource") = changed;
+    lab.call("rollback", order.clone()).await;
+    assert_eq!(sent(), 2);
+    *lab.azure.resource.lock().expect("resource") = healthy;
+    assert_eq!(lab.call("rollback", order).await.1["status"], "rolled_back");
+}

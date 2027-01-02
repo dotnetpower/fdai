@@ -630,8 +630,11 @@ fn project_backup_encryption_and_zones(
             );
             observe(
                 "geo_redundant_backup_enabled",
-                arm.get("currentBackupStorageRedundancy")
-                    .or_else(|| arm.get("requestedBackupStorageRedundancy"))
+                // Azure moves the backups within 48 hours after a change. Until then `current` still
+                // names the earlier place, and a correct change would look as if it had no effect.
+                arm.get("requestedBackupStorageRedundancy")
+                    .filter(|v| v.is_string())
+                    .or_else(|| arm.get("currentBackupStorageRedundancy"))
                     .and_then(Value::as_str)
                     .map(|v| json!(v.to_ascii_lowercase().starts_with("geo"))),
             );

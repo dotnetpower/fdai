@@ -49,8 +49,11 @@ async fn likely_causes(tx: &mut AgentTx<'_>, resource: &str, metric: &str) -> Re
 }
 
 /// Changes of FDAI that worked for the same rule on the same resource. The problem is open again, so
-/// something put the old setting back.
+/// something put the old setting back. A rehearsal fixed nothing and comes again by plan.
 async fn fixed_before(tx: &mut AgentTx<'_>, rule: &str, resource: &str) -> Result<Value, String> {
+    if rule == super::learning::UNDO_REHEARSAL {
+        return Ok(Value::Null);
+    }
     let rows = tx
         .sql(&format!(
             "SELECT CASE WHEN count(*) > 0 THEN jsonb_build_object('times', count(*), \

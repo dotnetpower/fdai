@@ -289,8 +289,9 @@ pub enum LockReason {
 /// `on` lets a local service on a copy of the database use its channels after all.
 pub const COPY_CHANNELS_ENV: &str = "FDAI_CHANNELS_ON_DATABASE_COPY";
 
-const CHANNEL_NAMES: [&str; 10] = [
+const CHANNEL_NAMES: [&str; 13] = [
     "FDAI_SLACK_", "FDAI_TEAMS_", "FDAI_TELEGRAM_", "FDAI_SMTP_", "FDAI_ALERT_WEBHOOK_", "FDAI_ALERT_EMAIL_",
+    "FDAI_ALERT_PAGERDUTY_", "FDAI_ALERT_SERVICENOW_", "FDAI_ALERT_AZURE_",
     "FDAI_EMAIL_WEBHOOK_", "FDAI_ACS_EMAIL_", "FDAI_GRAPH_MAIL_", "FDAI_MAIL_",
 ];
 
@@ -637,6 +638,12 @@ fn is_host(raw: &str) -> bool {
                 && !label.ends_with('-')
                 && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
         })
+}
+
+/// An `https` address of a service without anything behind its name, such as `https://example.service-now.com`.
+#[must_use]
+pub fn is_service_address(raw: &str) -> bool {
+    is_https_url(raw) && !raw["https://".len()..].trim_end_matches('/').contains(['/', '?', '#'])
 }
 
 fn is_https_url(raw: &str) -> bool {

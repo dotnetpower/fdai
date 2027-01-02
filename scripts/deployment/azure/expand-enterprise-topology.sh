@@ -43,6 +43,11 @@ CLAMAV_IMAGE_EXPLICIT=0
 APPROVE_EXECUTOR_RBAC=0
 EXECUTOR_SCOPE=""
 EXECUTOR_ROLE="Reader"
+# The release that the installation runs also has the image of the executor. The key is the public half that
+# update-console-azure.sh uses for the same Release Hub.
+OFFICIAL_HUB_URL="https://hub.msfdai.com"
+OFFICIAL_HUB_PUBLIC_KEY_B64="jT2wdTLfB1nXCKVoythUVr0vk1hga6iGmS/3sfMX5YU="
+RELEASE_HUB_URL="${FDAI_RELEASE_HUB_URL:-$OFFICIAL_HUB_URL}"
 DRY_RUN=0
 
 usage() {
@@ -53,7 +58,8 @@ Usage: scripts/deployment/azure/expand-enterprise-topology.sh \
   [--runtime aca|aks] \
   [--subscription <subscription-id>] \
   [--acr-login <acr.azurecr.io>] \
-  [--image-tag <tag>] \
+  [--image-tag <version>] \
+  [--release-hub-url <https://release-hub>] \
   [--clamav-image <acr/repo@sha256:...>] \
   [--env-name <aca-env>] \
   [--aks-cluster <name> --k8s-namespace <ns>] \
@@ -71,6 +77,7 @@ while [[ $# -gt 0 ]]; do
     --region|-l) REGION="$2"; shift 2 ;;
     --acr-login) ACR_LOGIN="$2"; shift 2 ;;
     --image-tag) IMAGE_TAG="$2"; shift 2 ;;
+    --release-hub-url) RELEASE_HUB_URL="$2"; shift 2 ;;
     --clamav-image) CLAMAV_IMAGE="$2"; CLAMAV_IMAGE_EXPLICIT=1; shift 2 ;;
     --env-name) ENV_NAME="$2"; shift 2 ;;
     --aks-cluster) AKS_CLUSTER="$2"; shift 2 ;;
@@ -265,6 +272,41 @@ verify_db_secret_consistency() {
 if [[ "$RUNTIME" == "aca" ]]; then
   verify_db_secret_consistency || exit 1
 fi
+
+# Copies the executor of the signed release into the registry of this installation, unless it is there. A
+# private registry copies it too, because Azure does the copy and not this computer.
+import_executor_image() {
+  local repo="fdai-isolated-executor" helper="${FDAI_ENROLLMENT_HELPER:-fdai-hub}" key release digest registry
+  [[ -n "$ACR_NAME" && "$IMAGE_TAG" != "latest" ]] || return 0
+  if az acr repository show-tags -n "$ACR_NAME" --repository "$repo" -o tsv </dev/null 2>/dev/null | grep -qxF "$IMAGE_TAG"; then
+    return 0
+  fi
+  if ! command -v "$helper" >/dev/null 2>&1; then
+    echo "[expand-enterprise-topology] NOTE: '${helper}' was not found, so '${ACR_LOGIN}/${repo}:${IMAGE_TAG}' must already exist." >&2
+    return 0
+  fi
+  key="${FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64:-}"
+  [[ -n "$key" || "${RELEASE_HUB_URL%/}" != "$OFFICIAL_HUB_URL" ]] || key="$OFFICIAL_HUB_PUBLIC_KEY_B64"
+  if ! release="$(FDAI_CUSTOMER_RELEASE_HUB_ORIGIN="$RELEASE_HUB_URL" FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64="$key" \
+    "$helper" verify-installation-release "$RELEASE_HUB_URL" all "$IMAGE_TAG" </dev/null)"; then
+    echo "ERROR: could not read version ${IMAGE_TAG} from ${RELEASE_HUB_URL}. Nothing was changed." >&2
+    return 1
+  fi
+  digest="$(jq -r '.images["isolated-executor"] // empty' <<<"$release")"
+  registry="$(jq -r '.registry // empty' <<<"$release")"
+  if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ || -z "$registry" ]]; then
+    echo "ERROR: version ${IMAGE_TAG} has no image of the executor, and '${ACR_LOGIN}' has none either. Update FDAI and '${helper}' first, and pass the new version with --image-tag. Nothing was changed." >&2
+    return 1
+  fi
+  fdai_check_image_signatures expand-enterprise-topology "$IMAGE_TAG" "$registry" "${repo}@${digest}" || return 1
+  az_retry acr import -n "$ACR_NAME" --source "${registry}/${repo}@${digest}" -t "${repo}:${IMAGE_TAG}" --force -o none || {
+    echo "ERROR: could not copy the executor of version ${IMAGE_TAG} into '${ACR_LOGIN}'." >&2
+    return 1
+  }
+  echo "[expand-enterprise-topology] Copied the executor of version ${IMAGE_TAG} into ${ACR_LOGIN}."
+  fdai_copy_image_signatures expand-enterprise-topology "$ACR_NAME" "$registry" "${repo}@${digest}"
+}
+import_executor_image || exit 1
 
 # 1. Provision dedicated UAMI for isolated-executor (strictly separated from uami-core / uami-console)
 az identity create -g "$RG" -n "$UAMI_EXECUTOR_NAME" -l "$REGION" -o none

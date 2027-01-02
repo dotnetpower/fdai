@@ -9,6 +9,15 @@ fdai_stat_mode_uid() {
   stat -c '%a:%u' "$path" 2>/dev/null || stat -f '%Lp:%u' "$path" 2>/dev/null
 }
 
+# Prints false when the resource group has nothing that runs FDAI or keeps its records. It prints true when that
+# is there or when Azure does not say.
+fdai_group_had_an_installation() {
+  local found
+  found="$(az resource list -g "$RG" --query "[].type" -o json | jq '[.[] | ascii_downcase | select(IN("microsoft.app/containerapps",
+    "microsoft.app/managedenvironments", "microsoft.containerservice/managedclusters", "microsoft.dbforpostgresql/flexibleservers"))] | length')" || found=""
+  if [[ "$found" == "0" ]]; then echo "false"; else echo "true"; fi
+}
+
 prepare_installation_licensing() {
   CORE_LICENSING_ENV=()
   LICENSING_PROFILE_DIR=""
@@ -41,8 +50,10 @@ prepare_installation_licensing() {
 
   receipt="$LICENSING_PROFILE_DIR/trial-receipt.json"
   if [[ "$trial_eligible" -eq 1 && -z "$ENROLLMENT_TENANT" && ! -e "$receipt" ]]; then
-    # No receipt can be reconstructed from today's clock when any prior group exists.
+    # No receipt can be reconstructed from today's clock when FDAI ran here before. A group that only holds
+    # the network, or what an earlier step of this installation created, is as new as no group.
     new_group="$(az group exists --name "$RG" -o tsv)" || return 1
+    if [[ "$new_group" == "true" && "$(fdai_group_had_an_installation)" == "false" ]]; then new_group="false"; fi
     if [[ "$new_group" == "false" && -z "$EXISTING_PG_SERVER" ]]; then
       anchor="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
       (set -o noclobber; jq -cn --arg iid "$INSTALLATION_BINDING" --arg did "$binding" \

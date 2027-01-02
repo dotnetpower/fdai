@@ -84,6 +84,36 @@ pub(super) fn lacks_its_app(question: &str, plan: &EvidencePlan) -> bool {
     plan.intent == "change_resource" && plan.order.app.is_empty() && about_aks && asked && !other
 }
 
+/// Whether the question names exactly this resource, and not only the start of a longer name.
+fn is_named(question: &str, id: &str) -> bool {
+    let (question, name) = (question.to_lowercase(), id.rsplit('/').next().unwrap_or(id).to_lowercase());
+    let inside = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+    !name.is_empty()
+        && question.match_indices(&name).any(|(at, found)| {
+            !inside(question[..at].chars().next_back()) && !inside(question[at + found.len()..].chars().next())
+        })
+}
+
+/// Core looks up every part of a named resource, such as all databases of a server. When the question
+/// names some of them, the order is about those alone.
+fn only_named(question: &str, judged: &Value) -> Value {
+    let mut judged = judged.clone();
+    let all = judged["targets"].as_array().cloned().unwrap_or_default();
+    let named: Vec<Value> = all.into_iter().filter(|t| t["target"].as_str().is_some_and(|id| is_named(question, id))).collect();
+    if !named.is_empty() {
+        judged["targets"] = json!(named);
+        judged["more_targets"] = json!(false);
+    }
+    judged
+}
+
+/// Whether the agents propose this action for the resource, with a value that a rule names.
+fn is_proposed_with_a_value(action: &str, resource: &str) -> bool {
+    use fdai_agents::{change, diagnostics};
+    change::possible(resource).contains(&action)
+        || action == diagnostics::ENABLE && diagnostics::logs(&change::azure_type(resource)).is_some()
+}
+
 /// The Azure resources that the records show for the names in the order.
 fn targets(results: &[LookupResult]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -173,6 +203,8 @@ fn change_order(
     judged: Option<&Value>,
 ) -> PlannedOrder {
     let act = plan.lookups.iter().find(|l| l.source == PERMISSION).map_or("", |l| l.act.as_str());
+    let judged = judged.map(|judged| only_named(&req.raw_prompt, judged));
+    let judged = judged.as_ref();
     let check = |english: bool| order_check(judged, act, english);
     if act == "create" {
         return PlannedOrder {
@@ -199,7 +231,9 @@ fn change_order(
         };
     }
     let mut targets = asked_targets(plan, results);
-    let in_cluster = !plan.order.app.is_empty() || (targets.is_empty() && !apps.is_empty());
+    // Without an answer about clusters, Core found the name among the Azure resources.
+    let outside = judged.is_some_and(|j| j["apps"].is_null() && j["targets"].as_array().is_some_and(|all| !all.is_empty()));
+    let in_cluster = (!plan.order.app.is_empty() && !outside) || (targets.is_empty() && !apps.is_empty());
     if in_cluster {
         targets = apps.iter().map(|(id, _)| id.clone()).collect();
         let shown = |english: bool| {
@@ -220,7 +254,7 @@ fn change_order(
             };
         }
     }
-    if targets.is_empty() {
+    if targets.is_empty() && !outside {
         return PlannedOrder {
             form: None,
             statement_ko: String::from("실행하지 않았습니다. 바꿀 대상을 현재 인벤토리에서 찾지 못했습니다. 리소스 이름을 정확히 알려 주세요."),
@@ -231,8 +265,25 @@ fn change_order(
     let action = if plan.order.action.is_empty() { act } else { plan.order.action.as_str() };
     // The cluster knows how many copies run, so Core knows whether the wanted number is more or fewer.
     let action = judged.and_then(|j| j["act"].as_str()).filter(|act| in_cluster && !act.is_empty()).unwrap_or(action);
+    let fits = |id: &String| offered(std::slice::from_ref(id), actions).contains(&action);
+    if !in_cluster && !targets.iter().any(fits) {
+        // Core looked further, for example for the databases of the named server.
+        let found = judged.and_then(|j| j["targets"].as_array()).into_iter().flatten();
+        let found: Vec<String> = found.filter_map(|t| t["target"].as_str().map(String::from)).filter(fits).collect();
+        if !found.is_empty() {
+            targets = found;
+        }
+    }
     let possible = offered(&targets, actions);
+    let asked = targets.clone();
     targets.retain(|id| offered(std::slice::from_ref(id), actions).contains(&action));
+    if targets.is_empty() && asked.iter().any(|id| is_proposed_with_a_value(action, id)) {
+        return PlannedOrder {
+            form: None,
+            statement_ko: format!("실행하지 않았습니다. '{}' 조치는 바꿀 값을 정해야 해서 채팅으로는 요청할 수 없습니다. 에이전트가 점검에서 이 문제를 찾으면 값을 정해 승인 대기함에 올리니, 승인 대기함에서 확인해 주세요.\n\n{}", action_name(action).0, check(false)),
+            statement_en: format!("Nothing was changed. \"{}\" needs a value, so the chat cannot request it. When the agents find this problem, they choose the value and put the change into the approval queue. Look there.\n\n{}", action_name(action).1, check(true)),
+        };
+    }
     if targets.is_empty() {
         let judged = without_action(judged);
         let check = |english: bool| order_check(judged.as_ref(), act, english);
@@ -721,6 +772,45 @@ mod tests {
         assert!(none.form.is_none() && none.statement_ko.contains("찾지 못했습니다"), "{}", none.statement_ko);
         let system = ask("web", 5, "ops.scale-out", &[("kube-system", 2)]);
         assert!(system.form.is_none(), "the cluster itself stays as it is");
+    }
+
+    #[test]
+    fn a_change_that_needs_a_value_is_looked_for_in_the_approval_queue() {
+        const STORAGE: &str = "scope-1/resource-group/rg/providers/microsoft.storage/storageaccounts/st";
+        let ask = |action: &str| order("change_resource", PlanOrder { action: action.to_string(), ..PlanOrder::default() }, &[STORAGE], &[]);
+        for action in ["remediate.set-tls-policy", "remediate.enable-diagnostic-settings"] {
+            let order = ask(action);
+            assert!(order.form.is_none() && order.statement_ko.contains("승인 대기함"), "{}", order.statement_ko);
+        }
+        assert!(!ask("remediate.enable-tde").statement_ko.contains("승인 대기함"));
+    }
+
+    #[test]
+    fn of_several_parts_the_order_takes_the_one_that_the_question_names() {
+        let judged = json!({"targets": [{"target": "s/servers/sql-1/databases/db"}, {"target": "s/servers/sql-1/databases/dbz"}], "more_targets": true});
+        let count = |question: &str| only_named(question, &judged)["targets"].as_array().map_or(0, Vec::len);
+        assert_eq!(count("sql-1의 db 데이터베이스 암호화해줘"), 1);
+        assert_eq!(count("encrypt DB and dbz on sql-1"), 2);
+        assert_eq!(count("sql-1 데이터베이스 암호화해줘"), 2, "without a name all of them are shown");
+        assert!(!is_named("db-2를 암호화해줘", "s/databases/db"));
+    }
+
+    #[test]
+    fn an_order_goes_to_what_core_found_further_on() {
+        const SERVER: &str = "scope-1/resource-group/rg/providers/microsoft.sql/servers/sql-1";
+        const APP: &str = "scope-1/resource-group/rg/providers/microsoft.app/containerapps/web";
+        let ask = |action: &str, app: &str, shown: &[&str], found: &str| {
+            let req = parse_stream_request(&json!({"message": "해 줘", "request_id": "req-1", "session_id": "conv-1"}));
+            let order = PlanOrder { action: action.to_string(), app: app.to_string(), ..PlanOrder::default() };
+            let plan = EvidencePlan { intent: String::from("change_resource"), order, ..EvidencePlan::default() };
+            let shown = LookupResult { source: String::from("resource"), resource_ids: shown.iter().map(|id| (*id).to_string()).collect(), ..LookupResult::default() };
+            let catalog = EvidencePlanCatalog { action_types: vec![action.to_string()], ..EvidencePlanCatalog::default() };
+            let judged = json!({"act": action, "targets": [{"target": found, "verdict": "can", "fdai_has_action": true}], "apps": null});
+            planned_order(&req, &plan, &[shown], &[], &[], &catalog, Some(&judged)).form.expect("form")["fields"][0]["value"].clone()
+        };
+        let database = format!("{SERVER}/databases/db");
+        assert_eq!(ask("remediate.enable-tde", "", &[SERVER], &database), database, "the setting belongs to the database");
+        assert_eq!(ask("ops.restart-service", "web", &[], APP), APP, "the app is not in a cluster");
     }
 
     #[test]

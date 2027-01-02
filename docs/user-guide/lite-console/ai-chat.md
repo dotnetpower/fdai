@@ -233,6 +233,40 @@ in your conversations. A trial uses the AI model about three times as much as a 
 A procedure only says what to read and in which order. It gives no role, and a change still needs approval. Everyone
 who uses this Console shares up to 30 procedures, and every change of one is recorded.
 
+## Let the chat read documents from elsewhere
+
+Your operating documents may already be in a wiki. Connect them, and the chat looks them up like a file that you added. An
+Owner does this on **Governance > Knowledge** with **Connect documents**.
+
+| Place | What is read | What it needs |
+|-------|--------------|---------------|
+| Web page | One page or PDF, and the pages below its address if you want | The page opens without a sign-in |
+| Notion | The pages that you share with the integration, and the pages below them | A token that can only read content |
+| Confluence | The pages of one space | The mail address and API token of an account that can read the space |
+| SharePoint | The Word, PowerPoint, PDF, and Markdown files of one site, or of one folder | No password. FDAI uses its own Azure identity |
+
+1. Choose the kind, and follow the steps that appear.
+2. Select **Read and connect**. FDAI reads the documents first and connects the place only when that works.
+3. Ask a question. An answer that uses such a document shows a link to the original and the day it was read.
+
+For SharePoint, FDAI may read nothing at first. The same place then shows the commands that a Microsoft 365 administrator
+runs once. They allow FDAI to read this one site and nothing else.
+
+FDAI reads each place again every 6 hours. It never changes the originals. Passwords and keys in the text are hidden before
+they are stored. One place brings up to 40 documents, and you can connect up to 12 places. When a place can't be read, the
+documents from before stay in use, and the list says what to do. **Disconnect** removes its documents from the chat.
+
+Everyone who uses this Console can see these documents, also when the original was open to a few people only. Connect only
+what all of them may read. FDAI doesn't take a shared web link whose address holds a key after the question mark. When the
+path of a link works as the key, don't connect it, because the address is shown.
+
+Be careful with pages that strangers can edit. FDAI leaves out lines that give orders to the AI, but it can't find every
+cleverly written text, and such a text can colour an answer. If you connect such pages, set your outside tools to **Ask
+first** under **Settings > Integrations**. Then nothing is sent to them before you agree.
+
+On a closed network, the firewall must allow `api.notion.com` for Notion, and the host name of the address for Confluence,
+SharePoint, and web pages.
+
 ## Move checks, procedures and queries to another installation
 
 Select **Move to another installation** at the top of **Regular checks**, **Team procedures**, or **Saved queries**.

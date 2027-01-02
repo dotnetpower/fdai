@@ -182,7 +182,16 @@ pub(super) fn cluster_lines(apps: &Value) -> Vec<Said> {
         let (ko, en) = match problem.as_str() {
             "the_cluster_is_stopped" => ("클러스터가 중지돼 있습니다", "it is stopped"),
             "the_cluster_has_no_entra_sign_in" => ("Entra 로그인을 쓰지 않는 클러스터라서 FDAI가 들어가지 않습니다", "it has no Entra sign-in, so FDAI does not enter it"),
-            other => (other, other),
+            other if other.contains("may not ask for the address of the cluster") => (
+                "FDAI의 읽기 ID에 'Azure Kubernetes Service Cluster User Role' 역할이 없습니다",
+                "the reader identity of FDAI has no role `Azure Kubernetes Service Cluster User Role` there",
+            ),
+            other if other.contains("API is not reachable") || other.contains("API did not answer in time") => (
+                "클러스터의 API 서버에 연결하지 못했습니다. 방화벽에서 `*.hcp.<지역>.azmk8s.io`의 443 포트를 허용했는지 확인하세요",
+                "its API server is not reachable. Check whether the firewall allows `*.hcp.<region>.azmk8s.io` on port 443",
+            ),
+            // The words of the service are for the log, and not for a person.
+            _ => ("클러스터 안을 읽지 못했습니다", "the inside of the cluster could not be read"),
         };
         out.push(said(format!("`{name}` 클러스터는 확인하지 못했습니다: {ko}."), format!("The cluster `{name}` could not be checked: {en}.")));
     }
