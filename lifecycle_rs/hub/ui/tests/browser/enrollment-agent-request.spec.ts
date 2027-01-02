@@ -85,7 +85,7 @@ test("the approver sees what starts and can choose manual approval", async ({ pa
     installation_id: "nginx-dev", enrollment: "enrolled",
     settings: { channel: "stable", version_range: "*", region: "korea-central", allowed_regions: [], windows: [], upgrade_policy: policy },
     configuration_digest: "b".repeat(64), reported_at: base.reported_at, schema_revision: 15,
-    current_release: "1.4.0", health: "healthy", entities, suppressions: [], open_plan: null, reports: [],
+    current_release: "1.4.0", health: "healthy", entities: entities.map((entity) => ({ ...entity, managed: true })), suppressions: [], open_plan: null, reports: [],
     last_evaluation: {
       outcome: "waiting", target_release_id: null, plan_id: null, evaluated_at: base.reported_at,
       checks: [{ release_id: "1.5.0", blocks: [{ reason_code: "operator_approval_required", details: [] }] }],
@@ -125,7 +125,13 @@ test("the approver sees what starts and can choose manual approval", async ({ pa
   expect(sent[0].body.upgrade_policy).toBe("manual");
 
   await page.goto("https://hub.test/installations/nginx-dev");
-  await expect(page.getByText("1.5.0 waits for your approval.")).toBeVisible();
+  await expect(page.getByText("1.5.0 waits for your approval. The update starts right after it.")).toBeVisible();
+  const badge = page.locator(".lc-title-chips .badge").last();
+  await expect(badge).toHaveText(/Awaiting approval/);
+  await expect(badge).toHaveClass(/info/);
+  await expect(page.getByText("Blocked")).toHaveCount(0);
+  // The button comes before everything else on the page.
+  expect((await page.getByRole("button", { name: "Approve the update to 1.5.0" }).boundingBox())!.y).toBeLessThan(500);
   await pictures(page, "installation");
   await page.getByRole("button", { name: "Approve the update to 1.5.0" }).click();
   await expect.poll(() => sent.at(-1)).toEqual({

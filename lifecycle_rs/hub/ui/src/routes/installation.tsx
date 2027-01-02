@@ -19,6 +19,7 @@ import { formatDurationMinutes, formatOptionalCount, formatOptionalTimestamp, fo
 import { useAsync } from "../hooks/use-async";
 import { tr, useHubLocale } from "../locale";
 import { deriveInstallationReadiness } from "../readiness-status";
+import { waitingRelease } from "../update-policy";
 import { reportSeverity, reportSeverityClass } from "../report-status";
 import { commandsPath, configurationPackagesPath, installationsPath, planPath } from "../router";
 
@@ -110,7 +111,7 @@ export function InstallationPage({ installationId }: { installationId: string })
         const postureVariant =
           readiness.nextStep.posture === "ready"
             ? "ok"
-            : readiness.nextStep.posture === "scheduled" || readiness.nextStep.posture === "in-progress"
+            : ["approval", "scheduled", "in-progress"].includes(readiness.nextStep.posture)
             ? "info"
             : readiness.nextStep.posture === "waiting"
             ? "warn"
@@ -119,6 +120,8 @@ export function InstallationPage({ installationId }: { installationId: string })
         const postureLabel =
           readiness.nextStep.posture === "ready"
             ? tr(locale, "Ready", "준비됨")
+            : readiness.nextStep.posture === "approval"
+            ? tr(locale, "Awaiting approval", "승인 대기")
             : readiness.nextStep.posture === "scheduled"
             ? tr(locale, "Scheduled", "예약됨")
             : readiness.nextStep.posture === "in-progress"
@@ -128,6 +131,20 @@ export function InstallationPage({ installationId }: { installationId: string })
             : readiness.nextStep.posture === "recovery-needed"
             ? tr(locale, "Recovery needed", "복구 필요")
             : tr(locale, "Blocked", "차단됨");
+
+        const updatePolicy = installation.enrollment === "enrolled" && (
+          <UpdatePolicyPanel
+            installation={installation}
+            onChanged={(msg) => {
+              setNotice(msg);
+              detail.reload();
+            }}
+          />
+        );
+        // A release that waits for a person comes first on the page.
+        const approvalFirst =
+          readiness.nextStep.posture === "approval" &&
+          waitingRelease(installation.last_evaluation)?.waitsFor === "approval";
 
         return (
           <>
@@ -164,6 +181,7 @@ export function InstallationPage({ installationId }: { installationId: string })
             </div>
 
             {notice && <p class="banner ok" role="status">{notice}</p>}
+            {approvalFirst && updatePolicy}
             <InstallationPipeline
               installation={installation}
               releases={releases.status === "ready" ? releases.data.releases : null}
@@ -178,15 +196,7 @@ export function InstallationPage({ installationId }: { installationId: string })
               releases={releases.status === "ready" ? releases.data.releases : null}
             />
 
-            {installation.enrollment === "enrolled" && (
-              <UpdatePolicyPanel
-                installation={installation}
-                onChanged={(msg) => {
-                  setNotice(msg);
-                  detail.reload();
-                }}
-              />
-            )}
+            {!approvalFirst && updatePolicy}
 
             <details class="installation-technical">
               <summary>{tr(locale, "Technical details", "기술 세부 정보")}</summary>

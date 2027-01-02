@@ -4,7 +4,7 @@
 import { useState } from "preact/hooks";
 import { hubApi, HubApiError, type InstallationDetail } from "../api";
 import { tr, useHubLocale } from "../locale";
-import { releaseAwaitingApproval } from "../update-policy";
+import { waitingRelease } from "../update-policy";
 
 /** How this installation takes new releases, and the release that waits for a person. */
 export function UpdatePolicyPanel({ installation, onChanged }: {
@@ -17,7 +17,8 @@ export function UpdatePolicyPanel({ installation, onChanged }: {
   const policy = installation.settings.upgrade_policy;
   if (!policy) return null;
   const id = installation.installation_id;
-  const waiting = installation.open_plan ? null : releaseAwaitingApproval(installation.last_evaluation);
+  const held = installation.open_plan ? null : waitingRelease(installation.last_evaluation);
+  const waiting = held?.release;
 
   async function run(action: () => Promise<unknown>, message: string) {
     setBusy(true);
@@ -60,8 +61,11 @@ export function UpdatePolicyPanel({ installation, onChanged }: {
       </h2>
       {waiting && (
         <p class="note">
-          {tr(locale, `${waiting} waits for your approval. The update starts right after it.`,
-            `${waiting} 릴리스가 승인을 기다립니다. 승인하면 바로 업데이트를 시작합니다.`)}
+          {held?.waitsFor === "window"
+            ? tr(locale, `${waiting} starts in the next maintenance window. Approve it to start now.`,
+                `${waiting} 릴리스는 다음 유지보수 시간에 시작합니다. 승인하면 지금 바로 시작합니다.`)
+            : tr(locale, `${waiting} waits for your approval. The update starts right after it.`,
+                `${waiting} 릴리스가 승인을 기다립니다. 승인하면 바로 업데이트를 시작합니다.`)}
         </p>
       )}
       <p class="note">

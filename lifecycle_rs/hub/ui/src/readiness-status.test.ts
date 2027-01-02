@@ -125,6 +125,41 @@ describe("deriveInstallationReadiness", () => {
     expect(view.recovery).toBeNull();
   });
 
+  const evaluated = (outcome: "waiting" | "up-to-date", ...checks: [string, ...string[]][]) =>
+    deriveInstallationReadiness({
+      ...baseInstallation,
+      last_evaluation: {
+        outcome, target_release_id: null, plan_id: null, evaluated_at: "2026-10-25T01:05:00Z",
+        checks: checks.map(([release_id, ...codes]) => ({
+          release_id, blocks: codes.map((reason_code) => ({ reason_code, details: [] })),
+        })),
+      },
+    }, nowMs);
+  const artifacts = (view: ReturnType<typeof evaluated>) => view.prerequisites.find((p) => p.id === "artifacts")?.status;
+
+  test("a release that only waits for a person is no fault, and says what to do", () => {
+    const approval = "operator_approval_required";
+    const view = evaluated("waiting", ["1.7.0", "release_recalled", approval], ["1.6.0", approval]);
+    expect(view.nextStep.posture).toBe("approval");
+    expect(view.nextStep.headlineKo).toBe("1.6.0 업데이트가 승인을 기다립니다");
+    expect(view.nextStep.detailKo).toContain("승인 단추");
+    expect(artifacts(view)).toBe("ok");
+    // The Hub calls an installation up to date that runs an older release of the list.
+    expect(evaluated("up-to-date", ["1.6.0", approval], ["1.5.0"]).nextStep.posture).toBe("approval");
+    expect(evaluated("waiting", ["1.5.0"], ["edition:standard", "edition_upgrade_approval_required"]).nextStep)
+      .toMatchObject({ posture: "approval", targetTab: "edition" });
+  });
+
+  test("a closed maintenance window is a schedule, and a real fault stays blocked", () => {
+    const view = evaluated("waiting", ["1.6.0", "outside_maintenance_window"]);
+    expect(view.nextStep.posture).toBe("scheduled");
+    expect(view.nextStep.headline).toContain("1.6.0");
+    const blocked = evaluated("waiting", ["1.6.0", "operator_approval_required", "schema_downgrade_blocked"]);
+    expect(blocked.nextStep.posture).toBe("blocked");
+    expect(artifacts(blocked)).toBe("fail");
+    expect(evaluated("waiting", ["1.5.0"], ["edition:enterprise", "edition_upgrade_approval_required", "entitlement_required_for_enterprise"]).nextStep.posture).toBe("blocked");
+  });
+
   test("distinguishes rollback failure holds and builds a recovery timeline (UXH-12)", () => {
     const view = deriveInstallationReadiness(
       {

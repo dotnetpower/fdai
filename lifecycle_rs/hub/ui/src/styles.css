@@ -1017,6 +1017,9 @@ table.t a:hover {
 .ic.fail {
   color: var(--lc-fail-text);
 }
+.ic.info {
+  color: var(--lc-info-text);
+}
 .ic.warn {
   color: var(--lc-warn-text);
 }
@@ -1174,6 +1177,7 @@ table.t a:hover {
   font-weight: 600;
 }
 .constraint-verdict.ok { color: var(--lc-ok-text); }
+.constraint-verdict.info { color: var(--lc-info-text); }
 .constraint-verdict.warn { color: var(--lc-warn-text); }
 .constraint-verdict.fail { color: var(--lc-fail-text); }
 .maintenance-window + .maintenance-window {

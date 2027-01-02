@@ -19,10 +19,12 @@ export function ConstraintResults({ checks }: { checks: readonly CandidateCheck[
       {checks.map((check) => {
         const verdict = constraintVerdict(check);
         const passed = verdict === "passed";
-        const waiting = verdict === "waiting";
+        const approval = verdict === "approval";
+        const waiting = verdict === "waiting" || approval;
+        const tone = passed ? "ok" : approval ? "info" : waiting ? "warn" : "fail";
         return (
           <li key={check.release_id}>
-            <span class={`ic ${passed ? "ok" : waiting ? "warn" : "fail"}`} aria-hidden="true">
+            <span class={`ic ${tone}`} aria-hidden="true">
               {passed ? "✓" : waiting ? "◷" : "✕"}
             </span>
             <div>
@@ -41,9 +43,11 @@ export function ConstraintResults({ checks }: { checks: readonly CandidateCheck[
                 </ul>
               )}
             </div>
-            <span class={`constraint-verdict ${passed ? "ok" : waiting ? "warn" : "fail"}`}>
+            <span class={`constraint-verdict ${tone}`}>
               {passed
                 ? tr(locale, "Passed", "통과")
+                : approval
+                ? tr(locale, "Awaiting approval", "승인 대기")
                 : waiting
                 ? tr(locale, "Waiting", "대기 중")
                 : tr(locale, "Blocked", "차단됨")}
