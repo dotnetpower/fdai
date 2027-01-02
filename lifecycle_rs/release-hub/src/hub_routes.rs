@@ -682,8 +682,8 @@ async fn handle_release_action(
                     return err_resp(&CatalogError::unprocessable("Manifest source_commit must be a non-zero 40-char lowercase hex git SHA."));
                 }
             }
-            if let Some(imgs) = parsed_m.get("images").and_then(Value::as_array) {
-                for item in imgs {
+            for key in ["images", "optional_images"] {
+                for item in parsed_m.get(key).and_then(Value::as_array).into_iter().flatten() {
                     if let Some(dg) = item.get("image_digest").or_else(|| item.get("digest")).and_then(Value::as_str) {
                         if !is_valid_sha256_digest(dg.trim()) {
                             return err_resp(&CatalogError::unprocessable("Manifest image_digest must be a valid sha256 digest."));

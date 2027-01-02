@@ -33,7 +33,8 @@ fn registry_of(data: &PersistedReleaseHubData, repository: &str, digest: &str) -
     let published = data.releases.values().filter(|r| r.published_at.is_some() && r.recalled_at.is_none());
     published.filter(|release| release.manifest.contains(digest)).find_map(|release| {
         let manifest: Value = serde_json::from_str(&release.manifest).ok()?;
-        let named = manifest.get("images")?.as_array()?.iter().any(|image| {
+        let mut listed = ["images", "optional_images"].into_iter().filter_map(|key| manifest.get(key)?.as_array()).flatten();
+        let named = listed.any(|image| {
             image.get("repository").and_then(Value::as_str) == Some(repository)
                 && image.get("image_digest").and_then(Value::as_str) == Some(digest)
         });
@@ -86,6 +87,7 @@ mod tests {
             let manifest = json!({
                 "distributions": {"oci": {"registry": "registry.example.com"}},
                 "images": [{"component": "console-v1", "repository": "fdai-console-v1", "image_digest": digest}],
+                "optional_images": [{"component": "isolated-executor", "repository": "fdai-isolated-executor", "image_digest": digest}],
             });
             crate::hub_state::StoredRelease {
                 id: String::from("1.0.0"),
@@ -104,6 +106,7 @@ mod tests {
             assert_eq!(registry_of(&data, "fdai-console-v1", &digest).as_deref(), expected);
         }
         data.releases.insert(String::from("1.0.0"), release(true, false));
+        assert_eq!(registry_of(&data, "fdai-isolated-executor", &digest).as_deref(), Some("registry.example.com"));
         assert_eq!(registry_of(&data, "other", &digest), None);
         assert_eq!(registry_of(&data, "fdai-console-v1", &digest.replace('a', "b")), None);
     }
