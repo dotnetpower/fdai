@@ -100,6 +100,8 @@ test("the success rate of a job never rounds a failure away, and without a recor
   assert.match(facts(KO, seen), /성공률","99\.9% \(최근 30일 .*실패 1회/);
   assert.match(facts(EN, { ...seen, since: "2026-11-02", failed: 0, last_failure: null }), /Success rate","100% \(Last 3 d: .*Last failure","None"/);
   assert.doesNotMatch(facts(KO, undefined), /성공률/);
+  const partly = facts(KO, { ...seen, ok: 0, failed: 0, partial: 13, last_failure: null });
+  assert.ok(/실행 결과","최근 30일 13회 중 실패 0회, 일부 완료 13회"/.test(partly) && !partly.includes("성공률"), partly);
 });
 
 test("the state of a job keeps its meaning, and an unknown state is never called done", () => {

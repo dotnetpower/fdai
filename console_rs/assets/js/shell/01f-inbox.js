@@ -67,7 +67,7 @@
         : row.by === "service" ? (row.account_named ? t(`서비스 계정 ${row.account}`, `Service account ${row.account}`)
           : t(`이름을 확인하지 못한 계정 (ID ${row.account})`, `Account without a known name (ID ${row.account})`)) : "";
       const n = Number(row.count);
-      if (row.kind === "check") return words(row.body);
+      if (row.kind === "check" || row.access) return words(row.body);
       if (row.kind === "message" && row.items?.length) return words(row.items[0].body).split(" | ")[0];
       const count = row.kind === "approval" ? t(`요청 ${n}건`, `${n} request${n > 1 ? "s" : ""}`) : t(`알림 ${n}건`, `${n} alert${n > 1 ? "s" : ""}`);
       const fresh = row.unread > 0 && row.unread < n ? t(`새 알림 ${row.unread}건`, `${row.unread} new`) : "";
@@ -102,6 +102,16 @@
       }, document.getElementById("fdaiNotifTrigger"));
     }
 
+    /** The permission that a request is about, with the button that gives or takes it. */
+    async function openAccess(row) {
+      const gaps = window.fdaiAccessGaps;
+      await gaps?.refresh();
+      const data = gaps?.state().data;
+      const found = [...(data?.missing || []), ...(data?.removable || [])].find((one) => one.key === row.access);
+      if (found) gaps.openRow(found, document.getElementById("fdaiNotifTrigger"));
+      else location.assign(row.href);
+    }
+
     function badgeOf(severity) {
       return severity === "critical" ? { text: t("긴급", "Critical"), tone: "critical" } : { text: t("높음", "High"), tone: "sre" };
     }
@@ -109,7 +119,7 @@
     /** One line as a button. `done` closes the list it stands in. */
     function rowNode(row, done) {
       const isNew = row.unread > 0;
-      const mark = row.kind === "approval" ? parts().badge(t("승인", "Approval"), "human")
+      const mark = row.label ? parts().badge(words(row.label), row.access ? "human" : "live") : row.kind === "approval" ? parts().badge(t("승인", "Approval"), "human")
         : row.kind === "check" ? parts().badge(t("점검", "Check"), "live") : parts().severity(row.severity);
       const title = node("span", "fdai-inbox-title", titleOf(row));
       const text = node("span", "fdai-notif-body", title, node("span", "fdai-notif-desc", lineOf(row)));
@@ -130,6 +140,7 @@
         markRead(row);
         done?.();
         if (row.kind === "message") openMessage(row);
+        else if (row.access) openAccess(row);
         else location.assign(row.href);
       });
       return btn;

@@ -13,6 +13,36 @@
   // The public documentation of Microsoft needs no account, so one click connects it.
   const LEARN = { name: "Microsoft Learn", address: "https://learn.microsoft.com/api/mcp" };
   const LEARN_TOOLS = ["microsoft_docs_search", "microsoft_docs_fetch", "microsoft_code_sample_search"];
+  // Services whose tool server takes a token that a person makes once. What they write stands in their own
+  // documents: the address for each region, and where the token is made.
+  const KITS = {
+    datadog: {
+      name: "Datadog", icon: "pulse", sub: () => t("메트릭, 로그, 모니터, 추적 조회", "Read metrics, logs, monitors and traces"),
+      regions: [["US1", "https://mcp.datadoghq.com/v1/mcp"], ["US3", "https://mcp.us3.datadoghq.com/v1/mcp"], ["US5", "https://mcp.us5.datadoghq.com/v1/mcp"], ["EU1", "https://mcp.datadoghq.eu/v1/mcp"], ["AP1", "https://mcp.ap1.datadoghq.com/v1/mcp"], ["AP2", "https://mcp.ap2.datadoghq.com/v1/mcp"], ["UK1", "https://mcp.uk1.datadoghq.com/v1/mcp"]],
+      page: "https://docs.datadoghq.com/account_management/personal-access-tokens/", pageName: () => t("Datadog 토큰 안내 열기", "Open the Datadog guide"),
+      steps: () => [
+        [t("지역 고르기", "Choose the region"), t("Datadog에 로그인한 주소로 지역을 압니다. app.datadoghq.com이면 US1, ap1.datadoghq.com이면 AP1입니다.", "The address where you sign in tells the region: app.datadoghq.com is US1, ap1.datadoghq.com is AP1.")],
+        [t("토큰 만들기", "Create a token"), t("Datadog의 Personal Settings > Access Tokens에서 만듭니다. MCP Read와 FDAI가 볼 것의 읽기 권한만 고르고, MCP Write는 고르지 마세요.", "In Datadog, open Personal Settings > Access Tokens. Choose MCP Read and only the read permissions for what FDAI may see. Leave out MCP Write.")],
+      ],
+    },
+    dynatrace: {
+      name: "Dynatrace", icon: "pulse", sub: () => t("문제, 취약점, 로그 조회", "Read problems, vulnerabilities and logs"),
+      // The name of the environment is a part of the address.
+      build: (name) => `https://${name}.apps.dynatrace.com/platform-reserved/mcp-gateway/v0.1/servers/dynatrace-mcp/mcp`,
+      page: "https://myaccount.dynatrace.com/platformTokens", pageName: () => t("Dynatrace에서 토큰 만들기", "Create the token in Dynatrace"),
+      steps: () => [
+        [t("환경 이름 넣기", "Enter the environment"), t("Dynatrace 주소의 맨 앞부분입니다. abc12345.apps.dynatrace.com이면 abc12345를 넣으세요.", "It is the first part of your Dynatrace address. For abc12345.apps.dynatrace.com enter abc12345.")],
+        [t("토큰 만들기", "Create a token"), t("플랫폼 토큰에 mcp-gateway:servers:read, mcp-gateway:servers:invoke, storage:buckets:read와 FDAI가 볼 것의 read 권한을 고르세요.", "Give the platform token mcp-gateway:servers:read, mcp-gateway:servers:invoke, storage:buckets:read and the read scopes for what FDAI may see.")],
+      ],
+    },
+    atlassian: {
+      name: "Jira · Confluence", icon: "book", sub: () => t("이슈와 문서 조회", "Read issues and pages"), address: "https://mcp.atlassian.com/v2/mcp",
+      page: "https://support.atlassian.com/user-management/docs/manage-api-tokens-for-service-accounts/", pageName: () => t("Atlassian 토큰 안내 열기", "Open the Atlassian guide"),
+      steps: () => [
+        [t("서비스 계정 토큰 받기", "Get a token of a service account"), t("Atlassian 관리자가 서비스 계정을 만들고 API 토큰을 발급합니다. 범위는 read:me, read:account와 Jira, Confluence의 read만 고르세요. 개인 토큰은 연결되지 않습니다.", "An Atlassian administrator creates a service account and an API token for it. Choose read:me, read:account and only the read scopes of Jira and Confluence. A personal token does not work here.")],
+      ],
+    },
+  };
   const SEARCH_FROM = 8;
   const P = window.fdaiPeoplePanels;
   const { t, el, num, count } = P;
@@ -235,10 +265,42 @@
       step(t("토큰 붙여넣기", "Paste the token"), t("만든 토큰을 아래 토큰 칸에 붙여넣고 저장하세요. 연결되면 쓸 도구를 고르고 켜세요.", "Paste the token into the field below and save. Once it is connected, pick the tools and turn the connection on.")));
   }
 
+  function pageLink(kit) {
+    const link = el("a", "cs-btn cs-btn-sm", kit.pageName());
+    Object.assign(link, { href: kit.page, target: "_blank", rel: "noopener noreferrer" });
+    return link;
+  }
+
+  /** The steps of one service, and the choice that its address depends on. */
+  function kitSteps(d) {
+    const kit = KITS[d.kit];
+    const steps = [...kit.steps(), [t("토큰 붙여넣기", "Paste the token"), t("아래 토큰 칸에 붙여넣고 저장하세요. 연결되면 쓸 도구를 고르고 켜세요.", "Paste it into the field below and save. Once it is connected, pick the tools and turn the connection on.")]];
+    const list = el("ol", "sl-mcp-steps", ...steps.map(([title, text], at) => el("li", "", el("strong", "", title), el("span", "", text), at === steps.length - 2 ? pageLink(kit) : null)));
+    if (!kit.regions && !kit.build) return list;
+    const node = el(kit.regions ? "select" : "input", kit.regions ? "cs-select" : "cs-input");
+    node.id = "slMcp-new-place";
+    if (kit.regions) node.append(...kit.regions.map(([name, address]) => { const one = el("option", "", name); one.value = address; return one; }));
+    else Object.assign(node, { type: "text", autocomplete: "off", spellcheck: false, maxLength: 60, placeholder: "abc12345" });
+    node.value = kit.regions ? d.address : d.place || "";
+    node.disabled = !known.may_change || Boolean(d.busy);
+    node.addEventListener(kit.regions ? "change" : "input", () => {
+      // People paste the whole address as often as the name.
+      if (kit.build) d.place = node.value;
+      const name = node.value.trim().replace(/^https?:\/\//, "").split(/[./]/)[0];
+      d.address = kit.regions ? node.value : /^[a-z0-9-]+$/i.test(name) ? kit.build(name) : "";
+      const address = byId("slMcp-new-address");
+      if (address) address.value = d.address;
+    });
+    const label = el("label", "sl-field-stack", el("span", "", kit.regions ? t("지역", "Region") : t("환경 이름", "Environment")), node);
+    label.htmlFor = node.id;
+    return el("div", "sl-mcp-kit", list, label);
+  }
+
   function form(c, d) {
     const box = el("div", "sl-mcp-form");
     const firstGithub = !c.id && isGithub(d.address ?? c.address);
     if (firstGithub) box.append(githubSteps());
+    if (!c.id && KITS[d.kit]) box.append(kitSteps(d));
     box.append(el("div", "sl-iam-form-grid",
       field(c, d, "name", t("이름", "Name"), { maxLength: 40 }),
       field(c, d, "address", t("서버 주소", "Server address"), { type: "url", maxLength: 300, placeholder: "https://tools.example.com/mcp" }),
@@ -248,7 +310,7 @@
       ? t("조회 전용 주소입니다. 토큰도 읽기 권한만 준 개인 액세스 토큰을 쓰세요. ", "This address only reads. Use a personal access token that may only read, too. ")
       : t("토큰은 읽기 권한만 있는 것을 쓰세요. 서버가 요구하지 않으면 비워 두세요.", "Use a token that may only read. Leave it empty when the server does not ask for one."));
     if (github) hint.append(tokenLink());
-    if (!firstGithub) box.append(hint);
+    if (!firstGithub && !(!c.id && KITS[d.kit])) box.append(hint);
 
     const main = el("button", "cs-btn cs-btn-accent");
     main.type = "button";
@@ -280,7 +342,7 @@
     const p = c.test.problem;
     if (!p) {
       const server = [c.test.server_name, c.test.server_version].filter(Boolean).join(" ");
-      return el("p", "wb-item-sub", [server, t(`도구 ${count(c.tools.filter((x) => x.picked !== "gone").length)}`, `Tools: ${count(c.tools.filter((x) => x.picked !== "gone").length)}`), t(`${P.when(c.test.at_ms)} 확인`, `Checked ${P.when(c.test.at_ms)}`)].filter(Boolean).join(" · "));
+      return el("p", "wb-item-sub", [server, t(`도구 ${count(c.tools.filter((x) => x.picked !== "gone").length)}`, `Tools: ${count(c.tools.filter((x) => x.picked !== "gone").length)}`), t(`${P.when(c.test.at_ms)} 확인`, `Checked ${P.when(c.test.at_ms)}`), c.on ? t("30분마다 다시 확인하고, 끊기면 알림으로 알려 드립니다", "Checked again every 30 minutes. An alert tells you when it is lost") : ""].filter(Boolean).join(" · "));
     }
     const [seen, fix] = problemText(p.code, c.address);
     const box = el("div", "sl-notice sl-mcp-problem", el("strong", "", seen), el("span", "", fix), el("small", "", [P.when(c.test.at_ms), p.http_status ? `HTTP ${p.http_status}` : ""].filter(Boolean).join(" · ")));
@@ -381,12 +443,13 @@
       const node = el("button", "sl-msgr-tab", P.integrations?.icon?.(icon), el("span", "sl-msgr-name", el("strong", "", title), el("small", "", sub)));
       node.type = "button";
       node.setAttribute("data-action-surface", "none");
-      node.addEventListener("click", () => { if (atOnce) { void connectAtOnce(draft, atOnce); return; } adding = { ...draft }; draw(); byId(draft.address ? "slMcp-new-token" : "slMcp-new-name")?.focus(); });
+      node.addEventListener("click", () => { if (atOnce) { void connectAtOnce(draft, atOnce); return; } adding = { ...draft }; draw(); byId(KITS[draft.kit]?.build || KITS[draft.kit]?.regions ? "slMcp-new-place" : draft.address ? "slMcp-new-token" : "slMcp-new-name")?.focus(); });
       return node;
     };
     return el("section", "fp-card", el("div", "fp-card-head", el("h3", "", t("연결 추가", "Add a connection"))), el("div", "sl-msgr-tabs sl-mcp-add",
       known.connections.some((c) => c.address === LEARN.address) ? null : tile("book", LEARN.name, t("Azure 공식 문서. 누르면 바로 연결됩니다", "The Azure documentation. One click connects it"), LEARN, LEARN_TOOLS),
       tile("code", "GitHub", t("이슈, 풀 리퀘스트, 코드 조회", "Read issues, pull requests and code"), { name: "GitHub", address: GITHUB }),
+      ...Object.entries(KITS).filter(([, kit]) => !known.connections.some((c) => c.name === kit.name)).map(([id, kit]) => tile(kit.icon, kit.name, kit.sub(), { kit: id, name: kit.name, address: kit.address || kit.regions?.[0][1] || "" })),
       tile("mcp", t("다른 도구 서버", "Another tool server"), t("MCP를 지원하는 서버의 주소 입력", "Enter the address of a server that speaks MCP"), { name: "", address: "" })));
   }
 

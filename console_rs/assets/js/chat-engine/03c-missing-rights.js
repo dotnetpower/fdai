@@ -61,6 +61,8 @@
       }
     }
 
+    // Only an Owner of the Console gives a role here. Everybody else asks one of them.
+    const mayGive = () => window.fdaiAccessGaps?.state?.().data?.may_change !== false;
     async function give(need, ev) {
       const gaps = window.fdaiAccessGaps;
       const trigger = ev.currentTarget;
@@ -68,6 +70,15 @@
       await gaps?.refresh();
       trigger.disabled = false;
       const row = gaps?.missing().find((r) => r.key === need.key);
+      if (row && !mayGive()) {
+        trigger.disabled = true;
+        const sent = gaps.requestOf(row) ? "again" : await gaps.ask(row);
+        if (!sent) trigger.disabled = false;
+        say(sent === "again" ? tUi("이미 소유자에게 요청했습니다. 처리되면 알림으로 알려 드립니다.", "The Owners have this request already. You get a notice when it is handled.")
+          : sent ? tUi("소유자에게 요청했습니다. 처리되면 알림으로 알려 드립니다.", "The request was sent to the Owners. You get a notice when it is handled.")
+            : tUi("요청을 보내지 못했습니다. 다시 시도하세요.", "The request was not sent. Try again."), sent ? "" : "error");
+        return;
+      }
       if (row) gaps.openRow(row, trigger);
       else say(tUi("이 역할은 이미 주었거나 목록에서 빠졌습니다. 같은 질문을 다시 해 보세요.", "This role was given already or is no longer on the list. Ask the question again."));
     }
@@ -86,7 +97,7 @@
     const rows = needs.map((need) => {
       const who = (need.entra ? pick(need.account) : need.account) || (need.is_person ? tUi("이 컴퓨터에 로그인한 Azure 계정", "The Azure account on this computer") : tUi("FDAI가 쓰는 계정", "The account that FDAI uses"));
       const action = need.key
-        ? button(tUi("역할 주기", "Give the role"), (ev) => give(need, ev))
+        ? button(mayGive() ? tUi("역할 주기", "Give the role") : tUi("소유자에게 요청", "Ask an Owner"), (ev) => give(need, ev))
         : need.only_lent ? null
         : need.settling ? el("span", { className: "ed-right-state" }, tUi("역할 있음, 적용 대기 중", "Role given, not active yet"))
         : button(tUi("요청 명령 복사", "Copy the command"), () => copy(need.command, need.entra));

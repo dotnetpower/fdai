@@ -54,6 +54,13 @@ Before an important decision, check the evidence below the answer.
 
 If the records do not contain something, the chat says that it does not know.
 
+## Check a command before you copy it
+
+When an answer holds Azure CLI commands, FDAI compares them with the list of real commands and with your resources. A
+remark below the command says what is wrong or uncertain: a command or option that does not exist, a required option that
+is missing, or a name that is not in the monitored scope. A command without a remark has a valid form. That does not mean
+that it is safe to run, so read it first.
+
 ## Find out why something cannot connect
 
 Name both places and the port, for example "Why can vm-app not reach the database on port 5432?". A place can be a
@@ -78,12 +85,24 @@ the answer shows each step, with the blocked one in red.
 | How two slots of an App Service differ | How do the settings of the staging slot of web-shop differ? |
 | Why Cosmos DB slows requests down | Why does cosmos-orders answer with 429? |
 | Why a storage account or a key vault refuses access | Why does stshop answer with 403? |
+| Which part of an application calls which, and where a disturbance begins | Which calls of web-shop fail, and where does it start? |
+| Which queries slow a PostgreSQL or Azure SQL database down | Which queries make pg-orders slow? |
+| What a Prometheus metric of an AKS cluster shows | Show the restarts for each pod of aks-prod from Prometheus. |
 
 The boot record needs boot diagnostics on the VM. An answer that puts a release next to the start of errors shows the
 order of events, and that alone does not prove the cause. When you ask why something happened, a table below the
 answer lists each possible cause as confirmed, ruled out, or not known, with the reason. A comparison of slots names the settings that differ and never
 shows their values. For refused access, FDAI names the refused account and its address only when the resource sends its logs
 to Log Analytics. Without them, it lists the reasons that the settings leave possible.
+
+Three of these answers need something in Azure first. FDAI says so in the answer when it is missing:
+
+- **Calls between services** come from Application Insights and are drawn as a map. Each call is compared with the same
+  length of time before.
+- **Slow queries** come from the query records that the database sends to Log Analytics. FDAI never signs in to the
+  database, and it hides the values inside a query. Azure SQL gives no query text to a reader, so the answer has its hash.
+- **Prometheus metrics** come from an Azure Monitor workspace. FDAI needs the **Monitoring Data Reader** role there, and a
+  closed network must allow `*.prometheus.monitor.azure.com`.
 
 ## See what a change did
 
@@ -134,6 +153,32 @@ questions instead of writing a new one.
 **Run in the chat**. Everyone who uses this Console shares up to 30 queries. A saved query only reads, and every change
 of it is recorded. FDAI refuses a query that leaves its resource or reads sign-in records of people.
 
+## Write down how your team works
+
+Under **Team procedures**, above the list of conversations, you write the order in which your team handles a problem. FDAI
+then follows those steps when a question or an incident fits.
+
+1. Choose a ready-made one, such as **Slow responses**, or **Write your own**.
+2. Say when it applies: words in the question or incident, resource names, or both. `*` stands for any letters, so
+   `web-*` fits every resource that begins with `web-`. To use a procedure at any time, name it in your question.
+3. Write the steps, and select **Save the procedure**.
+
+Select **FDAI looks first when a matching incident opens** to have a study of such incidents begin by itself, also for
+medium and low ones. This needs the switch for automatic studies on the **Root Cause Analysis** screen.
+
+**Check with the incidents of the last 30 days** shows which earlier incidents the procedure would have fitted. Select
+**Make a test question** next to one to try it in the chat before the next incident.
+
+A procedure only says what to read and in which order. It gives no role, and a change still needs approval. Everyone
+who uses this Console shares up to 30 procedures, and every change of one is recorded.
+
+## Keep what an answer learned
+
+After a longer look, FDAI may offer a short note about a fact that helps the next time, such as where an application
+writes its logs. Correct the text if needed and select **Save as a note**, or **Do not save**. FDAI keeps nothing without
+your click. A saved note is read for 90 days when a question is about that resource, and is listed under
+**Settings** with the other notes.
+
 ## Usage and scores
 
 **Usage and scores**, above the list of conversations, lists your conversations of the last 30 days with their AI tokens,
@@ -149,6 +194,8 @@ When Azure refuses a read, a card below the answer names the account, the role a
 - **Read once with my rights:** Sign in to Azure with the account that you use in the Console. FDAI reads what was
   refused once more for this question only, and does not store your sign-in. The next question asks again.
 - **Give the role:** FDAI can read it from then on. You need the right to assign roles there, for example as Owner.
+- **Ask an owner:** Shown when you cannot give the role yourself. Owners of the Console get your request in the inbox
+  behind the bell, and you get the answer there. A request ends after 30 days.
 - **Copy the command:** Send it to the person who may assign roles there.
 
 The same card appears when you ask for a change and the account that carries out changes lacks a role. The role is
@@ -157,6 +204,10 @@ given for that one target, and the change still needs its approval.
 The window for giving a role shows your own Azure role for each place. What you cannot give cannot be picked, and its
 command is shown instead. If you can switch on a suitable role with Privileged Identity Management, the window links
 to it.
+
+A role does not have to stay. In the same window choose 8 hours, a day or a week instead of **Until taken back**. With Privileged
+Identity Management, Azure takes the role back by itself. Without its license FDAI gives an ordinary role and reminds the
+owners in the inbox when the time is over.
 
 An answer in Telegram or Slack names the missing role and links to it. When FDAI lacks a read permission in Microsoft
 Entra ID, for example for the names of people, the card holds a command for a Global Administrator or Privileged Role

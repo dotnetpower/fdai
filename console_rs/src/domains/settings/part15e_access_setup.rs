@@ -25,13 +25,18 @@ const OWN_ELIGIBLE: &str = "/providers/Microsoft.Authorization/roleEligibilitySc
 const OWN_ELIGIBLE_QUERY: &str = "api-version=2020-10-01&$filter=asTarget()";
 const DESCRIPTION: &str = "FDAI Console";
 const MAX_ROWS: usize = 300;
+/// Azure itself ends a role that was requested here, when the directory has Privileged Identity Management.
+const TIMED: &str = "/providers/Microsoft.Authorization/roleAssignmentScheduleRequests";
+const TIMED_API: &str = "2020-10-01";
+/// For how long a role can be given, when it is not given for good.
+pub(super) const HOURS: [u64; 3] = [8, 24, 168];
 /// Purpose and reason of a permission that a question in the chat needed.
 const ASKED: &str = "asked";
 /// Azure needs some minutes before a new permission works. A refusal after this time counts again.
 const SETTLES_AFTER_MS: u64 = 15 * 60 * 1000;
 
 /// The roles that the installer gives, and what the chat can need beyond them. No other role can be given here, and none of these can give permissions.
-const ROLES: [(&str, &str); 19] = [
+const ROLES: [(&str, &str); 20] = [
     ("Reader", "acdd72a7-3385-48ef-bd42-f606fba81ae7"),
     ("Monitoring Reader", "43d0d8ad-25c7-4714-9337-8ba259a9fe05"),
     ("Security Reader", "39bc4728-0917-49c7-9d2c-d95423bc2eb4"),
@@ -52,6 +57,7 @@ const ROLES: [(&str, &str); 19] = [
     ("Azure Kubernetes Service Cluster User Role", "4abbcc35-e782-43d8-92c5-2d3f1bd2253f"),
     ("Azure Kubernetes Service RBAC Reader", "7f6c6a51-bcf8-42ba-9220-52d62157d7db"),
     ("Key Vault Reader", "21090545-7ca7-4776-b22c-e363652d74d2"),
+    ("Monitoring Data Reader", "b0d8363b-8ddd-447d-831f-62ca05bff136"),
 ];
 
 /// The roles with which the identity that carries out approved changes can change one kind of resource. They are
@@ -148,6 +154,7 @@ fn effect(purpose: &str, role: &str, component: &str) -> (&'static str, &'static
         (ASKED | "taken", "Azure Kubernetes Service Cluster User Role") => ("채팅이 이 AKS 클러스터 안을 읽지 못합니다.", "The chat cannot look inside this AKS cluster."),
         (ASKED | "taken", "Azure Kubernetes Service RBAC Reader") => ("채팅이 이 클러스터의 파드, 이벤트, 로그를 읽지 못합니다.", "The chat cannot read the pods, events and logs of this cluster."),
         (ASKED | "taken", "Key Vault Reader") => ("채팅이 이 Key Vault의 만료일을 읽지 못합니다. 이 권한으로 비밀값은 볼 수 없습니다.", "The chat cannot read the expiry dates in this Key Vault. The permission does not show any secret."),
+        (ASKED | "taken", "Monitoring Data Reader") => ("채팅이 이 Azure Monitor 작업 영역의 Prometheus 메트릭을 읽지 못합니다.", "The chat cannot read the Prometheus metrics in this Azure Monitor workspace."),
         ("observe" | ASKED, "Reader") | ("observe", _) | ("taken", "Reader") => ("이 범위의 리소스를 읽지 못해 화면과 탐지에서 빠집니다.", "Resources in this scope are not read, so they are missing on the screens and in detection."),
         ("observe-more" | "taken" | ASKED, "Cost Management Reader") => ("이 범위의 비용이 보이지 않습니다.", "The cost of this scope is not shown."),
         ("observe-more" | "taken" | ASKED, "Security Reader") => ("Defender for Cloud가 찾은 문제를 보여 주지 못합니다.", "Problems found by Defender for Cloud are not shown."),
@@ -172,6 +179,15 @@ fn grant_part(principal: &str, role: &str, scope: &str) -> Value {
     json!({
         "principal": principal,
         "path": format!("{scope}{SUFFIX}/{}", assignment_name(principal, role, scope)),
+        "timed_path": format!("{scope}{TIMED}"),
+        "timed_query": format!("api-version={TIMED_API}"),
+        "timed_body": { "properties": {
+            "roleDefinitionId": format!("/providers/Microsoft.Authorization/roleDefinitions/{role}"),
+            "principalId": principal,
+            "requestType": "AdminAssign",
+            "justification": DESCRIPTION,
+            "scheduleInfo": { "expiration": { "type": "AfterDuration", "duration": "" } }
+        } },
         "list_path": format!("{scope}{SUFFIX}"),
         "list_query": format!("api-version={API}&$filter=atScope()%20and%20assignedTo('{principal}')"),
         "body": { "properties": {
@@ -179,6 +195,15 @@ fn grant_part(principal: &str, role: &str, scope: &str) -> Value {
             "principalId": principal,
             "description": DESCRIPTION
         } }
+    })
+}
+
+/// The body of a request that ends by itself after one of the offered times.
+fn is_timed_body(planned: &Value, body: &Value) -> bool {
+    HOURS.iter().any(|hours| {
+        let mut wanted = planned.clone();
+        wanted["properties"]["scheduleInfo"]["expiration"]["duration"] = json!(format!("PT{hours}H"));
+        !planned.is_null() && wanted == *body
     })
 }
 
@@ -250,9 +275,23 @@ struct Known<'a> {
     steps: &'a Map<String, Value>,
 }
 
+/// Whether the time that a person chose for this role is over.
+fn is_over(step: &Value) -> bool {
+    step["state"] == "granted" && step["until_ms"].as_u64().is_some_and(|until| until <= super::now_ms())
+}
+
 impl Known<'_> {
+    /// The last step, unless the time of the role is over. Then only Azure can say whether the role is still there.
     fn step(&self, principal: &str, role: &str, scope: &str) -> Option<&str> {
-        self.steps.get(&part_key(principal, role, scope))?["state"].as_str()
+        self.steps.get(&part_key(principal, role, scope)).filter(|step| !is_over(step))?["state"].as_str()
+    }
+
+    /// Whether this is still the role whose time is over. One that the design needs can have been given again for
+    /// good later, for example by an update: that one is newer than the end of the time, and nobody takes it back.
+    fn time_is_over(&self, held: &ObservedRoleAssignment, role: &str, extra: bool) -> bool {
+        let Some(step) = self.steps.get(&part_key(&held.principal_id, role, &held.scope)).filter(|step| is_over(step)) else { return false };
+        let given = fdai_domain_core::anti_hallucination::parse_rfc3339_epoch_secs(&held.created_on);
+        extra || given.zip(step["until_ms"].as_i64()).is_some_and(|(given, until)| given * 1_000 <= until)
     }
 
     fn has(&self, principal: &str, role: &str, scope: &str) -> bool {
@@ -518,7 +557,14 @@ pub(super) fn plan(pending: &str, snapshot: &LiveRbacSnapshot, design: &Value, s
                 let planned = list(entry, "expected_roles")
                     .into_iter()
                     .find(|r| r["role_name"].as_str().is_some_and(|n| super::super::part8_deployment_identities::role_satisfies_expected(&assignment.role_name, n)));
-                if extra && entry["entry_id"] == "installed-agent" && role == "b24988ac-6180-42a0-ab88-20f7382dd24c" {
+                if known.time_is_over(assignment, &role, extra) {
+                    out.revokes.extend(revoke_row(&held, "over", false, pair((
+                        "정한 시간이 끝났지만 Azure에 아직 남아 있는 권한입니다.",
+                        "The chosen time is over, but the permission is still there in Azure."))));
+                } else if extra && step == Some("granted") {
+                    let (ko, en) = effect(ASKED, &assignment.role_name, entry["entry_id"].as_str().unwrap_or_default());
+                    out.revokes.extend(revoke_row(&held, "console", false, pair((&format!("질문이나 변경에 필요해 여기서 준 권한입니다. 회수하면: {ko}"), &format!("It was given here for a question or a change. Without it: {en}")))));
+                } else if extra && entry["entry_id"] == "installed-agent" && role == "b24988ac-6180-42a0-ab88-20f7382dd24c" {
                     // An update needs one of the two: Contributor, or the four narrow roles.
                     let narrow = agent_roles(principal, &assignment.scope, &known, core_of(entry));
                     let ready = narrow.as_ref().is_some_and(|roles| roles.iter().all(|(r, s)| role_id(r).is_some_and(|id| known.has(principal, id, s))));
@@ -581,8 +627,12 @@ pub(super) fn add_asked(out: &mut Access, snapshot: &LiveRbacSnapshot, design: &
         if one["for_change"] == true && !CHANGERS.contains(&component) {
             continue;
         }
-        let mut steps = steps.clone();
         let key = part_key(principal, id, scope);
+        // A role that was given for a time is not missing afterwards, until a question needs it again.
+        if steps.get(&key).is_some_and(|s| is_over(s) && s["until_ms"].as_u64() > one["at_ms"].as_u64()) {
+            continue;
+        }
+        let mut steps = steps.clone();
         let refused_later = |s: &Value| s["state"] == "granted" && s["at_ms"].as_u64().unwrap_or(0) + SETTLES_AFTER_MS < one["at_ms"].as_u64().unwrap_or(0);
         if steps.get(&key).is_some_and(refused_later) {
             steps.remove(&key);
@@ -644,6 +694,11 @@ pub(super) fn allowed(targets: &[Value], method: &str, path: &str, query: &str, 
             return Some(query.to_string());
         }
         t["parts"].as_array()?.iter().find_map(|part| {
+            let asks_for_a_time = |base: &str| path.strip_prefix(base).and_then(|rest| rest.strip_prefix('/')).is_some_and(is_uuid);
+            if part["timed_path"].as_str().is_some_and(asks_for_a_time) {
+                let ok = method == "PUT" && t["change"] == "grant" && is_timed_body(&part["timed_body"], body);
+                return ok.then(|| format!("api-version={TIMED_API}"));
+            }
             if part["path"] == path {
                 let ok = match method {
                     "GET" => true,
@@ -674,6 +729,20 @@ pub(super) fn described(targets: &[Value], before: &Value, keys: &[&str]) -> Opt
         .collect()
 }
 
+/// The rows with the time that the person chose. `reminds` means that Azure does not end the role by itself.
+pub(super) fn with_times(mut rows: Vec<Value>, times: &[(Option<u64>, bool)], at_ms: u64) -> Option<Vec<Value>> {
+    for (row, (hours, reminds)) in rows.iter_mut().zip(times) {
+        let Some(hours) = hours else { continue };
+        if row["change"] != "grant" || !HOURS.contains(hours) {
+            return None;
+        }
+        row["hours"] = json!(hours);
+        row["until_ms"] = json!(at_ms + hours * 3_600_000);
+        row["reminds"] = json!(reminds);
+    }
+    Some(rows)
+}
+
 /// The last step of each permission after this one.
 pub(super) fn steps_after(before: &Value, phase: &str, done: &[Value], at_ms: u64) -> Map<String, Value> {
     let mut steps = before["steps"].as_object().cloned().unwrap_or_default();
@@ -683,11 +752,12 @@ pub(super) fn steps_after(before: &Value, phase: &str, done: &[Value], at_ms: u6
     for row in done {
         let text = |key: &str| row[key].as_str().unwrap_or_default();
         for principal in row["principals"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-            steps.insert(
-                part_key(principal, text("role_id"), text("scope")),
-                json!({ "state": if text("change") == "grant" { "granted" } else { "revoked" }, "principal": principal, "name": row["name"],
-                    "component": row["component"], "role": row["role"], "scope": row["scope"], "at_ms": at_ms }),
-            );
+            let mut step = json!({ "state": if text("change") == "grant" { "granted" } else { "revoked" }, "principal": principal, "name": row["name"],
+                "component": row["component"], "role": row["role"], "scope": row["scope"], "at_ms": at_ms });
+            for key in ["until_ms", "reminds"].iter().filter(|key| !row[**key].is_null()) {
+                step[*key] = row[*key].clone();
+            }
+            steps.insert(part_key(principal, text("role_id"), text("scope")), step);
         }
     }
     while steps.len() > 1000 {
@@ -963,6 +1033,55 @@ mod tests {
             assert_eq!(allowed(&targets, method, path, query, body), None, "{method} {path}");
         }
         assert!(ROLES.iter().all(|(name, id)| is_uuid(id) && !name.contains("Administrator") && *name != "Contributor" && *name != "Owner"));
+    }
+
+    #[test]
+    fn a_role_for_a_time_ends_and_is_not_missing_until_a_question_needs_it_again() {
+        let role = "Log Analytics Reader";
+        let snapshot = LiveRbacSnapshot {
+            identities: vec![super::super::super::part8_deployment_identities::ObservedManagedIdentity { name: "id-core".into(), principal_id: AGENT.into(), ..Default::default() }],
+            ..Default::default()
+        };
+        let ask = |at: u64| json!({ "principal": AGENT, "role": role, "scope": SUB, "at_ms": at });
+        let offer = |asked: &[Value], steps: &Map<String, Value>| {
+            let mut out = Access::default();
+            add_asked(&mut out, &snapshot, &Value::Null, steps, asked);
+            out
+        };
+        let plan = offer(&[ask(1)], &Map::new());
+        let targets = plan.targets();
+        let part = &targets[0]["parts"][0];
+        let mut body = part["timed_body"].clone();
+        let path = format!("{}/00000000-0000-0000-0000-0000000000f1", part["timed_path"].as_str().unwrap());
+        for (duration, method, passes) in [("PT8H", "PUT", true), ("PT168H", "PUT", true), ("PT9H", "PUT", false), ("", "PUT", false), ("PT8H", "DELETE", false)] {
+            body["properties"]["scheduleInfo"]["expiration"]["duration"] = json!(duration);
+            assert_eq!(allowed(&targets, method, &path, "", &body).as_deref(), passes.then_some("api-version=2020-10-01"), "{method} {duration}");
+        }
+        body["properties"]["scheduleInfo"]["expiration"] = json!({ "type": "NoExpiration" });
+        assert_eq!(allowed(&targets, "PUT", &path, "", &body), None);
+
+        let done = described(&targets, &Value::Null, &[targets[0]["key"].as_str().unwrap()]).unwrap();
+        assert!(with_times(done.clone(), &[(Some(9), false)], 1_000).is_none());
+        let now = super::super::now_ms();
+        let started = now - 8 * 3_600_000 - 1_000;
+        let after = |at: u64, reminds: bool| steps_after(&Value::Null, "applied", &with_times(done.clone(), &[(Some(8), reminds)], at).unwrap(), at);
+        assert!(offer(&[ask(now)], &after(now, false)).grants.is_empty(), "it is there now");
+        assert!(offer(&[ask(started)], &after(started, false)).grants.is_empty(), "it ended as planned");
+        assert_eq!(offer(&[ask(now)], &after(started, false)).grants.len(), 1);
+
+        // Without the function of Azure that ends it, the role is still there and is offered to be taken back.
+        let held = LiveRbacSnapshot { role_assignments: vec![assigned(AGENT, role, role_id(role).unwrap(), SUB, 1)], ..Default::default() };
+        let design = json!({ "identities": [{ "entry_id": "installed-core", "observed_instances": [{ "principal_id": AGENT, "name": "id-core" }], "unexpected_roles": [{ "role_name": role, "scope": SUB }] }] });
+        let reasons = |steps: &Map<String, Value>| super::plan("", &held, &design, steps).revokes.iter().map(|r| r["reason"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!((reasons(&after(started, true)), reasons(&after(now, true)), reasons(&Map::new())), (vec!["over".into()], vec!["console".into()], vec!["extra".into()]));
+
+        // A role of the design that came back for good after the end of its time stays.
+        let needed = json!({ "identities": [{ "entry_id": "installed-core", "observed_instances": [{ "principal_id": AGENT, "name": "id-core" }], "expected_roles": [{ "role_name": role }] }] });
+        let given = |at: &str| {
+            let held = LiveRbacSnapshot { role_assignments: vec![ObservedRoleAssignment { created_on: at.into(), ..assigned(AGENT, role, role_id(role).unwrap(), SUB, 1) }], ..Default::default() };
+            super::plan("", &held, &needed, &after(started, true)).revokes.iter().map(|r| r["reason"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!((given("2099-01-01T00:00:00.1234567Z"), given(""), given("2026-01-01T00:00:00Z")), (vec![], vec![], vec![String::from("over")]));
     }
 
     #[test]

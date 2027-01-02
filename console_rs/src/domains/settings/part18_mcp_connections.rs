@@ -8,6 +8,11 @@
 //! the fingerprint of the texts that the Owner saw. When the server changes them, the tool stops counting
 //! until an Owner picks it again.
 
+#[path = "part18b_mcp_watch.rs"]
+mod watch;
+pub(crate) use watch::outside_tool_rows;
+pub use watch::spawn_outside_tool_watch;
+
 use super::part11_environment_settings::save_environment_setting;
 use super::settings_json_response;
 use crate::domains::governance::{normal_work_routes::RECORDED_OWNER, validate_same_origin_mutation};
@@ -35,6 +40,8 @@ const SEEN_PREFIX: &str = "settings:mcp-connection-seen:v1:";
 const SLOTS: u8 = 5;
 const MAX_NAME_CHARS: usize = 40;
 const HISTORY: usize = 20;
+/// How many checks in a row have to fail before an Owner is told.
+const FAILURES_TO_TELL: u32 = 3;
 /// `on` also accepts `http://127.0.0.1`, for a test server on a developer's computer.
 const LOCAL_SERVER_ENV: &str = "FDAI_MCP_LOCAL_TEST_SERVER";
 
@@ -77,6 +84,23 @@ struct Seen {
     problem: Option<Problem>,
     /// The last good answer. A failed test keeps it.
     listing: Option<Listing>,
+    /// Failed checks in a row.
+    #[serde(skip_serializing_if = "is_zero")]
+    failures: u32,
+    /// What is wrong with a connection that is on, and since when. See [`trouble`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trouble: Option<Trouble>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Trouble {
+    what: String,
+    since_ms: u64,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 type Code = &'static str;
@@ -233,6 +257,23 @@ fn view(slot: u8, connection: &Connection, seen: Option<&Seen>, has_token: bool)
             "skipped": listing.map_or(0, |l| l.skipped),
         })),
     })
+}
+
+/// What keeps the chat from using a connection that is on: `no_connection`, or `tools` with the picked tools
+/// that the server changed or dropped. One failed check says nothing, because a server may restart.
+fn trouble(connection: &Connection, seen: &Seen) -> Option<String> {
+    if !connection.on || connection.removed || seen.address != connection.address {
+        return None;
+    }
+    if seen.problem.is_some() {
+        return (seen.failures >= FAILURES_TO_TELL).then(|| "no_connection".into());
+    }
+    let lost: Vec<&str> = lost_tools(connection, seen.listing.as_ref()?);
+    (!lost.is_empty()).then(|| format!("tools {}", lost.join(" ")))
+}
+
+fn lost_tools<'a>(connection: &'a Connection, listing: &Listing) -> Vec<&'a str> {
+    connection.tools.iter().filter(|p| picked_state(p, listing) != "ready").map(|p| p.name.as_str()).collect()
 }
 
 /* ---------- Storage ---------- */
@@ -404,18 +445,24 @@ async fn test(state: &AppState, headers: &HeaderMap, slot: u8) -> Result<Value, 
     let _turn = ONE_CHANGE.lock().await;
     // The address may have changed while the server was asked.
     let now = existing(state, slot).await?;
-    let before = seen(state, slot).await?.filter(|s| s.address == tested.address);
-    let next = seen_after(&tested.address, before, outcome, now_ms());
+    let before = seen(state, slot).await?;
+    let next = seen_after(&tested.address, before, outcome, now_ms(), &now);
     write(state, SEEN_PREFIX, slot, &next, &actor.id, "tested").await?;
     Ok(shown(slot, &now, Some(&next)))
 }
 
-fn seen_after(address: &str, before: Option<Seen>, outcome: Result<Listing, Problem>, at_ms: u64) -> Seen {
-    let (problem, listing) = match outcome {
-        Ok(listing) => (None, Some(listing)),
-        Err(problem) => (Some(problem), before.and_then(|b| b.listing)),
+fn seen_after(address: &str, before: Option<Seen>, outcome: Result<Listing, Problem>, at_ms: u64, connection: &Connection) -> Seen {
+    let before = before.filter(|b| b.address == address).unwrap_or_default();
+    let (problem, listing, failures) = match outcome {
+        Ok(listing) => (None, Some(listing), 0),
+        Err(problem) => (Some(problem), before.listing, before.failures.saturating_add(1)),
     };
-    Seen { address: address.to_string(), at_ms, problem, listing }
+    let mut seen = Seen { address: address.to_string(), at_ms, problem, listing, failures, trouble: None };
+    seen.trouble = trouble(connection, &seen).map(|what| {
+        let since_ms = before.trouble.filter(|t| t.what == what).map_or(at_ms, |t| t.since_ms);
+        Trouble { what, since_ms }
+    });
+    seen
 }
 
 #[derive(Deserialize)]
@@ -545,12 +592,12 @@ fn server_for_chat(key: &str, value: &str, allow_local: bool) -> Option<Connecte
 pub(crate) async fn keep_listing_for_chat(state: &AppState, server: &ConnectedServer, listing: &Listing) {
     let _turn = ONE_CHANGE.lock().await;
     let address = server.endpoint.address();
-    let still_there = matches!(connection(state, server.slot).await, Ok(Some(c)) if c.address == address);
+    let Some(now) = connection(state, server.slot).await.ok().flatten().filter(|c| c.address == address) else { return };
     let Ok(before) = seen(state, server.slot).await else { return };
     // What a tool takes is not stored, so the two are compared as they are stored.
-    let same = before.is_some_and(|b| b.address == address && b.problem.is_none() && b.listing.is_some_and(|l| json!(l) == json!(listing)));
-    if still_there && !same {
-        let next = seen_after(&address, None, Ok(listing.clone()), now_ms());
+    let same = before.as_ref().is_some_and(|b| b.address == address && b.problem.is_none() && b.listing.as_ref().is_some_and(|l| json!(l) == json!(listing)));
+    if !same {
+        let next = seen_after(&address, before, Ok(listing.clone()), now_ms(), &now);
         let _ = write(state, SEEN_PREFIX, server.slot, &next, "chat", "tested").await;
     }
 }
@@ -608,7 +655,7 @@ mod tests {
             assert_eq!((shown["tools"].as_array().unwrap().len(), &shown["tools"][0]["picked"]), (1, &json!(state)));
         }
         // A failed test keeps the last list, so nothing is lost while the server is away.
-        let failed = seen_after(&c.address, Some(seen), Err(Problem::new("no_answer")), 5);
+        let failed = seen_after(&c.address, Some(seen), Err(Problem::new("no_answer")), 5, &c);
         assert_eq!((ready_tools(&c, Some(&failed)), failed.problem.unwrap().code.as_str()), (1, "no_answer"));
     }
 

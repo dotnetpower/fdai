@@ -30,12 +30,23 @@
 .sq-fields > .rc-field:nth-child(2) { flex: 1 1 220px; }
 .sq-fields .cs-input { width: 100%; }
 .sq-hint { margin: 0; color: var(--cs-text-muted); font-size: var(--fp-text-meta); }
+.pr-fields > .rc-field { flex: 1 1 320px; }
+.pr-fields .cs-input { width: 100%; }
+.pr-box { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fp-text-body); cursor: pointer; }
+.pr-box input { width: 16px; height: 16px; margin: 0; accent-color: var(--cs-accent); }
+.pr-begins { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
+.pr-boxes { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.rc-history.pr-past li { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.pr-past-body { display: grid; gap: 8px; padding-top: 10px; }
+.pr-past-what { display: grid; gap: 2px; }
+.pr-past-what strong { font-weight: 500; }
+.rc-history .pr-past-what small { white-space: normal; }
 .us-content { display: grid; gap: 16px; }
 .rc-list { display: grid; gap: 16px; }
 .rc-card { display: grid; gap: 12px; padding: 16px; }
 .rc-card.is-draft { border-color: var(--cs-accent); }
 /* The title takes the focus when the page opens, so that a screen reader names the page. It is no control. */
-:is(#cdChecksTitle, #cdQueriesTitle, #cdUsageTitle):focus { outline: none; }
+:is(#cdChecksTitle, #cdProceduresTitle, #cdQueriesTitle, #cdUsageTitle):focus { outline: none; }
 .rc-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .rc-name { flex: 1 1 200px; min-width: 0; font-weight: 600; }
 .rc-actions { display: flex; align-items: center; gap: 6px; }
@@ -65,6 +76,7 @@
 .rc-history ul { display: grid; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; max-height: 320px; overflow: auto; }
 @media (max-width: 820px) {
   .rc-open { height: 44px; }
+  .pr-box { min-height: 44px; }
   .rc-actions { flex: 1 1 100%; }
   .rc-actions > * { flex: 1 1 auto; justify-content: center; }
   .rc-view .cs-btn, .rc-view .cs-input, .rc-view .cs-select { min-height: 44px; }

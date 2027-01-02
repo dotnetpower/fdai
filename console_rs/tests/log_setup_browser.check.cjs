@@ -251,6 +251,36 @@ const SCENARIOS = {
     }
     assert.deepEqual(writes, []);
   },
+  async "a role can be given for some hours, and without that function of Azure the owners are reminded"(browser) {
+    const scope = "/subscriptions/s", base = `${scope}/roleAssignments`, timed = `${scope}/requests`;
+    const part = { principal: "p", path: `${base}/one`, list_path: base, list_query: "q", body: { normal: true }, timed_path: timed, timed_query: "v", timed_body: { properties: { scheduleInfo: { expiration: { type: "AfterDuration", duration: "" } } } } };
+    const target = { path: "a1", key: "a1", change: "grant", reason: "asked", name: "id-core", role: "Reader", role_id: "role", scope, place: { ko: "구독 s", en: "Subscription s" }, effect: { ko: "읽지 못합니다.", en: "Not read." }, parts: [part], command: "az role" };
+    const setup = plan({ item: "access", workspaces: [], groups: [], targets: [target], poll_ms: 1 });
+    for (const [lang, licensed] of [["ko", true], ["en", false]]) {
+      const writes = [];
+      let given = false;
+      const run = (method, url, body) => {
+        if (method !== "PUT") return { status: 200, body: { value: given ? [{ properties: { roleDefinitionId: "/x/role" } }] : [] } };
+        writes.push([url.slice(0, timed.length) === timed ? "timed" : url, body]);
+        if (url.startsWith(timed) && !licensed) return { status: 400, body: { error: { code: "AadPremiumLicenseRequired" } } };
+        given = true;
+        return { status: 201, body: {} };
+      };
+      const on = await openWindow(browser, { cloud: { run }, setup, query: `?item=access&lang=${lang}&scope=&plan=a1` });
+      const sent = on.page.waitForRequest((request) => request.url().endsWith("/record") && request.postDataJSON().phase === "applied");
+      await on.page.click('[data-act="check"]');
+      await on.page.selectOption("[data-hours]", "8");
+      if (process.argv[2]) await on.page.screenshot({ path: `${process.argv[2]}/timed-${lang}.png`, fullPage: true });
+      await on.go();
+      const [detail] = (await sent).postDataJSON().details;
+      assert.deepEqual([detail.access, detail.hours, detail.reminds], ["a1", 8, !licensed]);
+      assert.equal(writes[0][0], "timed");
+      assert.equal(writes[0][1].properties.scheduleInfo.expiration.duration, "PT8H");
+      assert.deepEqual(writes.slice(1), licensed ? [] : [[`${base}/one`, { normal: true }]]);
+      assert.match(await on.text(), licensed ? /8시간 뒤에 Azure가 이 권한을 없앱니다/ : /Owners are told to take it back/);
+      if (lang === "en") assert.doesNotMatch(await on.text(), /[가-힣]/);
+    }
+  },
   async "every missing permission shows the own role, and only what that role allows can be picked"(browser) {
     const row = (key, scope) => ({ path: key, key, change: "grant", reason: "pending", component: "core", name: "id-core", role: "Reader", role_id: key, scope, place: { ko: `구독 ${key}`, en: `Subscription ${key}` }, effect: { ko: "비용이 보이지 않습니다.", en: "The cost is not shown." },
       own_rights: `${scope}/own`, own_eligible: `${scope}/later`, own_eligible_query: "q", parts: [{ principal: "p", path: `${scope}/a/${key}`, list_path: `${scope}/a`, list_query: "l", body: {} }], command: `az role grant ${key}` });

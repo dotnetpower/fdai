@@ -24,7 +24,7 @@ fn first_table(query: &str) -> Option<&str> {
 }
 
 /// The rows with the names of their columns. A line of a log can hold a secret of the application.
-fn rows_of(answer: &Value) -> Vec<Value> {
+pub(super) fn rows_of(answer: &Value) -> Vec<Value> {
     let table = &answer["tables"][0];
     let names: Vec<&str> = table["columns"].as_array().into_iter().flatten().map(|c| c["name"].as_str().unwrap_or("")).collect();
     let safe = |cell: &Value| match cell {
@@ -54,7 +54,7 @@ fn is_type(id: &str, kind: &str) -> bool {
 
 impl Reader<'_> {
     /// Where the logs of the target are: the target itself, or the workspace of a container app.
-    async fn log_place(&self, target: &str) -> Result<String, String> {
+    pub(super) async fn log_place(&self, target: &str) -> Result<String, String> {
         let ids = self.real_ids(&[target]).await;
         let holds_logs = |id: &&String| is_type(id, "microsoft.operationalinsights/workspaces") || is_type(id, "microsoft.insights/components");
         let places: Vec<&String> = ids.iter().filter(holds_logs).collect();

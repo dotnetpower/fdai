@@ -308,6 +308,18 @@ pub const FEATURES: &[FirewallFeature] = &[
         ..BASE
     },
     FirewallFeature {
+        id: "managed-prometheus",
+        group: "azure",
+        name: ("AKS Prometheus 메트릭", "Prometheus metrics of AKS"),
+        purpose: ("채팅에서 Azure Monitor 작업 영역의 Prometheus 메트릭 조회", "Read Prometheus metrics of an Azure Monitor workspace in the chat"),
+        hosts: &["*.prometheus.monitor.azure.com"],
+        alternative: (
+            "막혀 있으면 이 메트릭만 읽지 못합니다. Azure Monitor 작업 영역의 Private Endpoint를 FDAI VNet에서 쓸 수 있으면 열지 않아도 됩니다.",
+            "While it is closed, only these metrics are missing. Not needed when the FDAI VNet can use a private endpoint of the Azure Monitor workspace.",
+        ),
+        ..BASE
+    },
+    FirewallFeature {
         id: "image-registries",
         group: "azure",
         name: ("다른 이미지 저장소 검사", "Other image registries"),
@@ -407,6 +419,7 @@ pub const NOT_CALLED: &[(&str, &str)] = &[
     ("*.cloud.microsoft", "Teams pages that may show the Console tab"),
     ("*.teams.microsoft.com", "Teams pages that may show the Console tab"),
     ("developer.microsoft.com", "schema name in the Teams app package"),
+    ("prometheus.monitor.azure.com", "name of the metrics service in a token request, never called itself"),
     ("management.core.windows.net", "older name of Azure in a token, only compared"),
     ("msrc.microsoft.com", "link for the reader"),
     ("nvd.nist.gov", "link for the reader"),

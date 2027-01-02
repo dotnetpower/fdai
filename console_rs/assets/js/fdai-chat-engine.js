@@ -2,6 +2,7 @@
 /* @include: js/chat-engine/01-core-and-markdown.js */
 /* @include: js/chat-engine/01b-smooth-stream.js */
 /* @include: js/chat-engine/01c-flowchart.js */
+/* @include: js/chat-engine/01d-command-check.js */
 /* @include: js/chat-engine/02-trajectory-and-telemetry.js */
 /* @include: js/chat-engine/03-support-and-insights.js */
 /* @include: js/chat-engine/03b-support-case-opening.js */

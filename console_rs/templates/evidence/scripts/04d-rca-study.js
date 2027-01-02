@@ -123,12 +123,15 @@
         var more = mk("details", { className: "cs-disclosure" }, [mk("summary", null, [mk("span", { text: evTx("조사 내용 전체", "The whole study") })]), mk("div", { className: "disc-body" })]);
         more.addEventListener("toggle", function () { var body = more.lastChild; if (more.open && !body.firstChild) rcaStudyAnswer(body, c.corr); });
         nodes.push(more);
+        var lesson = s.lesson && window.fdaiLesson ? window.fdaiLesson(s.lesson) : null;
+        if (lesson) nodes.push(mk("div", { className: "rca-lesson" }, [mk("strong", { text: evTx("메모로 남길까요?", "Keep this as a note?") }), lesson]));
         button = start(evTx("다시 조사", "Study again"), "quiet");
       } else {
         said.textContent = s ? evTx.apply(null, RCA_STUDY_WHY[s.reason] || ["조사를 마치지 못했습니다.", "The study did not finish."]) : c.target ? evTx("아직 조사하지 않았습니다.", "Not studied yet.") : evTx("기록에 리소스 이름이 없어 조사할 수 없습니다.", "The record names no resource, so it cannot be studied.");
         button = c.target ? start(s ? evTx("다시 조사", "Study again") : evTx("원인 조사", "Look for the cause"), "normal") : null;
       }
       var when = s && s.ended_ms ? (s.by_person ? evTx("요청으로 조사", "Asked for") : evTx("자동 조사", "By itself")) + " · " + evShortTime(new Date(s.ended_ms).toISOString()) : "";
+      if (s && (s.procedures || []).length) when += " · " + evTx("팀 절차 ", "Team procedure ") + s.procedures.join(", ");
       box.replaceChildren(mk("div", { className: "rca-sec-head" }, [mk("h4", { text: evTx("AI가 조사한 원인", "Cause found by the AI") }), mk("span", { className: "fp-count", text: when }), button].filter(Boolean)), said, ...nodes, rcaStudyFoot());
     }
 

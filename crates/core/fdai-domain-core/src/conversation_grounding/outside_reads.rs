@@ -248,7 +248,7 @@ pub fn build_outside_prompts(question: &str, history: &str, records: &str, resul
         listed.push_str(&line);
         listed.push('\n');
     }
-    let listed: String = listed.replace('<', "(").replace('>', ")");
+    let listed = super::azure_reads::without_tags(&listed);
     let user = step_prompt(question, history, records, results, now, &[]).replacen("observed subscriptions:\n\n", "", 1);
     let language = if question.chars().any(|c| ('\u{ac00}'..='\u{d7a3}').contains(&c)) { "Korean" } else { "English" };
     (String::from(CHOOSER), format!("<tools>\n{listed}</tools>\n{user}\ncalls left: {}\nwrite title and why in {language}", calls_left.min(MAX_CALLS)))

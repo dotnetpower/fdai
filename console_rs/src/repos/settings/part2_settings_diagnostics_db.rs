@@ -277,6 +277,8 @@ pub async fn fetch_settings_memory(
     else {
         return None;
     };
+    let mut notes = notes;
+    super::add_target_state(db, &mut notes.items).await;
     let available_scopes = build_available_scopes(scopes_res.ok().as_ref());
 
     let search_lower = search_q.to_ascii_lowercase();

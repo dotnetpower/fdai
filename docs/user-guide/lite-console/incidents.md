@@ -52,6 +52,8 @@ cause**. This is not the same as a cause that the records prove, so check it bef
 - A study only reads. It changes no resource.
 - Up to 10 studies a day begin by themselves, and one in 6 hours for the same resource, because each one uses an
   AI model. The switch below the result turns them off.
+- A [team procedure](ai-chat.md#write-down-how-your-team-works) that fits sets the order of the study, and can
+  start one for medium and low incidents as well.
 - For an older incident, or one above the limit, select **Look for the cause**.
 
 **Average recovery time** at the top compares the incidents of the last 30 days that FDAI helped with and the

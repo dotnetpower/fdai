@@ -64,6 +64,7 @@
                   <button type="button" class="cd-rail-overlay-close cd-left-close-mobile" id="cdCloseLeftOverlayBtn" data-action-surface="none" aria-label="대화 목록 닫기" data-ut-title="대화 목록 닫기" data-ut-body="대화 목록을 닫고 대화로 돌아갑니다.">×</button>
                 </div>
                 <button type="button" class="rc-open" id="cdChecksBtn" data-action-surface="none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8.5" r="5.5"/><path d="M8 5.5v3l2 1.5M3 2.5 1.5 4M13 2.5 14.5 4"/></svg><span>정기 점검</span><small></small></button>
+                <button type="button" class="rc-open" id="cdProceduresBtn" data-action-surface="none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 4h7M6.5 8h7M6.5 12h7M2.5 4l.8.8L4.8 3M2.5 8l.8.8L4.8 7M2.5 12l.8.8 1.5-1.8"/></svg><span>팀 절차</span><small></small></button>
                 <button type="button" class="rc-open" id="cdQueriesBtn" data-action-surface="none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.5h8v11l-4-2.5-4 2.5z"/></svg><span>저장한 쿼리</span><small></small></button>
                 <button type="button" class="rc-open" id="cdUsageBtn" data-action-surface="none"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V3.5M11.5 11V6"/></svg><span>사용량과 점수</span><small></small></button>
                 <div class="cd-rail-controls">
@@ -106,6 +107,20 @@
                     <div class="rc-starters" id="cdChecksStarters" role="group" aria-label="새 점검"></div>
                     <p class="rc-note" id="cdChecksNote" role="status" hidden></p>
                     <div class="rc-list" id="cdChecksList"></div>
+                  </div>
+                </section>
+                <section class="rc-view" id="cdProcedures" data-parts aria-labelledby="cdProceduresTitle" hidden>
+                  <div class="rc-body">
+                    <header class="rc-title">
+                      <h1 id="cdProceduresTitle" tabindex="-1">팀 절차</h1>
+                      <span class="rc-actions">
+                        <button type="button" class="cs-btn" id="cdProceduresBack" data-action-surface="none">대화로 돌아가기</button>
+                      </span>
+                    </header>
+                    <p class="rc-lead">팀이 장애를 다루는 순서를 적어 두면 FDAI가 맞는 질문과 인시던트에서 그대로 따릅니다. 바꾸는 작업은 지금처럼 승인을 받습니다.</p>
+                    <div class="rc-starters" id="cdProceduresStarters" role="group" aria-label="새 절차"></div>
+                    <p class="rc-note" id="cdProceduresNote" role="status" hidden></p>
+                    <div class="rc-list" id="cdProceduresList"></div>
                   </div>
                 </section>
                 <section class="rc-view" id="cdQueries" data-parts aria-labelledby="cdQueriesTitle" hidden>
@@ -533,6 +548,7 @@
 /* @include: chat/scripts/04-regular-checks.js */
 /* @include: chat/scripts/05-saved-queries.js */
 /* @include: chat/scripts/06-usage.js */
+/* @include: chat/scripts/07-procedures.js */
   </script>
 </body>
 </html>

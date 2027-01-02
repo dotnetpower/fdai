@@ -62,6 +62,13 @@ async fn new_serious_incidents_are_studied_once_within_the_limit() {
     worst.end(Err("chat_did_not_answer"), now);
     save(&db, &worst, "t").await.expect("saved");
     let tried_again = due(&db, now).await.expect("due");
+    let plan = Procedure {
+        id: "c".repeat(32), name: String::from("p"), words: vec![String::from("DOWN")], on: true, incidents: true, severities: vec![String::from("medium")], ..Procedure::default()
+    };
+    procedures::save(&db, &plan, "t").await.expect("saved");
+    let planned = due(&db, now).await.expect("due");
+    procedures::save(&db, &Procedure { on: false, ..plan }, "t").await.expect("saved");
+    let without = due(&db, now).await.expect("due");
     save_settings(&db, &Settings { per_day: 1, ..Settings::default() }, "t").await.expect("saved");
     let full = due(&db, now).await.expect("due");
     save_settings(&db, &Settings { on: false, ..Settings::default() }, "t").await.expect("saved");
@@ -69,7 +76,7 @@ async fn new_serious_incidents_are_studied_once_within_the_limit() {
     save(&db, &asked, "t").await.expect("saved");
     let off = due(&db, now).await.expect("due");
     worst.start(now + 1);
-    worst.end(Ok((String::from("because"), vec![json!({ "cause": "a" })])), now + 2);
+    worst.end(Ok((String::from("because"), vec![json!({ "cause": "a" })], Value::Null)), now + 2);
     save(&db, &worst, "t").await.expect("saved");
     let read_again = read(&db, "worst", now).await.expect("read").expect("study");
     drop(db);
@@ -79,6 +86,8 @@ async fn new_serious_incidents_are_studied_once_within_the_limit() {
     assert_eq!((first[0].resource.as_str(), first[0].number.as_str()), ("vm-2", "INC-worst"));
     assert_eq!(names(&second), ["new"]);
     assert_eq!(names(&tried_again), ["worst", "new"], "a failed study is tried once more");
+    assert_eq!(names(&planned), ["worst", "new", "small"], "a smaller incident that a team procedure is about");
+    assert_eq!(names(&without), ["worst", "new"]);
     assert!(full.is_empty(), "the limit of the day holds");
     assert_eq!(names(&off), ["old"], "a person may always ask");
     assert_eq!((read_again.status.as_str(), read_again.answer.as_str(), read_again.causes.len()), ("succeeded", "because", 1));

@@ -16,6 +16,7 @@ use crate::repos::overview::{
     resource_icon_of, sanitize_resource_tags, state_reads::StateReads,
 };
 use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -552,6 +553,30 @@ pub async fn search_fast(
 pub async fn by_ids(db: &DbHandle, ids: &[&str]) -> Vec<Value> {
     let Some((snap, _)) = get_or_refresh_index(db).await else { return Vec::new() };
     ids.iter().filter_map(|id| snap.entries.iter().find(|e| e.id.eq_ignore_ascii_case(id))).map(entry_to_autocomplete_json).collect()
+}
+
+/// The resource groups that hold a resource of each name, in small letters, and a key `group:<name>` for each
+/// resource group that exists. `None` when the list was not read or is not complete.
+pub(crate) async fn groups_of_names(db: &DbHandle, names: &BTreeSet<String>, groups: &BTreeSet<String>) -> Option<HashMap<String, BTreeSet<String>>> {
+    let (snap, _) = get_or_refresh_index(db).await?;
+    if snap.truncated || snap.entries.is_empty() {
+        return None;
+    }
+    let mut found: HashMap<String, BTreeSet<String>> = HashMap::new();
+    for entry in snap.entries.iter().filter(|e| e.is_azure_resource) {
+        if names.contains(&entry.name_low) {
+            let held = found.entry(entry.name_low.clone()).or_default();
+            if !entry.rg_low.is_empty() {
+                held.insert(entry.rg_low.clone());
+            }
+        }
+        for group in [&entry.rg_low, &entry.name_low] {
+            if groups.contains(group) {
+                found.entry(format!("group:{group}")).or_default();
+            }
+        }
+    }
+    Some(found)
 }
 
 /// Export a compact, gzip-friendly client prefetch index for 0ms browser autocomplete.

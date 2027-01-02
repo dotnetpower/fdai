@@ -32,6 +32,15 @@
     return { text: t(`${num(n)}일 남음`, n === 1 ? "1 day left" : `${num(n)} days left`), tone: n <= 7 ? "sre" : "live" };
   }
 
+  /** What became of the target since the note was written: gone, or changed later. */
+  const gone = (it) => it.target_state?.missing === true;
+  function targetState(it) {
+    const s = it.target_state;
+    if (!s) return "";
+    if (s.missing) return s.gone_at ? t(`대상이 ${P.when(s.gone_at)}에 삭제됨`, `What it is about was deleted ${P.when(s.gone_at)}`) : t("이 이름의 대상이 지금 목록에 없음", "Nothing of this name is in the inventory now");
+    return t(`남긴 뒤 설정 변경 ${num(s.changes)}건, 마지막 ${P.when(s.changed_at)}`, `Changed ${num(s.changes)} times since it was written, last ${P.when(s.changed_at)}`);
+  }
+
   /* ---------- Words of the retention rules: [Korean, English] ---------- */
   const RECORDS = {
     change_hint: ["바뀐 것 같다는 신호", "Signs of a change"],
@@ -94,7 +103,7 @@
     const id = text(it.memory_id);
     const state = left(it);
     const row = el("div", "settings-row sl-selectable sl-note",
-      el("div", "", el("strong", "", text(it.body) || t("내용 없음", "No text")), el("div", "wb-item-sub", about(it))));
+      el("div", "", el("strong", "", text(it.body) || t("내용 없음", "No text")), el("div", "wb-item-sub", [about(it), gone(it) ? targetState(it) : ""].filter(Boolean).join(" · "))));
     row.tabIndex = 0;
     row.setAttribute("data-mem-row", "");
     row.setAttribute("data-mem-id", id);
@@ -105,7 +114,7 @@
       button(t("취소", "Cancel"), "", ["data-mem-del-no", ""], ["data-action-surface", "none"]));
     confirm.setAttribute("data-mem-del-confirm", "");
     confirm.hidden = true;
-    row.append(el("div", "toolbar-inline", P.parts().badge(state.text, state.tone),
+    row.append(el("div", "toolbar-inline", gone(it) ? P.parts().badge(t("확인 필요", "Check"), "sre") : null, P.parts().badge(state.text, state.tone),
       days(it) == null ? null : button(t("14일 연장", "Add 14 days"), "", ["data-mem-extend", ""], ["data-action-risk", "write"]),
       button(t("삭제", "Delete"), "", ["data-mem-del-ask", ""], ["data-action-surface", "none"]), confirm));
     return row;
@@ -270,10 +279,10 @@
       badge: state,
       meta: about(it),
       summary: text(it.body),
-      facts: [[t("대상", "About"), target(it)], [t("대상 종류", "Kind"), kindName(it.scope)], [t("남은 기한", "Time left"), state.text], [t("남긴 때", "Written"), P.when(it.created_at)]],
+      facts: [[t("대상", "About"), target(it)], [t("대상 종류", "Kind"), kindName(it.scope)], [t("남은 기한", "Time left"), state.text], [t("남긴 때", "Written"), P.when(it.created_at)], it.target_state ? [t("대상의 지금", "Its target now"), targetState(it)] : null].filter(Boolean),
       next: {
-        text: days(it) == null ? t("필요 없어지면 목록에서 삭제하세요.", "Delete it in the list when it is no longer needed.") : days(it) <= 7 ? t("계속 필요하면 목록에서 14일 연장하고, 아니면 삭제하세요.", "Add 14 days in the list if you still need it. Otherwise delete it.") : t("할 일은 없습니다.", "Nothing needs to be done."),
-        links: text(it.scope) === "subscription" ? [] : [link(text(it.scope_ref))],
+        text: gone(it) ? t("대상이 없으면 이 메모를 삭제하고, 이름이 바뀌었으면 새 이름으로 다시 남기세요.", "Delete this note if its target is gone. If the name changed, write it again with the new name.") : days(it) == null ? t("필요 없어지면 목록에서 삭제하세요.", "Delete it in the list when it is no longer needed.") : days(it) <= 7 ? t("계속 필요하면 목록에서 14일 연장하고, 아니면 삭제하세요.", "Add 14 days in the list if you still need it. Otherwise delete it.") : t("할 일은 없습니다.", "Nothing needs to be done."),
+        links: text(it.scope) === "subscription" || gone(it) ? [] : [link(text(it.scope_ref))],
       },
       refs: [[t("메모 ID", "Note ID"), it.memory_id], [t("대상 원본 값", "Stored target"), it.scope_ref]],
     };

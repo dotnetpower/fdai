@@ -297,7 +297,10 @@ async fn investigate(
     };
     // What the database already said saves reads.
     let (saved, _) = saved_queries::of_question(state, question).await;
-    let records = [saved, clean_line(&planned.scope.rules)].into_iter().chain(planned.results.iter().map(|r| r.evidence(RECORD_CHARS))).collect::<Vec<_>>().join("\n");
+    // The steps of the team stand first, where no long list cuts them off.
+    let (steps, stored): (Vec<&LookupResult>, Vec<&LookupResult>) = planned.results.iter().partition(|r| r.source == procedures::SOURCE);
+    let ordered = [steps, stored].concat();
+    let records = [saved, clean_line(&planned.scope.rules)].into_iter().chain(ordered.into_iter().map(|r| r.evidence(RECORD_CHARS))).collect::<Vec<_>>().join("\n");
     let mut results: Vec<String> = Vec::new();
     let mut refusals: Vec<String> = Vec::new();
     let mut never_corrected = false;
@@ -424,6 +427,7 @@ async fn investigate(
                 }
                 planned.points = points;
                 planned.causes = sound_causes(req, planned, &last["causes"]);
+                planned.lesson = sound_lesson(req, planned, &last["lesson"]);
             }
         }
     }
@@ -461,6 +465,13 @@ fn sound_causes(req: &ParsedStreamRequest, planned: &PlannedEvidence, causes: &V
         let words = [text(one, "cause"), text(one, "because")].map(|line| sound_words(req, planned, &[line.to_string()]).concat());
         words.iter().all(|line| !line.is_empty()).then(|| json!({"cause": words[0], "verdict": one["verdict"], "because": words[1]}))
     }).collect()
+}
+
+/// What the look taught about the environment, as a note to offer. One with a name or value that no result
+/// holds is left out.
+fn sound_lesson(req: &ParsedStreamRequest, planned: &PlannedEvidence, lesson: &Value) -> Value {
+    let words = sound_words(req, planned, &[text(lesson, "text").to_string()]).concat();
+    if words.is_empty() { Value::Null } else { json!({"text": words, "target": lesson["target"]}) }
 }
 
 fn points_of(next: &Value, planned: &PlannedEvidence) -> Vec<String> {
@@ -517,6 +528,9 @@ pub(super) fn gaps_text(planned: &PlannedEvidence) -> String {
     }
     if !planned.causes.is_empty() {
         out.push_str("[BELOW THE ANSWER] The person sees a table of the causes that were weighed, each with its verdict and reason. Name the most likely one and what follows from it. Do not repeat the table or list again what is ruled out.\n");
+    }
+    if !planned.lesson.is_null() {
+        out.push_str("[BELOW THE ANSWER] FDAI offers there to keep what this look taught as a note. Do not offer to remember anything.\n");
     }
     if !planned.gaps.is_empty() {
         out.push_str(&format!("[NOT CHECKED OR ONLY IN PART]\n- {}\n", planned.gaps.join("\n- ")));

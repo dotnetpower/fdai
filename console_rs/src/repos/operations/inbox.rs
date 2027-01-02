@@ -340,6 +340,45 @@ pub(crate) fn after_change_rows(compared: &[Compared]) -> Vec<Row> {
         .collect()
 }
 
+/// Something about a permission of FDAI: a request that waits for an Owner, or its answer.
+pub(crate) struct AccessNews<'a> {
+    pub(crate) key: &'a str,
+    pub(crate) at_ms: u64,
+    /// It stays until somebody handled it. Otherwise it leaves some days after it was read.
+    pub(crate) waits: bool,
+    pub(crate) title: (String, String),
+    pub(crate) body: (String, String),
+    pub(crate) href: String,
+}
+
+pub(crate) fn access_row(news: AccessNews<'_>) -> Row {
+    let kind = if news.waits { "approval" } else { "check" };
+    Row {
+        key: key_of(kind, &format!("access:{}", news.key)),
+        kind,
+        news: vec![(0, i64::try_from(news.at_ms / 1000).unwrap_or(0))],
+        rank: 1,
+        shown: json!({
+            "title": { "ko": news.title.0, "en": news.title.1 }, "body": { "ko": news.body.0, "en": news.body.1 }, "critical": 0, "href": news.href,
+            "label": { "ko": "권한", "en": "Permission" }, "access": if news.waits { news.key } else { "" },
+        }),
+    }
+}
+
+/// An outside connection that stopped working. It leaves when the connection works again.
+pub(crate) fn connection_row(key: &str, since_ms: u64, title: (String, String), body: (String, String), href: &str) -> Row {
+    Row {
+        key: key_of("check", &format!("connection:{key}")),
+        kind: "check",
+        news: vec![(0, i64::try_from(since_ms / 1000).unwrap_or(0))],
+        rank: 1,
+        shown: json!({
+            "title": { "ko": title.0, "en": title.1 }, "body": { "ko": body.0, "en": body.1 }, "critical": 0, "href": href,
+            "label": { "ko": "연결", "en": "Connection" },
+        }),
+    }
+}
+
 /// Reads what the inbox holds. A failed read is an error, so nobody takes it for an empty inbox.
 pub(crate) async fn read_inbox<F, R>(db: &DbHandle, names_of: F) -> Result<Inbox, &'static str>
 where

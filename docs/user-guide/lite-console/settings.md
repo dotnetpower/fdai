@@ -89,11 +89,16 @@ depend on a person's sign-in. It needs the approval of a Microsoft 365 administr
 On the **Outside tools** tab an Owner can connect a tool server that speaks the Model Context Protocol (MCP), such as GitHub. The chat then reads from it when a question needs it. This is optional: FDAI works the same without it.
 
 1. Select **Microsoft Learn** to let the chat look up the public Azure documentation. It needs no token, and this one click connects it. Then the steps below are done for you.
+   For **Datadog**, **Dynatrace**, or **Jira · Confluence**, FDAI fills in the address after you choose the region or enter the environment, and shows how to make a token that only reads.
    Otherwise select **GitHub** or **Another tool server**, and enter the address and a token that may only read. For GitHub, a button opens the GitHub form for a new token with read permissions already chosen.
 2. Select **Save and check**. FDAI reads the list of tools and nothing else.
 3. Pick the tools you want, and turn the connection on. It stays off until you do.
 
 Only tools that the server marks as read only can be picked. When a picked tool changes later, FDAI stops counting it until you look at it and pick it again.
+
+FDAI checks each connection that is on every 30 minutes. When a server cannot be reached three times in a row, no longer
+accepts the token, or changed a picked tool, Owners see it in the inbox behind the bell. The line leaves by itself when
+the connection works again.
 
 Before you turn a connection on, know this:
 
@@ -101,7 +106,7 @@ Before you turn a connection on, know this:
 - **What is sent**: names of resources and repositories, periods, and a few search words. IP addresses, mail addresses, subscription IDs, logs, and secrets are never sent. The answer shows what was sent.
 - **What is recorded**: each call goes to the audit log with the person, the tool, and the values sent.
 
-For GitHub, the firewall must allow `api.githubcopilot.com`. For Microsoft Learn it must allow `learn.microsoft.com`.
+For GitHub, the firewall must allow `api.githubcopilot.com`. For Microsoft Learn it must allow `learn.microsoft.com`, for Datadog, Dynatrace, and Jira or Confluence the host name in **Server address**.
 
 ## Choose the AI models
 

@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// The header that carries the sign-in of a person from the Console for one question.
 pub(crate) const PERSON_HEADER: &str = "x-fdai-azure-once";
 pub(crate) const INSIDE_A_CLUSTER: &str = "Azure Kubernetes Service RBAC Reader";
+/// Reads the metrics in an Azure Monitor workspace, which the general reader roles do not cover.
+pub(crate) const OF_METRICS: &str = "Monitoring Data Reader";
 /// The narrowest built-in roles for some answers of Azure: the verdict of Network Watcher, the health of the servers
 /// behind a gateway, the record of a start, and which settings differ between two slots. They can change things too, so FDAI never gets them: only a person
 /// lends their own right for one question.
@@ -38,7 +40,7 @@ pub(crate) struct Denied {
 impl Denied {
     /// The sign-in of a person is for Azure Resource Manager. A cluster and the log service want another one.
     pub(crate) fn lendable(&self) -> bool {
-        self.role != INSIDE_A_CLUSTER && !self.scope.starts_with(WORKSPACE)
+        ![INSIDE_A_CLUSTER, OF_METRICS].contains(&self.role) && !self.scope.starts_with(WORKSPACE)
     }
 
     pub(crate) fn to_json(&self) -> Value {
@@ -200,6 +202,12 @@ pub(crate) fn note(status: u16, url: &str, body: &[u8], token: &str) {
         return;
     };
     add(Denied { principal, is_person, role, scope: place_for(role, &scope), action: action.to_string() });
+}
+
+/// Azure refused the metrics in a workspace. Its answer does not say what is missing.
+pub(crate) fn note_metrics_of(store: &str, token: &str) {
+    let (principal, is_person) = account_of(token);
+    add(Denied { principal, is_person, role: OF_METRICS, scope: store.to_string(), action: String::from("Microsoft.Monitor/accounts/data/metrics/read") });
 }
 
 /// The cluster itself refused, which only says what is missing and not where.

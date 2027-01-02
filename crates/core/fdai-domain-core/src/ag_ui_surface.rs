@@ -31,6 +31,8 @@ pub const ALLOWED_AG_UI_ACTIONS: &[&str] = &[
 
 pub const MAX_GRAPH_NODES: usize = 16;
 pub const MAX_GRAPH_EDGES: usize = 28;
+/// Calls that the drawing under an answer shows.
+pub const MAX_CALLS: usize = 24;
 pub const MAX_BAR_ITEMS: usize = 16;
 pub const MAX_CIDR_TRACKS: usize = 16;
 pub const MAX_TIMELINE_EVENTS: usize = 12;
@@ -1230,6 +1232,48 @@ pub fn build_connection_path_surface(surface_id: &str, way: &Value, as_of_kst: &
     })
 }
 
+/// Which part calls which other part, with the calls that fail or got slow first. `way` comes from the read of Core.
+#[must_use]
+pub fn build_call_map_surface(surface_id: &str, way: &Value, as_of_kst: &str) -> Option<AgUiSurface> {
+    let text = |value: &Value, most: usize| sanitize_text(value.as_str().unwrap_or(""), most);
+    let number = |value: &Value| value.as_f64().filter(|n| n.is_finite() && *n >= 0.0);
+    let all = way["calls"].as_array()?;
+    let calls: Vec<Value> = all.iter().take(MAX_CALLS).filter_map(|one| {
+        let (from, to) = (text(&one["from"], 80), text(&one["to"], 80));
+        let is = one["is"].as_str().filter(|is| ["failing", "slow"].contains(is)).unwrap_or("fine");
+        let (n, failed, p95) = (number(&one["n"])?, number(&one["failed"])?, number(&one["p95"])?);
+        (!from.is_empty() && !to.is_empty()).then(|| json!({
+            "from": from, "to": to, "kind": text(&one["kind"], 30), "is": is, "n": n, "failed": failed, "p95": p95, "before": number(&one["before"]),
+        }))
+    }).collect();
+    if calls.is_empty() {
+        return None;
+    }
+    let count = |is: &str| calls.iter().filter(|call| call["is"] == is).count();
+    let (ko, en) = match (count("failing"), count("slow")) {
+        (0, 0) => (String::from("실패하거나 느려진 호출 없음"), String::from("No call fails or got slow")),
+        (0, n) => (format!("느린 호출 {n}개"), format!("Slow calls: {n}")),
+        (n, 0) => (format!("실패하는 호출 {n}개"), format!("Failing calls: {n}")),
+        (bad, slow) => (format!("실패하는 호출 {bad}개, 느린 호출 {slow}개"), format!("Failing calls: {bad}, slow: {slow}")),
+    };
+    let hours = way["hours"].as_u64().unwrap_or(0);
+    let rest = all.len() - calls.len();
+    let (rest_ko, rest_en) = if rest > 0 { (format!(" · 문제없는 호출 {rest}개 더 있음"), format!(" · {rest} more without trouble")) } else { Default::default() };
+    Some(AgUiSurface {
+        surface_id: sanitize_text(surface_id, 64),
+        kind: "call_map",
+        title_ko: format!("서비스 호출 지도: {ko}"),
+        title_en: format!("Service calls: {en}"),
+        subtitle_ko: format!("최근 {hours}시간을 그 전 {hours}시간과 비교{rest_ko}"),
+        subtitle_en: format!("The last {hours} hours beside the {hours} hours before{rest_en}"),
+        epistemic_rank: 7,
+        as_of_kst: sanitize_text(as_of_kst, 40),
+        execution_authority: false,
+        actions: Vec::new(),
+        payload: json!({"calls": calls}),
+    })
+}
+
 /// The causes that were weighed for a question, each with its verdict and the reason.
 #[must_use]
 pub fn build_cause_candidates_surface(surface_id: &str, causes: &[Value], as_of_kst: &str) -> Option<AgUiSurface> {
@@ -1256,6 +1300,26 @@ pub fn build_cause_candidates_surface(surface_id: &str, causes: &[Value], as_of_
         execution_authority: false,
         actions: Vec::new(),
         payload: json!({"causes": rows}),
+    })
+}
+
+/// What a look taught about the environment. The person decides whether it is kept as a note.
+#[must_use]
+pub fn build_lesson_surface(surface_id: &str, lesson: &Value, as_of_kst: &str) -> Option<AgUiSurface> {
+    let text = |key: &str, most: usize| sanitize_text(lesson[key].as_str().unwrap_or(""), most);
+    let (words, target) = (text("text", 400), text("target", 120));
+    (!words.is_empty()).then(|| AgUiSurface {
+        surface_id: sanitize_text(surface_id, 64),
+        kind: "lesson",
+        title_ko: String::from("메모로 남길까요?"),
+        title_en: String::from("Keep this as a note?"),
+        subtitle_ko: String::from("저장하면 다음 질문부터 FDAI가 참고합니다"),
+        subtitle_en: String::from("FDAI then uses it for the next questions"),
+        epistemic_rank: 5,
+        as_of_kst: sanitize_text(as_of_kst, 40),
+        execution_authority: false,
+        actions: Vec::new(),
+        payload: json!({"text": words, "target": target}),
     })
 }
 
@@ -1414,6 +1478,19 @@ mod tests {
     };
 
     #[test]
+    fn calls_are_drawn_with_what_fails_in_the_title() {
+        let call = |to: &str, is: &str, n: Value| json!({"from": "web", "to": to, "kind": "HTTP", "is": is, "n": n, "failed": 1, "p95": 20, "before": null});
+        let way = |calls: Vec<Value>| json!({"hours": 3, "calls": calls});
+        let drawn = build_call_map_surface("calls", &way(vec![call("orders", "failing", json!(9)), call("cache", "odd", json!(5)), call("db", "slow", json!(1)), call("", "fine", json!(1)), call("x", "fine", json!("many"))]), "KST").unwrap().to_json();
+        assert_eq!((&drawn["kind"], &drawn["title_ko"]), (&json!("call_map"), &json!("서비스 호출 지도: 실패하는 호출 1개, 느린 호출 1개")));
+        let calls = drawn["payload"]["calls"].as_array().unwrap();
+        assert_eq!(calls.iter().map(|one| one["is"].as_str().unwrap()).collect::<Vec<_>>(), ["failing", "fine", "slow"]);
+        assert!(build_call_map_surface("calls", &way(vec![]), "KST").is_none() && build_call_map_surface("calls", &Value::Null, "KST").is_none());
+        let many = build_call_map_surface("calls", &way((0..30).map(|n| call(&format!("p{n}"), "fine", json!(1))).collect()), "KST").unwrap().to_json();
+        assert_eq!((many["payload"]["calls"].as_array().map(Vec::len), &many["subtitle_en"]), (Some(MAX_CALLS), &json!("The last 3 hours beside the 3 hours before · 6 more without trouble")));
+    }
+
+    #[test]
     fn a_connection_is_drawn_step_by_step() {
         let way = json!({"from": {"name": "app", "address": "10.0.0.4"}, "to": {"name": "db"}, "port": 5432, "protocol": "tcp", "steps": [
             {"of": "power", "is": "open", "names": "app"}, {"of": "rules on the way in", "is": "blocked", "names": "nsg-data · no-db"}, {"of": "something new", "is": "open"}, {"of": "route", "is": "?"}]});
@@ -1426,6 +1503,8 @@ mod tests {
         let drawn = build_cause_candidates_surface("causes", &causes, "KST").unwrap().to_json();
         assert_eq!((&drawn["subtitle_ko"], &drawn["payload"]["causes"][1]["verdict"]), (&json!("맞음 1 · 아님 0 · 모름 1"), &json!("unknown")));
         assert!(build_cause_candidates_surface("causes", &causes[..1], "KST").is_none());
+        assert!(build_lesson_surface("lesson", &Value::Null, "KST").is_none());
+        assert_eq!(build_lesson_surface("lesson", &json!({"text": "a", "target": "b"}), "KST").unwrap().to_json()["payload"], json!({"text": "a", "target": "b"}));
     }
 
     #[test]

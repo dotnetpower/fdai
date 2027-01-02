@@ -165,6 +165,7 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
         "gaps": next.as_ref().map(|n| n.gaps.clone()),
         "points": next.as_ref().map(|n| n.points.clone()),
         "causes": next.as_ref().map(|n| n.causes.clone()),
+        "lesson": next.as_ref().map(|n| n.lesson.clone()),
         "fact": next.as_ref().is_some_and(|n| n.fact),
         "model": answer.model,
         "duration_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(0),

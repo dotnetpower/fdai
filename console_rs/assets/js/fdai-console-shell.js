@@ -22,6 +22,7 @@
 /* @include: js/shell/04g-time.js */
 /* @include: js/shell/04h-tab-keys.js */
 /* @include: js/shell/04i-toast.js */
+/* @include: js/shell/04j-lesson.js */
 /* @include: js/shell/05-svg-and-charts.js */
 /* @include: js/shell/06-tooltips-and-zoom.js */
 /* @include: js/shell/07-jobs-and-highlight.js */

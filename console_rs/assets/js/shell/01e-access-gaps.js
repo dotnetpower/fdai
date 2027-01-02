@@ -45,7 +45,7 @@
     }
 
     const badgeOf = (r) => (r.change === "revoke"
-      ? { text: { extra: t("설계에 없음", "Not in the design"), wide: t("범위가 넓음", "Scope too wide"), narrow: t("필요 이상", "More than needed"), console: t("콘솔에서 줌", "Given here"), optional: t("선택", "Optional") }[r.reason] || t("회수 가능", "Can be taken back"), tone: ["console", "optional"].includes(r.reason) ? "neutral" : "sre" }
+      ? { text: { extra: t("설계에 없음", "Not in the design"), wide: t("범위가 넓음", "Scope too wide"), narrow: t("필요 이상", "More than needed"), console: t("콘솔에서 줌", "Given here"), optional: t("선택", "Optional"), over: t("기간 끝남", "Time is over") }[r.reason] || t("회수 가능", "Can be taken back"), tone: ["console", "optional"].includes(r.reason) ? "neutral" : "sre" }
       : r.reason === "taken" ? { text: t("회수함", "Taken back"), tone: "neutral" } : { text: t("권한 없음", "Missing"), tone: "sre" });
     const isGroup = (r) => String(r.scope || "").startsWith("/groups/");
     const roleText = (r) => (isGroup(r) ? t("읽기 그룹의 구성원", "Member of the reader group") : r.role);
@@ -55,10 +55,46 @@
       ? t("Entra의 그룹 관리자 또는 그룹 소유자", "Groups Administrator in Entra, or an owner of the group")
       : t("이 범위의 소유자 또는 사용자 액세스 관리자", "Owner or User Access Administrator on this scope"));
 
+    /** Sends a request of this person, or the answer of an Owner. Returns whether it was saved. */
+    async function post(path, key) {
+      try {
+        const res = await fetch(`/api/v1/settings/access-requests${path}`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ key }) });
+        return res.ok;
+      } catch (_e) {
+        return false;
+      }
+    }
+    const requestOf = (r) => last?.requests?.[r.key] || null;
+    /** Asks the Owners for a permission. They see the request behind the bell. */
+    async function ask(r) {
+      const sent = await post("", r.key);
+      if (sent && last) last.requests = { ...last.requests, [r.key]: requestOf(r) || { at_ms: Date.now() } };
+      return sent;
+    }
+    async function askAndTell(r, trigger) {
+      if (await ask(r)) {
+        showToast(t("소유자에게 요청했습니다.", "The request was sent to the Owners."));
+        openRow(r, trigger);
+      } else showToast(t("요청을 보내지 못했습니다. 다시 시도하세요.", "The request was not sent. Try again."));
+    }
+    async function refuse(r) {
+      const saved = await post("/refuse", r.key);
+      showToast(saved ? t("요청을 거절했습니다.", "The request was declined.") : t("거절을 저장하지 못했습니다. 다시 시도하세요.", "Could not save it. Try again."));
+      if (!saved) return;
+      parts().drawer.close?.();
+      refresh();
+      window.fdaiInbox?.refresh();
+    }
+
     function openRow(r, trigger) {
       const take = r.change === "revoke";
       const canClick = r.change !== "by_hand" && !r.blocked && last.may_change && last.can_sign_in;
-      const text = r.blocked
+      const request = requestOf(r);
+      const canRequest = !take && r.change !== "by_hand" && !r.blocked && !last.may_change;
+      const text = canRequest
+        ? request ? t("소유자에게 요청했습니다. 처리되면 알림으로 알려 드립니다.", "The Owners have the request. You get a notice when it is handled.")
+          : t("콘솔 소유자가 줄 수 있습니다. 요청을 보내면 소유자의 알림에 나타납니다.", "A Console Owner can give it. Your request shows up in the notices of the Owners.")
+        : r.blocked
         ? r.reason === "wide" ? t("같은 권한을 좁은 범위에 먼저 준 뒤 회수할 수 있습니다.", "It can be taken back after the same permission is given on the narrower scope.")
           : t("좁은 권한 4개를 먼저 주면 회수할 수 있습니다. 먼저 회수하면 업데이트가 멈춥니다.", "It can be taken back after the four narrow permissions are given. Without them updates stop.")
         : isGroup(r) ? t("콘솔은 Entra 그룹을 바꾸지 못합니다. 아래 명령을 Entra 관리자에게 보내세요. Hub에서 다음 업데이트를 할 때 다시 확인합니다.", "The Console cannot change a group in Entra. Send the command below to an Entra administrator. The next update in the Hub checks it again.")
@@ -75,12 +111,14 @@
         badge: badgeOf(r),
         summary: words(r.effect),
         targets: [{ name: isGroup(r) ? t("읽기 그룹", "Reader group") : words(r.place), ...(real ? { ref: r.scope } : {}) }],
-        next: { text, links: canClick ? [{ label: take ? t("권한 회수", "Take back") : t("권한 주기", "Give the permission"), onClick: () => openWindow(r.key, take) }] : [] },
+        next: { text, links: canClick ? [{ label: take ? t("권한 회수", "Take back") : t("권한 주기", "Give the permission"), onClick: () => openWindow(r.key, take) }, ...(request && !take ? [{ label: t("요청 거절", "Decline the request"), onClick: () => refuse(r) }] : [])]
+          : canRequest && !request ? [{ label: t("소유자에게 요청", "Ask an Owner"), onClick: () => askAndTell(r, trigger) }] : [] },
         facts: [
           [t("계정", "Account"), account(r)],
           [t("역할", "Role"), roleText(r)],
           [t("범위", "Scope"), isGroup(r) ? t("읽기 그룹", "Reader group") : words(r.place)],
           [t("할 수 있는 사람", "Who can do it"), whoCan(r)],
+          ...(request ? [[t("요청한 사람", "Asked by"), [request.by_name, window.fdaiTime.short(request.at_ms)].filter(Boolean).join(" · ")]] : []),
         ],
         sections: r.command && !r.blocked ? [commandSection(r.command)] : [],
         refs: [[t("범위 ID", "Scope ID"), r.scope], [t("역할 ID", "Role ID"), r.role_id]].filter(([, v]) => v),
@@ -117,7 +155,7 @@
 
     window.fdaiAccessGaps = {
       state: () => ({ data: last, failure }),
-      refresh, openRow, openWindow, badgeOf, words, roleText, account, missing,
+      refresh, openRow, openWindow, ask, requestOf, badgeOf, words, roleText, account, missing,
       onChange: (fn) => listeners.add(fn),
     };
 

@@ -7,6 +7,7 @@
 7f951dda-4ed3-4680-a7ca-43fe172d538d AcrPull
 8311e382-0749-4cb8-b61a-304f252e45ec AcrPush
 4f8fab4f-1852-4a58-a46a-8eaf358af14a Avere Contributor
+b0d8363b-8ddd-447d-831f-62ca05bff136 Monitoring Data Reader
 b78c5d69-af96-48a3-bf8d-a8b4d589de94 Azure AI Administrator
 f526a384-b230-433a-b45c-95f59c4a2dec Azure Event Hubs Data Owner
 a638d3c7-ab3a-418d-83e6-5f17a39d4fde Azure Event Hubs Data Receiver

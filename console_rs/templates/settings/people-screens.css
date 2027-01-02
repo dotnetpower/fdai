@@ -277,6 +277,8 @@ body[data-domain="settings_labs"] .sl-people .cs-btn.is-quiet:hover { background
 .sl-int .sl-mcp-steps strong { display: block; font-weight: 600; }
 .sl-int .sl-mcp-steps li > span { display: block; color: var(--cs-text-soft); }
 .sl-int .sl-mcp-steps .cs-btn { display: table; margin-top: 6px; }
+.sl-int .sl-mcp-kit { display: grid; gap: 14px; }
+.sl-int .sl-mcp-kit > label { max-width: 320px; }
 .sl-int .sl-mcp-why ul { display: grid; gap: 6px; margin: 0; padding-left: 18px; }
 .sl-int .sl-mcp-why p { margin: 12px 0 0; }
 .sl-int .sl-mcp-problem { gap: 4px; }

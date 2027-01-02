@@ -7,7 +7,7 @@
 //! or a resource group: a note such as "do not restart this one" must reach the answer without being asked for.
 
 use super::*;
-use crate::repos::settings::saved_notes;
+use crate::repos::settings::{add_target_state, saved_notes, target_words};
 
 /// Notes about the whole subscription that go with a question about a named resource.
 const WIDE_NOTES: usize = 8;
@@ -30,10 +30,11 @@ pub async fn operating_notes(
         what: String::from("operating notes that people of this organization saved"),
         ..LookupResult::default()
     };
-    let Some(saved) = saved_notes(db, owner).await else {
+    let Some(mut saved) = saved_notes(db, owner).await else {
         eprintln!("chat evidence: the saved operating notes could not be read");
         return Some(result.failed());
     };
+    add_target_state(db, &mut saved.items).await;
     let words: Vec<String> = lookups
         .iter()
         .filter(|l| matches!(l.source.as_str(), "note" | "document"))
@@ -116,7 +117,7 @@ fn choose(
         result.lines.push(String::from("No operating note is saved. Notes are written on the saved operating notes screen in the settings."));
         return Some(result);
     }
-    result.lines.push(String::from("Words of people, not measured. When you use one, say that it is a saved note. A note never overrides a record. When a note forbids or limits what the question is about, say so before anything else. Leave out a note that does not belong to the question."));
+    result.lines.push(String::from("Words of people, not measured. When you use one, say that it is a saved note. A note never overrides a record. When a note forbids or limits what the question is about, say so before anything else. Leave out a note that does not belong to the question. When a note is marked as out of date or its target was changed later, say so next to the note."));
     for (_, note) in chosen.iter().take(LISTED_ROWS) {
         let about = match (field(note, "source_table").as_str(), field(note, "scope").as_str()) {
             ("user_memory_fact", _) => String::from("own note of the person who asks"),
@@ -129,7 +130,9 @@ fn choose(
         };
         let body: String = field(note, "body").chars().take(1000).collect();
         let at = field(note, "created_at");
-        result.lines.push(format!("- {body} | about: {about} | kind: {} | saved {}", field(note, "category"), format_iso_utc_to_kst(&at)));
+        let state = target_words(note);
+        let state = if state.is_empty() { state } else { format!(" | {state}") };
+        result.lines.push(format!("- {body} | about: {about} | kind: {} | saved {}{state}", field(note, "category"), format_iso_utc_to_kst(&at)));
         if at > result.observed_at {
             result.observed_at = at;
         }

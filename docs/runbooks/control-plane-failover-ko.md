@@ -74,28 +74,28 @@ Operator는 승인된 interactive 신원 흐름으로 `FDAI_OPERATOR_BEARER_TOKE
 
 1. 현재 저장소 산출물과 운영 근거를 검증합니다.
 
- ```bash
- test "$(git rev-parse HEAD)" = "$FDAI_COMMIT_SHA"
- fdaictl check-arb-readiness --require-production-ready
- fdaictl doctor --config "$FDAI_ENVIRONMENT_CONFIG" --output json
- fdaictl deploy preflight \
-  --input "$FDAI_PREFLIGHT_INPUT" \
-  --environment-config "$FDAI_ENVIRONMENT_CONFIG" \
-  --output json
- ```
+   ```bash
+   test "$(git rev-parse HEAD)" = "$FDAI_COMMIT_SHA"
+   fdaictl check-arb-readiness --require-production-ready
+   fdaictl doctor --config "$FDAI_ENVIRONMENT_CONFIG" --output json
+   fdaictl deploy preflight \
+     --input "$FDAI_PREFLIGHT_INPUT" \
+     --environment-config "$FDAI_ENVIRONMENT_CONFIG" \
+     --output json
+   ```
 
 2. 장애 시작 시각, 마지막으로 성공한 canary, 최신 감사 체크포인트, 현재 이벤트 체크포인트,
    활성 Process 실행, 진행 중인 권한 작업을 기록합니다.
 3. Owner 또는 Break-Glass principal로 전역 비상 정지를 활성화합니다.
 
- ```bash
- curl --fail --silent --show-error \
-  -H "Authorization: Bearer $FDAI_OPERATOR_BEARER_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -H "Idempotency-Key: $FDAI_RECOVERY_PLAN_ID-fence-$FDAI_RECOVERY_EPOCH" \
-  -d "{\"engaged\":true,\"reason\":\"Regional recovery fence for plan $FDAI_RECOVERY_PLAN_ID\"}" \
-  "$FDAI_OPERATOR_API_BASE_URL/system/kill-switch"
- ```
+   ```bash
+   curl --fail --silent --show-error \
+     -H "Authorization: Bearer $FDAI_OPERATOR_BEARER_TOKEN" \
+     -H 'Content-Type: application/json' \
+       -H "Idempotency-Key: $FDAI_RECOVERY_PLAN_ID-fence-$FDAI_RECOVERY_EPOCH" \
+       -d "{\"engaged\":true,\"reason\":\"Regional recovery fence for plan $FDAI_RECOVERY_PLAN_ID\"}" \
+   "$FDAI_OPERATOR_API_BASE_URL/system/kill-switch"
+   ```
 
  HTTP `202`는 형식이 지정된 요청이 게시되었음만 보여 줍니다. 계속하기 전에 독립적인 영속
  상태 조회로 `engaged: true`, 새 개정 번호, 이 요청 ID가 함께 기록되었는지 확인합니다. 조회할
@@ -120,26 +120,26 @@ Operator는 승인된 interactive 신원 흐름으로 `FDAI_OPERATOR_BEARER_TOKE
 1. 새 protected 계획을 제출합니다. 복구는 일반 배포 계획이나 승인을 재사용하지
  않습니다.
 
- ```bash
- fdaictl deploy 계획 \
-  --config "$FDAI_ENVIRONMENT_CONFIG" \
-  --repository "$FDAI_REPOSITORY" \
-  --bundle-digest "$FDAI_BUNDLE_DIGEST" \
-  --commit-sha "$FDAI_COMMIT_SHA" \
-  --output json
- ```
+   ```bash
+   fdaictl deploy plan \
+     --config "$FDAI_ENVIRONMENT_CONFIG" \
+     --repository "$FDAI_REPOSITORY" \
+     --bundle-digest "$FDAI_BUNDLE_DIGEST" \
+     --commit-sha "$FDAI_COMMIT_SHA" \
+     --output json
+   ```
 
 2. 반환된 계획 id, 다이제스트, 맥락 다이제스트, 작업 흐름 실행, 만료 및 복구 승인을
  recovery-plan 전이에 연결합니다. 만료된 또는 mismatched 산출물은 차단합니다.
 3. 비공개 실행기에서 exact approved 계획만 적용합니다.
 
- ```bash
- fdaictl deploy 적용 \
-  --repository "$FDAI_REPOSITORY" \
-  --plan-id '<protected-plan-id>' \
-  --plan-expires-at '<expires-at>' \
-  --output json
- ```
+   ```bash
+   fdaictl deploy apply \
+     --repository "$FDAI_REPOSITORY" \
+     --plan-id '<protected-plan-id>' \
+     --plan-expires-at '<expires-at>' \
+     --output json
+   ```
 
 4. 작업 흐름의 post-apply 이행, 준비 상태, 상태 및 canary 검사가 통과해야 합니다. 해당
  검사 없는 successful Terraform 프로세스는 `runtime_started`가 아닙니다.
@@ -178,17 +178,17 @@ Operator는 승인된 interactive 신원 흐름으로 `FDAI_OPERATOR_BEARER_TOKE
    없으므로 그 스택으로 배포한 환경에는 canary 작업이 없고 이 명령 블록을 적용할 수 없습니다.
    canary 검사는 통과로 처리하지 말고 수행하지 않은 것으로 기록합니다.
 
- ```bash
- cd infra
- rg="$(terraform 출력 -raw resource_group_name)"
- 작업="$(terraform 출력 -raw canary_job_name)"
- 테스트 -n "$작업"
- az containerapp 작업 시작 --name "$작업" --resource-group "$rg" >/dev/null
- 실행="$(az containerapp 작업 실행 목록 --name "$작업" --resource-group "$rg" \
-  --query 'sort_by([], &properties.startTime)[-1].이름' -o tsv)"
- az containerapp 작업 실행 show --name "$작업" --resource-group "$rg" \
-  --job-execution-name "$실행" --query properties.상태 -o tsv
- ```
+   ```bash
+   cd infra
+   rg="$(terraform output -raw resource_group_name)"
+   job="$(terraform output -raw canary_job_name)"
+   test -n "$job"
+   az containerapp job start --name "$job" --resource-group "$rg" >/dev/null
+   execution="$(az containerapp job execution list --name "$job" --resource-group "$rg" \
+     --query 'sort_by([], &properties.startTime)[-1].name' -o tsv)"
+   az containerapp job execution show --name "$job" --resource-group "$rg" \
+     --job-execution-name "$execution" --query properties.status -o tsv
+   ```
 
 4. 시작 준비 상태, 감사 쓰기, Event Hubs produce/consume, 데이터베이스 읽기/쓰기,
  신원/RBAC, 비공개 DNS, 경보 전달 및 범위가 제한된 용량을 검증합니다.
