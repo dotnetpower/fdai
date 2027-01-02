@@ -139,8 +139,7 @@ async function stopAndAllow(browser, origin) {
   const p = await open(browser, origin, { state, apply: (b) => { state.kill_switch = { stopped: b.stopped, actor: "Kim", reason: b.reason, changed_at: "2026-01-02T00:00:00Z" }; } });
   await p.click("#actStopBtn");
   check("the form says what it does not do", (await p.innerText(FORM)).includes("이미 끝난 변경은 되돌리지 않습니다"));
-  await p.click(`${FORM} button[type=submit]`);
-  check("a reason is required", (await p.innerText(FORM)).includes("이유를 입력하세요") && p.sent.length === 0);
+  check("a reason is optional", (await p.innerText(FORM)).includes("이유 (선택") && p.sent.length === 0);
   await p.keyboard.press("Escape");
   check("Escape closes the form and returns the focus", (await p.locator(FORM).count()) === 0 && (await focus(p)) === "actStopBtn");
   await p.click("#actStopBtn");
@@ -189,6 +188,66 @@ async function modes(browser, origin) {
   check("the open details follow the change", (await p.innerText("#fdaiDrawerMeta")).includes("켤 수 있음"), await p.innerText("#fdaiDrawerMeta"));
   check("both changes name the action and the mode", p.sent.map(([, b]) => `${b.action_type}:${b.mode}`).join() === `${TLS}:enforce,${TLS}:shadow`, JSON.stringify(p.sent));
   await close(p, "modes");
+}
+
+/** An owner may go ahead before the conditions are met. The form says what there is and what is skipped. */
+async function early(browser, origin) {
+  const state = controls();
+  const change = (b) => Object.assign(state.actions.find((a) => a.action_type === b.action_type), { mode: b.mode, overridden: b.override === true,
+    at_change: { decided: 12, accuracy: 0.75, shadow_days: 3 }, changed_by: "Kim", changed_at: "2026-01-02T00:00:00Z", reason: b.reason });
+  const p = await open(browser, origin, { state, apply: change }, { query: "?item=ops.scale-in" });
+  await p.click("#promoEarlyBtn");
+  const form = await p.innerText(FORM);
+  check("the form says what there is so far", /검토한 제안 12건\(최소 50건\)[\s\S]*75%[\s\S]*관찰 3일\(최소 14일\)/.test(form), form);
+  check("the form says what is skipped and what stays", /건너뛰는 조건: [\s\S]*38건[\s\S]*11일/.test(form) && form.includes("안전장치는 그대로"), form);
+  if (process.env.SHOT_DIR) await p.screenshot({ path: path.join(process.env.SHOT_DIR, "early-form.png") });
+  await p.click(`${FORM} button[type=submit]`);
+  await says(p, "#promoModeMessage", "조건이 차기 전에 실제 변경을 켰습니다");
+  check("it is sent as an override, and a reason is not needed", JSON.stringify(p.sent) === JSON.stringify([["/action-mode",
+    { action_type: "ops.scale-in", mode: "enforce", override: true, reason: "" }]]), JSON.stringify(p.sent));
+  check("the details and the list keep the mark", (await p.innerText("#fdaiDrawerPanel")).includes("미리 켤 때의 기록")
+    && (await p.innerText("#fdaiDrawerMeta")).includes("미리 켬") && (await p.innerText('[data-promo-id="ops.scale-in"]')).includes("미리 켬"), await p.innerText("#fdaiDrawerPanel"));
+  if (process.env.SHOT_DIR) await p.screenshot({ path: path.join(process.env.SHOT_DIR, "early-on.png") });
+  await p.click("#promoModeBtn");
+  await p.click(`${FORM} button[type=submit]`);
+  await says(p, "#promoModeMessage", "관찰 전용으로 되돌렸습니다");
+  check("it can be taken back", p.sent[1][1].mode === "shadow" && !("override" in p.sent[1][1]) && !(await p.innerText("#fdaiDrawerMeta")).includes("미리 켬"));
+  await p.click("#fdaiDrawerClose");
+  await p.click('[data-promo-id="remediate.enable-rbac"]');
+  check("what this version cannot perform has no such button", (await p.locator("#promoEarlyBtn").count()) === 0);
+  await close(p, "early");
+  const q = await open(browser, origin, { state: controls(), english: true }, { query: "?item=ops.scale-in", width: 390 });
+  await q.click("#promoEarlyBtn");
+  const text = await q.innerText(FORM);
+  check("the form is complete in English", text.includes("Skipped conditions") && !HANGUL.test(text), text);
+  if (process.env.SHOT_DIR) await q.screenshot({ path: path.join(process.env.SHOT_DIR, "early-en.png") });
+  await close(q, "early in English");
+}
+
+/** FDAI took an action back after a change went wrong. The owner reads why before turning it on again. */
+async function returned(browser, origin) {
+  const back = { returned: { cause: "got_worse", resource_ref: "scope-1/resource-group/rg/providers/microsoft.compute/virtualmachines/vm-web", run_id: "run-1" },
+    changed_by: "FDAI", changed_at: "2026-01-02T00:00:00Z", decided: 60, agreed: 20, accuracy: 20 / 60 };
+  for (const english of [false, true]) {
+    const state = controls();
+    Object.assign(state.actions.find((a) => a.action_type === "ops.scale-in"), back);
+    const p = await open(browser, origin, { state, english }, { query: "?item=ops.scale-in" });
+    const row = await p.innerText('[data-promo-id="ops.scale-in"]');
+    check("the list says that FDAI took it back, and why", english ? /got worse[\s\S]*returned/.test(row) : /나빠졌습니다[\s\S]*자동으로 되돌림/.test(row), row);
+    const panel = await p.innerText("#fdaiDrawerPanel");
+    check("the details name the cause and the resource", panel.includes("vm-web") && panel.includes(english ? "got worse" : "나빠졌습니다"), panel);
+    await p.click("#promoEarlyBtn");
+    const form = await p.innerText(FORM);
+    check("the form repeats the cause before it is turned on", form.includes("vm-web") && form.includes(english ? "went wrong" : "변경이 잘못되어"), form);
+    check("the form says that people often disagreed", form.includes(english ? "40 of 60" : "60건 중 40건을 거절"), form);
+    if (english) check("the returned action is complete in English", !HANGUL.test(form), form);
+    if (process.env.SHOT_DIR) await p.screenshot({ path: path.join(process.env.SHOT_DIR, `returned-${english ? "en" : "ko"}.png`) });
+    await close(p, "returned");
+  }
+  const p = await open(browser, origin, { state: controls() }, { query: "?item=ops.scale-in" });
+  await p.click("#promoEarlyBtn");
+  check("too few reviews are not called disagreement", !(await p.innerText(FORM)).includes("동의하지 않았습니다"));
+  await close(p, "not returned");
 }
 
 async function eventsAndDrafts(browser, origin) {
@@ -314,14 +373,14 @@ async function schedules(browser, origin) {
   check("the card says that a person approves and that times are UTC", /사람이 승인해야[\s\S]*UTC/.test(await p.innerText("#actPythonDesc")));
   await p.click("#actPython-nightly");
   check("stopping says what goes on", (await p.innerText(FORM)).includes("이미 승인을 기다리거나 실행 중인 작업은 멈추지 않습니다"));
-  await answer(p, "짧음");
-  check("a schedule needs a reason of 10 characters", (await p.innerText(FORM)).includes("10자 이상") && p.sent.length === 0);
-  await answer(p, "점검 기간이라 잠시 멈춥니다");
+  await answer(p, "");
   await says(p, "#actPythonMessage", "'nightly' 예약을 멈췄습니다");
   check("the stopped schedule is sent whole", JSON.stringify(p.sent) === JSON.stringify([["/python-schedule",
-    { schedule_id: "nightly", cron: "30 2 * * *", artifact_ref: REF, resource_ref: VM, enabled: false, reason: "점검 기간이라 잠시 멈춥니다" }]]), JSON.stringify(p.sent));
+    { schedule_id: "nightly", cron: "30 2 * * *", artifact_ref: REF, resource_ref: VM, enabled: false, reason: "" }]]), JSON.stringify(p.sent));
   check("the focus returns to the button, which starts it again", (await focus(p)) === "actPython-nightly" && (await p.innerText("#actPython-nightly")) === "다시 시작");
   await p.click("#actPython-weekly");
+  await answer(p, "짧음");
+  check("starting a schedule needs a reason of 10 characters", (await p.innerText(FORM)).includes("10자 이상") && p.sent.length === 1);
   fx.refuse = [404, { error: "unknown_machine", message: "English" }];
   await answer(p, "다시 확인을 시작합니다");
   await says(p, `${FORM} > [role=alert]`, "이 가상 머신이 없습니다");
@@ -344,7 +403,7 @@ async function storeAndPlan(browser, origin) {
   await field("시간 제한(초)").fill("5");
   await p.click(`${FORM} button[type=submit]`);
   const wrong = await p.locator(`${FORM} [aria-invalid=true]`).count();
-  check("each mistake is named at its field", wrong === 4 && p.sent.length === 0 && (await field("작업 ID").evaluate((n) => n === document.activeElement)), wrong);
+  check("each mistake is named at its field", wrong === 3 && p.sent.length === 0 && (await field("작업 ID").evaluate((n) => n === document.activeElement)), wrong);
   await field("작업 ID").fill("disk-check");
   await field("시간 제한(초)").fill("60");
   await field("파일 내용").fill("가".repeat(22000));
@@ -523,7 +582,7 @@ async function main() {
     process.exit(2);
   }
   // Each scenario has its own page, so four of them run at the same time.
-  const waiting = [stopAndAllow, refresh, modes, eventsAndDrafts, learnedRules, budgets, objectives, whatIf, schedules, storeAndPlan, refusals, noState, storedState, englishAndNarrow];
+  const waiting = [stopAndAllow, refresh, modes, early, returned, eventsAndDrafts, learnedRules, budgets, objectives, whatIf, schedules, storeAndPlan, refusals, noState, storedState, englishAndNarrow];
   const work = async () => {
     for (let scenario = waiting.shift(); scenario; scenario = waiting.shift()) {
       await scenario(browser, origin).catch((err) => failures.push(`${scenario.name}: ${err.message}`));

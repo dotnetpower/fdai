@@ -13,6 +13,34 @@ use serde_json::Value;
 pub const ACTION_TYPES_KEY: &str = "operator-projection:workflow:workflow.action-type-list";
 /// The `state_kv` key prefix of the mode that an owner set for an action type.
 pub const MODE_KEY_PREFIX: &str = "governance:action-type-mode:";
+/// The `promotion_kind` of a mode that an owner set before the evidence was enough.
+pub const OVERRIDE: &str = "operator_override";
+/// The `promotion_kind` of a mode that FDAI took back, because a real change went wrong.
+pub const REGRESSION: &str = "regression";
+
+/// Why a real change shows that its action may only observe again, or `None`.
+///
+/// Only a change that reached its resource counts. A dry run or a provider that turned the request
+/// away changed nothing, and a drill is undone by plan.
+#[must_use]
+pub fn went_wrong(run: &Value) -> Option<&'static str> {
+    let text = |field: &str| run[field].as_str().unwrap_or("");
+    if text("mode") != "enforce" || text("execution_id").is_empty() {
+        return None;
+    }
+    let first_sign = |state: &str| match state {
+        "stopped" => Some("got_worse"),
+        "effect_missing" => Some("no_effect"),
+        _ => None,
+    };
+    match text("state") {
+        "failed" => Some("failed"),
+        "rollback_failed" => Some("not_undone"),
+        "unverified" if text("health") == "degraded" => Some("got_worse"),
+        "rolled_back" | "replaced_by_another_change" => first_sign(text("restores")),
+        state => first_sign(state),
+    }
+}
 /// Set by an operator to stop every new change at once. Thor and the executor both read it.
 pub const KILL_SWITCH_KEY: &str = "governance:agent-execution:kill-switch";
 pub const KILL_SWITCH_ON: &str = "kill_switch_is_on";
@@ -93,7 +121,9 @@ pub fn evidence_sql() -> String {
            entry->>'min_shadow_days', COALESCE(cases.decided, 0), COALESCE(cases.agreed, 0), \
            cases.days, mode.value->>'mode', entry->>'description', mode.value->>'actor', \
            mode.value->>'reason', \
-           to_char(mode.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+           to_char(mode.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+           mode.value->>'promotion_kind', (mode.value->'evidence')::text, \
+           (mode.value->'returned')::text \
          FROM state_kv CROSS JOIN jsonb_array_elements(state_kv.value->'action_types') AS entry \
          LEFT JOIN state_kv mode ON mode.key = '{MODE_KEY_PREFIX}' || (entry->>'name') \
          LEFT JOIN (SELECT metadata->>'action_type' AS action, count(*) AS decided, \
@@ -120,6 +150,13 @@ pub struct Evidence {
     /// Full days since the first decided case, or `None` when there is no case.
     pub days: Option<i64>,
     pub enforced: bool,
+    /// An owner turned on real changes before the evidence was enough. It never counts as evidence.
+    pub overridden: bool,
+    /// What the action type had shown when its mode was last changed, or null.
+    pub at_change: Value,
+    /// The change after which FDAI returned this action to shadow mode by itself, or null:
+    /// `{cause, resource_ref, run_id}`.
+    pub returned: Value,
     pub changed_by: String,
     pub reason: String,
     pub changed_at: Option<String>,
@@ -139,6 +176,12 @@ impl Evidence {
             agreed: count(5).unwrap_or(0),
             days: count(6),
             enforced: text(7) == "enforce",
+            overridden: text(7) == "enforce" && text(12) == OVERRIDE,
+            at_change: serde_json::from_str(text(13)).unwrap_or(Value::Null),
+            returned: match text(12) {
+                REGRESSION => serde_json::from_str(text(14)).unwrap_or(Value::Null),
+                _ => Value::Null,
+            },
             description: text(8).to_string(),
             changed_by: text(9).to_string(),
             reason: text(10).to_string(),
@@ -163,6 +206,16 @@ impl Evidence {
         self.decided >= self.min_samples
             && self.accuracy().is_some_and(|accuracy| accuracy >= self.min_accuracy)
             && self.days.is_some_and(|days| days >= self.min_days)
+    }
+
+    /// The result of the limits: passed, failed because people disagreed, or too little evidence.
+    pub fn gate_status(&self) -> &'static str {
+        let disagreed = self.accuracy().is_some_and(|accuracy| accuracy < self.min_accuracy);
+        match () {
+            () if self.is_enough() => "passed",
+            () if disagreed && self.decided >= self.min_samples => "failed",
+            () => "insufficient_evidence",
+        }
     }
 
     /// Whether an owner can turn on real changes.
@@ -191,6 +244,57 @@ mod tests {
         assert!(!of("29", "29", "14"), "too few cases");
         assert!(!of("30", "26", "14"), "too little agreement");
         assert!(!of("30", "30", "13"), "too few days");
+    }
+
+    #[test]
+    fn an_override_stays_marked_only_while_it_allows_changes() {
+        let of = |mode, kind| {
+            evidence(&["ops.start-vm", "30", "0.9", "14", "3", "3", "2", mode, "", "", "", "", kind, "{\"decided\": 1}"])
+        };
+        let early = of("enforce", OVERRIDE);
+        assert!(early.overridden && !early.is_enough());
+        assert_eq!(early.at_change["decided"], 1);
+        assert!(!of("shadow", OVERRIDE).overridden && !of("enforce", "gate_evidence").overridden);
+    }
+
+    #[test]
+    fn only_a_change_that_reached_its_resource_takes_an_action_back() {
+        let of = |state: &str, more: Value| {
+            let mut run = json!({"mode": "enforce", "execution_id": "exec-1", "state": state});
+            run.as_object_mut().expect("run").extend(more.as_object().expect("more").clone());
+            went_wrong(&run)
+        };
+        assert_eq!(of("stopped", json!({})), Some("got_worse"));
+        assert_eq!(of("effect_missing", json!({})), Some("no_effect"));
+        assert_eq!(of("failed", json!({})), Some("failed"));
+        assert_eq!(of("rolled_back", json!({"restores": "stopped"})), Some("got_worse"));
+        assert_eq!(of("replaced_by_another_change", json!({"restores": "drill_observed"})), None);
+        assert_eq!(of("rollback_failed", json!({"restores": "drill_observed"})), Some("not_undone"));
+        assert_eq!(of("unverified", json!({"health": "degraded"})), Some("got_worse"));
+        assert_eq!(of("unverified", json!({"health": "unknown"})), None);
+        for state in ["succeeded", "superseded", "drill_observed", "executed", "expired"] {
+            assert_eq!(of(state, json!({})), None, "{state}");
+        }
+        assert_eq!(of("failed", json!({"execution_id": null})), None, "nothing was changed");
+        assert_eq!(of("failed", json!({"mode": "shadow"})), None);
+    }
+
+    #[test]
+    fn the_cause_of_a_return_is_known_until_the_mode_changes_again() {
+        let of = |mode, kind| {
+            evidence(&["ops.start-vm", "30", "0.9", "14", "3", "3", "2", mode, "", "", "", "", kind, "", "{\"cause\": \"failed\"}"])
+        };
+        assert_eq!(of("shadow", REGRESSION).returned["cause"], "failed");
+        assert!(of("enforce", OVERRIDE).returned.is_null());
+    }
+
+    #[test]
+    fn disagreement_is_not_the_same_as_too_little_evidence() {
+        let of = |decided, agreed, days| evidence(&["ops.start-vm", "30", "0.9", "14", decided, agreed, days]).gate_status();
+        assert_eq!(of("30", "30", "14"), "passed");
+        assert_eq!(of("30", "20", "3"), "failed");
+        assert_eq!(of("30", "30", "3"), "insufficient_evidence");
+        assert_eq!(of("3", "0", "3"), "insufficient_evidence");
     }
 
     #[test]

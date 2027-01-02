@@ -28,6 +28,7 @@ pub use part1_epistemicmode::{EpistemicMode, CatalogSnapshot, SemanticQuestionFo
 #[allow(unused_imports)]
 use part1_epistemicmode::{extract_json_object_slice, extract_clean_string_vec, extract_candidate_identifiers, has_unnegated_presence_claim_for_concepts, has_grounded_evidence_anchor};
 pub mod azure_reads;
+pub mod calculation_program;
 pub mod code_reads;
 pub mod vm_inside;
 pub mod cluster_read;

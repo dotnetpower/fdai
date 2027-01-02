@@ -4,6 +4,8 @@
 /* English names of the actions in templates/shared/action-names.js. tests/one_name_everywhere.test.cjs keeps both equal. */
 Object.assign(window.__FDAI_I18N_CATALOG__, {
   "실제 변경 켬": "Real changes turned on",
+  "조건이 차기 전에 실제 변경 켬": "Real changes turned on before the conditions were met",
+  "변경이 잘못되어 관찰 전용으로 되돌림": "Returned to observe only after a change went wrong",
   "관찰 전용으로 되돌림": "Returned to observe only",
   "모든 변경 중지": "All changes stopped",
   "변경 다시 허용": "Changes allowed again",

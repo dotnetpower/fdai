@@ -13359,6 +13359,19 @@ html[data-chat-visuals="off"] [data-agui-surface] {
 .ed-agui-values { margin-top: 8px; font-size: 13px; }
 .ed-agui-values > summary { width: fit-content; color: var(--ed-ink-2); cursor: pointer; }
 .ed-agui-values > .chat-md-table-wrap { max-height: 260px; overflow: auto; }
+.ed-sheet, .ed-sheet-program { min-width: 0; max-width: 100%; }
+.ed-sheet td { white-space: nowrap; }
+.ed-sheet + .ed-sheet { margin-top: 16px; }
+.ed-sheet-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 8px; font-size: 13px; }
+.ed-sheet-head > strong { overflow-wrap: anywhere; }
+.ed-sheet-head > span { margin-right: auto; color: var(--ed-ink-2); }
+.ed-sheet > .chat-md-table-wrap { max-height: 360px; margin: 0; overflow: auto; }
+.ed-sheet-btn { min-height: 32px; padding: 0 12px; border: 1px solid var(--ed-line-strong); border-radius: 6px; background: transparent; color: var(--ed-ink); font: inherit; font-size: 13px; cursor: pointer; }
+.ed-sheet-btn:focus-visible { outline: 2px solid var(--ed-accent); outline-offset: 2px; }
+.ed-sheet > .ed-sheet-btn { margin-top: 8px; }
+.ed-sheet-program { margin-top: 12px; }
+.ed-sheet-program > pre { max-height: 260px; margin: 8px 0 0; overflow: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .ed-sheet-btn { min-height: 44px; } }
 .ed-agui-legend-item {
   display: inline-flex;
   align-items: center;

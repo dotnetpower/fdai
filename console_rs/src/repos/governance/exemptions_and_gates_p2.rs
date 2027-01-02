@@ -17,11 +17,13 @@ pub async fn fetch_promotion_gates(
                     actor, \
                     COALESCE(NULLIF(entry->>'action_type_name', ''), NULLIF(entry->>'action_type', ''), NULLIF(entry->>'target', ''), \
                     NULLIF(entry->>'schedule_id', ''), NULLIF(entry->>'artifact_ref', ''), action_kind), \
-                    COALESCE(NULLIF(entry->>'reason', ''), NULLIF(entry->>'outcome', ''), NULLIF(entry->>'mode', ''), ''), \
+                    COALESCE(NULLIF(entry->>'reason', ''), NULLIF(entry->>'outcome', ''), \
+                    CASE WHEN action_kind = 'governance.action_mode_returned' THEN entry->>'cause' END, \
+                    CASE WHEN action_kind NOT LIKE 'governance.action\\_mode\\_%' THEN entry->>'mode' END, ''), \
                     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                     FROM audit_log \
                     WHERE action_kind ILIKE '%promot%' OR action_kind ILIKE '%recall%' OR action_kind ILIKE '%demot%' \
-                       OR action_kind IN ('governance.action_mode_enforce', 'governance.action_mode_shadow', \
+                       OR action_kind IN ('governance.action_mode_enforce', 'governance.action_mode_shadow', 'governance.action_mode_override', 'governance.action_mode_returned', \
                                           'governance.changes_stopped', 'governance.changes_allowed', \
                                           'governance.draft_used', 'governance.draft_discarded', \
                                           'governance.rule_withdrawn', \

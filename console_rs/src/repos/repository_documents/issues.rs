@@ -107,6 +107,46 @@ impl Target {
     }
 }
 
+/// The state of an entry as its service names it, and whether nothing is left to do there.
+#[derive(Debug, PartialEq, Eq)]
+pub struct State {
+    pub word: String,
+    pub done: bool,
+}
+
+impl Target {
+    /// Reads how one issue or work item stands now.
+    ///
+    /// # Errors
+    /// Why it could not be read, as a code.
+    pub async fn state(&self, number: &str) -> Result<State, &'static str> {
+        let token = self.place.service.token().ok_or("repository_token_missing")?;
+        state_at(&self.reader(Some(&token)), number).await
+    }
+}
+
+async fn state_at(reader: &Reader<'_>, number: &str) -> Result<State, &'static str> {
+    if number.is_empty() || number.len() > 12 || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("entry_key_unknown");
+    }
+    let path = match reader.place.service {
+        Service::GitHub | Service::GitLab => format!("{}/issues/{number}", reader.root()),
+        Service::AzureDevOps => format!("{}/_apis/wit/workitems/{number}?fields=System.State&api-version=7.1", reader.devops_project()),
+    };
+    let answer = reader.json(&path).await.map_err(|code| if code == "repository_not_found" { "entry_not_found" } else { code })?;
+    state_of(&answer).ok_or("repository_answer_unreadable")
+}
+
+/// The state in the answer of any of these services. Azure DevOps lets a team name its own states, so the
+/// usual last ones are known here and another one counts as open.
+#[must_use]
+pub fn state_of(answer: &Value) -> Option<State> {
+    let word = answer["state"].as_str().or(answer["fields"]["System.State"].as_str())?.trim();
+    let done = ["closed", "done", "completed", "resolved", "removed"].contains(&word.to_lowercase().as_str());
+    let word = if answer["state_reason"] == "not_planned" { "not planned" } else { word };
+    (!word.is_empty()).then(|| State { word: word.chars().take(60).collect(), done })
+}
+
 fn joined(given: &Map<String, Value>, key: &str, by: &str) -> Option<Value> {
     let all: Vec<&str> = given.get(key)?.as_array()?.iter().filter_map(Value::as_str).collect();
     Some(json!(all.join(by)))
@@ -192,6 +232,23 @@ mod tests {
         assert!(sent[2].contains(r#""path":"/fields/System.Tags","value":"a; b""#) && !sent[2].contains("ReproSteps"), "{}", sent[2]);
         assert!(sent[3].contains("ReproSteps") && !sent[3].contains("System.Tags"), "{}", sent[3]);
         assert_eq!(fake.asked.lock().expect("lock").len(), 4, "each one is sent once");
+    }
+
+    #[tokio::test]
+    async fn the_state_of_an_entry_comes_back_from_each_service() {
+        let fake = Fake::start().await;
+        fake.answer("/repos/acme/ops/issues/7", 200, json!({"number": 7, "state": "closed", "state_reason": "not_planned"}));
+        fake.answer("/projects/team%2Fshop/issues/3", 200, json!({"iid": 3, "state": "opened"}));
+        fake.answer("/org/My%20Project/_apis/wit/workitems/1?fields=System.State&api-version=7.1", 200, json!({"id": 1, "fields": {"System.State": "Resolved"}}));
+        let of = |service: &str, repository: &str, number: &str| {
+            let (place, base, number) = (Place::parse(service, repository, "", "").expect("place"), fake.base.clone(), number.to_string());
+            async move { state_at(&Reader { place: &place, base, token: Some("t0ken") }, &number).await.map(|found| (found.word, found.done)) }
+        };
+        assert_eq!(of("github", "acme/ops", "7").await, Ok(("not planned".into(), true)));
+        assert_eq!(of("gitlab", "team/shop", "3").await, Ok(("opened".into(), false)));
+        assert_eq!(of("azure-devops", "org/My Project/shop", "1").await, Ok(("Resolved".into(), true)));
+        assert_eq!(of("github", "acme/ops", "8").await, Err("entry_not_found"));
+        assert_eq!(of("github", "acme/ops", "7/../../x").await, Err("entry_key_unknown"));
     }
 
     #[test]

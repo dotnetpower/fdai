@@ -4,7 +4,9 @@
     /** Names of the actions that FDAI can take: [Korean, English]. */
     const ACTION_NAMES = {
       "governance.action_mode_enforce": ["실제 변경 켬", "Real changes turned on"],
+      "governance.action_mode_override": ["조건이 차기 전에 실제 변경 켬", "Real changes turned on before the conditions were met"],
       "governance.action_mode_shadow": ["관찰 전용으로 되돌림", "Returned to observe only"],
+      "governance.action_mode_returned": ["변경이 잘못되어 관찰 전용으로 되돌림", "Returned to observe only after a change went wrong"],
       "governance.changes_stopped": ["모든 변경 중지", "All changes stopped"],
       "governance.changes_allowed": ["변경 다시 허용", "Changes allowed again"],
       "governance.draft_used": ["초안 사용", "Draft used"],

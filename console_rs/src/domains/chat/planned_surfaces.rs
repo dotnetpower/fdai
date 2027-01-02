@@ -6,7 +6,7 @@
 use super::*;
 use crate::repos::chat::LookupResult;
 use fdai_domain_core::ag_ui_surface::{
-    build_call_map_surface, build_cause_candidates_surface, build_change_timeline_surface, build_connection_path_surface, build_lesson_surface, build_metric_line_chart_surface, build_request_flow_surface, MetricLine,
+    build_calculation_surface, build_call_map_surface, build_cause_candidates_surface, build_change_timeline_surface, build_connection_path_surface, build_lesson_surface, build_metric_line_chart_surface, build_request_flow_surface, MetricLine,
 };
 
 const MAX_SURFACES: usize = 4;
@@ -121,7 +121,7 @@ fn counts(result: &LookupResult, english: bool, now_kst: &str) -> Option<Value> 
 
 /// The surfaces of one planned turn. Nothing is drawn for a single value or a failed read.
 pub(super) fn planned_surfaces(req: &ParsedStreamRequest, planned: &PlannedEvidence) -> Vec<Value> {
-    if !req.include_visuals || req.mutation_blocked {
+    if req.mutation_blocked {
         return Vec::new();
     }
     let english = is_english_dominant_prompt(&req.raw_prompt);
@@ -153,10 +153,12 @@ pub(super) fn planned_surfaces(req: &ParsedStreamRequest, planned: &PlannedEvide
             .map(|s| s.to_json()),
         );
         out.extend(counts(result, english, &at));
+        out.extend(build_calculation_surface(&format!("calculation-{nth}"), &result.sheet, &at).map(|s| s.to_json()));
     }
     out.extend(build_cause_candidates_surface("causes", &planned.causes, &now_kst).map(|s| s.to_json()));
     // The way of a connection comes first. Measured lines say more than a count, and the same metric read twice is drawn once.
     out.sort_by_key(|surface| match surface["kind"].as_str() {
+        Some("calculation") => -1,
         Some("connection_path" | "call_map" | "request_flow" | "cause_candidates") => 0,
         Some("metric_line_chart") => 1,
         _ => 2,
@@ -168,9 +170,13 @@ pub(super) fn planned_surfaces(req: &ParsedStreamRequest, planned: &PlannedEvide
         drawn.push(what);
         new
     });
+    // A calculated table is what was asked for, also for a person who switched drawings off.
+    out.retain(|surface| req.include_visuals || surface["kind"] == "calculation");
     out.truncate(MAX_SURFACES);
     // A question to the person below everything that answers theirs.
-    out.extend(build_lesson_surface("lesson", &planned.lesson, &now_kst).map(|s| s.to_json()));
+    if req.include_visuals {
+        out.extend(build_lesson_surface("lesson", &planned.lesson, &now_kst).map(|s| s.to_json()));
+    }
     for surface in &mut out {
         speak_one_language(surface, english);
     }

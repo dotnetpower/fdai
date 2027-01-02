@@ -968,6 +968,7 @@
       padding: 2px 6px;
     }
     .gov-doc-block-input {
+      field-sizing: content; /* a long text is read without scrolling in its field */
       width: 100%;
       font-size: 13px;
       line-height: 1.5;
@@ -1002,6 +1003,10 @@
       display: flex;
       gap: 4px;
       align-items: center;
+    }
+    @media (max-width: 720px) {
+      .gov-doc-block-row { grid-template-columns: 24px minmax(0, 1fr) auto; }
+      .gov-doc-block-row > :nth-child(3) { grid-column: 1 / -1; grid-row: 2; }
     }
     .gov-doc-slash-menu {
       position: absolute;

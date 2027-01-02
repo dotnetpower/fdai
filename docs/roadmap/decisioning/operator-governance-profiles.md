@@ -159,7 +159,7 @@ override follows the profile's governance quorum.
   applies the registry change, and Saga audits it.
 - **Record:** The promotion registry stores `promotion_kind: operator_override`, the
   operator-attested gate status at that time (passed, failed, or insufficient evidence) with its
-  evidence digest, the operator, the reason, and the time. Every surface that shows the mode marks
+  evidence digest, the operator, the time, and a reason when the operator gave one. Every surface that shows the mode marks
   it as an operator override and labels the gate snapshot as operator-attested unless an independent
   gate-evidence store verified it.
 - **Runtime effect:** Promotion stays an upper bound. The risk gate, approval policy, and every
@@ -170,6 +170,31 @@ override follows the profile's governance quorum.
   identity, and the Console shows the active recall and reason beside the forced `shadow` mode.
 - **Evidence:** An override receipt never counts as promotion evidence for another installation,
   for upstream claims, or for production readiness.
+
+### What the Console does today
+
+On **Automation review**, an Owner can turn on one action before its conditions are met. The form first shows the reviewed
+proposals, the agreement, the days of observation, and the conditions that are skipped. Core stores
+`promotion_kind: operator_override` with these numbers, and the audit log gets `governance.action_mode_override`. The list,
+the details, and the reports mark the action until it returns to observe only, which an Owner can do at any time. An action
+that this version can't perform stays off.
+
+A real change that goes wrong returns its action to observe only, before the change is undone. This goes before every Owner
+decision, and it also applies to an action that met its conditions. It counts when the resource gets worse, the result isn't
+seen, the change fails after it reached the resource, or the undo fails. A request that the dry run or Azure turned away
+changed nothing, so it doesn't count, and the planned undo of a drill doesn't count either. The audit log gets
+`governance.action_mode_returned` with the cause, and the alert about the change says that its action only observes again.
+One change does this once. An Owner can turn the action on again, and the form repeats the cause first. It also says when
+people refused more proposals than the limit allows.
+
+Mimir returns the action, and Mimir can be late or fail. Until the event is handled, Thor starts no other approved change of
+the same action. Such a run is `held` with `a_change_that_went_wrong_is_not_handled_yet`, and other actions go on. When Mimir
+has handled the event, the run ends as `superseded`. After about half an hour of failures the event is set aside, and a person
+sends it again with **Try again** in Automation review. Turning the action on again doesn't release the run, so the return is
+never skipped. A run that waits longer than its approval is valid ends as `expired`.
+
+Two parts of the contract aren't built. One Owner is enough in every profile, without a quorum. The Rust runtime has no
+record of a recalled capability.
 
 ## Policy administration in FDAI Console
 

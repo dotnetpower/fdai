@@ -13,6 +13,7 @@ use fdai_domain_core::conversation_grounding::azure_reads::{
     build_about_file_prompts, build_first_words_prompts, build_judgement_prompts, build_next_reads_prompts, build_records_gate_prompts, parse_about_file, parse_first_words, parse_records_gate, judgement_prompt_version, next_reads_prompt_version, parse_next_reads_with_code, ReadScope,
     MAX_STEPS,
 };
+use fdai_domain_core::conversation_grounding::calculation_program::{build_program_prompts, parse_program_reply};
 use fdai_domain_core::conversation_grounding::code_reads::{code_prompt, CodeRepository};
 use fdai_domain_core::conversation_grounding::outside_reads::{build_outside_prompts, outside_prompt_version, parse_outside_calls, OutsideTool};
 use fdai_domain_core::conversation_grounding::table_math::{build_table_prompts, parse_table_reply};
@@ -106,6 +107,9 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
             }
         });
         return json_api_response(StatusCode::OK, &body, &[], false);
+    }
+    if request["calculation"] == true && !text("question").is_empty() {
+        return write_program(&request).await;
     }
     if !text("table_columns").is_empty() && !text("question").is_empty() {
         return choose_calculations(&request).await;
@@ -212,6 +216,38 @@ async fn choose_calculations(request: &serde_json::Value) -> Response {
     let Some(calculations) = parse_table_reply(&answer.text) else { return unavailable("calculations_schema_validation_failed") };
     reply(serde_json::json!({
         "available": true, "calculations": calculations, "model": answer.model,
+        "usage": {
+            "input_tokens": answer.prompt_tokens, "output_tokens": answer.completion_tokens, "cached_tokens": answer.cached_tokens,
+            "reasoning_tokens": answer.reasoning_tokens, "total_tokens": answer.total_tokens
+        }
+    }))
+}
+
+/// The program of a calculation that the fixed ones cannot do. The Console runs it in a closed process.
+async fn write_program(request: &serde_json::Value) -> Response {
+    let text = |key: &str| request[key].as_str().unwrap_or("").trim();
+    let reply = |body: serde_json::Value| json_api_response(StatusCode::OK, &body, &[], false);
+    let unavailable = |reason: &str| reply(serde_json::json!({"available": false, "reason": reason}));
+    let (system, user) = build_program_prompts(text("question"), text("history"), text("inputs"), text("problem"));
+    let (config, adapter) = match model_for("t1.standard") {
+        Ok(model) => model,
+        Err(reason) => return unavailable(&reason),
+    };
+    let cache_key = fdai_adapter_cloud::derive_prompt_cache_key("calculation", &config.deployment, &system);
+    let answer = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
+        Some("medium"),
+        with_patience(&config, PLAN_PATIENCE, None, |_| {
+            adapter.complete_chat_with_history_usage_capped_and_cache_key(&config, &system, &[], &user, true, Some(MAX_OUTPUT_TOKENS), Some(&cache_key))
+        }),
+    )
+    .await;
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(e) => return unavailable(&e.message),
+    };
+    let Some(program) = parse_program_reply(&answer.text) else { return unavailable("calculation_schema_validation_failed") };
+    reply(serde_json::json!({
+        "available": true, "program": program, "model": answer.model,
         "usage": {
             "input_tokens": answer.prompt_tokens, "output_tokens": answer.completion_tokens, "cached_tokens": answer.cached_tokens,
             "reasoning_tokens": answer.reasoning_tokens, "total_tokens": answer.total_tokens

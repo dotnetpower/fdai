@@ -567,7 +567,7 @@
         } else if (pid === "documents") {
           restoreDocFilters(params);
           if (params.doc_mode === "new" && typeof openDocEditor === "function") {
-            if (document.getElementById("govDocEditorPane")?.hidden) openDocEditor(null, { fork: false });
+            if (document.getElementById("govDocEditorPane")?.hidden) openDocEditor(null, { fork: false, draft: params.doc_draft ? docDraft() : null });
           } else if ((params.doc_mode === "edit" || params.doc_mode === "fork") && typeof openDocEditor === "function") {
             const targetDoc = (selItem && DOCS.find((d) => d.id === selItem)) || DOCS.find((d) => d.id === selectedDocId) || DOCS[0];
             if (targetDoc && document.getElementById("govDocEditorPane")?.hidden) {

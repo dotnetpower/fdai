@@ -65,6 +65,20 @@ test("a running action that writes nothing for an hour may be stuck", () => {
   assert.match(KO.drawer(stuck).summary.join(" "), /멈췄을 수 있습니다/);
 });
 
+test("a change that waits for the return of its action says why, and what to do", () => {
+  const run = (over) => ({ ...data("processes"), action_runs: { counts: {}, items: [{ run_id: "w", group: "queued", mode: "enforce", action_type: "ops.scale-out", updated_at: ago(1), ...over }] } });
+  const open = (side, over) => side.drawer(side.rows("processes", run(over)).find((row) => row.id === "w"));
+  const late = { state: "held", hold_reason: "a_change_that_went_wrong_is_not_handled_yet" };
+  const ko = open(KO, late);
+  assert.match(ko.summary.join(" "), /앞선 변경이 잘못되었습니다.*관찰 전용/);
+  assert.match(ko.next.steps.join(" "), /처리하지 못한 이벤트를 다시 시도하세요/);
+  assert.equal(ko.next.links[0].href, "/governance/promotion-gates");
+  const en = open(EN, late);
+  assert.doesNotMatch(JSON.stringify([en.summary, en.next]), HANGUL);
+  const ended = open(KO, { state: "superseded", group: "ended", reason: "the_action_type_went_back_to_shadow_mode" });
+  assert.match(ended.summary[0], /관찰 전용으로 돌아가 시작하지 않고/);
+});
+
 test("a change that nobody was asked about is counted apart from the open requests", () => {
   const d = data("processes");
   d.action_runs = { counts: { waiting: 20, waiting_practice: 20, lined_up: 155 }, items: [

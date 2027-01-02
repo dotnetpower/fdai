@@ -180,6 +180,10 @@ fn with_masked_names(question: &str, masked: &BTreeMap<String, String>) -> Strin
     }).collect()
 }
 
+pub(super) fn with_masked_names_of(question: &str, document: &AttachedDocument) -> String {
+    with_masked_names(question, &document.masked)
+}
+
 /// What the question needs from all rows of the table, calculated here. A model only chooses the
 /// calculations. `None` when the question needs none or no model can choose.
 pub(super) async fn calculated(state: &AppState, auth: &SafeAuthHeaders, file: &str, document: &AttachedDocument, question: &str, history: &str) -> Option<(LookupResult, Value)> {

@@ -15,7 +15,8 @@ case "$*" in
   *"-X POST"*) echo "$*" >>"$CASE/posts" ;;
   */attempts/1/jobs*) cat "$CASE/jobs" ;;
   */annotations*) id="${2%/annotations*}"; cat "$CASE/notes-${id##*/}" ;;
-  */logs) id="${2%/logs}"; cat "$CASE/log-${id##*/}" ;;
+  */logs) [[ ! -e "$CASE/new-gh" ]] || { echo "the response contains terminal escape sequences" >&2; exit 1; }; id="${2%/logs}"; cat "$CASE/log-${id##*/}" ;;
+  */logs" --allow-escape-sequences") [[ -e "$CASE/new-gh" ]] || { echo "unknown flag" >&2; exit 1; }; id="${2%/logs}"; cat "$CASE/log-${id##*/}" ;;
   */branches/*) cat "$CASE/branch" ;;
   */actions/runs/7) cat "$CASE/run" ;;
   *) echo "unexpected call: $*" >&2; exit 1 ;;
@@ -48,6 +49,7 @@ check() { # <name> <expected reruns>
 }
 
 setup; check "jobs that only lost their runner run again" 1
+setup; touch "$CASE/new-gh"; check "a gh that refuses colors without an option reads the log too" 1
 setup; notes "Process completed with exit code 1." >"$CASE/notes-2"; check "one real failure keeps the whole run red" 0
 setup; notes "a test failed" "The operation was canceled." >"$CASE/notes-1"; check "a job with its own error before the stop stays red" 0
 setup; echo 'a test prints: The runner has received a shutdown signal.' >"$CASE/log-1"; check "the words inside other output do not count" 0

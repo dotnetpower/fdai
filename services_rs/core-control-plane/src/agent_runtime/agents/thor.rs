@@ -453,6 +453,28 @@ async fn hold_reason(tx: &mut AgentTx<'_>) -> Result<Option<String>, String> {
     Ok(rows.first().map(|row| format!("agent_not_healthy:{}", cell(row, 0))))
 }
 
+/// Whether a change of this action went wrong and Mimir has not handled that yet, for example because
+/// the delivery fails or was set aside. The action is still on then, and only Mimir may return it.
+async fn return_is_late(tx: &mut AgentTx<'_>, action: &str) -> Result<bool, String> {
+    let rows = tx
+        .sql(&format!(
+            "SELECT e.payload::text FROM agent_event_delivery d JOIN agent_event e USING (seq) \
+             WHERE d.agent = 'Mimir' AND d.state <> 'done' AND e.topic = '{}' \
+               AND e.payload->>'action_type' = {} \
+               AND NOT EXISTS (SELECT 1 FROM agent_state s WHERE s.agent = 'Mimir' \
+                 AND s.key = 'returned:' || (e.payload->>'run_id'))",
+            topic::ACTION_RUN,
+            pg_quote_literal(action),
+        ))
+        .await?;
+    for row in &rows {
+        if promotion::went_wrong(&super::super::store::parse_json(cell(row, 0))?).is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 async fn hold(tx: &mut AgentTx<'_>, mut run: Value, reason: &str) -> Result<(), String> {
     let first = run["first_held_s"].as_i64().unwrap_or(tx.now_s);
     run["first_held_s"] = json!(first);
@@ -478,6 +500,7 @@ async fn hold(tx: &mut AgentTx<'_>, mut run: Value, reason: &str) -> Result<(), 
     Ok(())
 }
 
+const RETURN_IS_LATE: &str = "a_change_that_went_wrong_is_not_handled_yet";
 const EXECUTOR_IS_OLDER: &str = "the_executor_needs_an_update";
 pub(super) const FREEZE_BEGAN: &str = "a_freeze_began_after_the_approval";
 pub(super) const WORK_BEGAN: &str = "somebody_began_to_work_on_it_after_the_approval";
@@ -659,6 +682,9 @@ async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
     }
     if super::forseti::mode_of(tx, text(&run, "action_type")).await? != "enforce" {
         return end(tx, run, "superseded", "the_action_type_went_back_to_shadow_mode").await;
+    }
+    if return_is_late(tx, text(&run, "action_type")).await? {
+        return hold(tx, run, RETURN_IS_LATE).await;
     }
     if let Some(reason) = hold_reason(tx).await? {
         return hold(tx, run, &reason).await;

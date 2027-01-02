@@ -38,6 +38,11 @@ const WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
 const BACKGROUND_WORK_GRACE: Duration = Duration::from_secs(2);
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // The closed process of a calculation. It starts nothing else of the Console.
+    if std::env::args().nth(1).is_some_and(|argument| argument == fdai_calculation::ARGUMENT) {
+        let ended = fdai_calculation::inside();
+        return if ended == std::process::ExitCode::SUCCESS { Ok(()) } else { Err("the calculation has no result".into()) };
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_stack_size(WORKER_STACK_BYTES)

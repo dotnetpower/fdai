@@ -46,7 +46,7 @@
         const host = el("div");
         const last = govLastRequest(schedule.last_run);
         const form = {
-          path: "/python-schedule", message: $("actPythonMessage"), back: `actPython-${schedule_id}`, length: [10, 200],
+          path: "/python-schedule", message: $("actPythonMessage"), back: `actPython-${schedule_id}`,
           body: { schedule_id, cron: schedule.cron, artifact_ref: schedule.artifact_ref, resource_ref: schedule.resource_ref, enabled: !enabled },
           ...(enabled ? {
             confirm: tr("예약 멈추기", "Stop the schedule"),
@@ -56,6 +56,8 @@
             ],
             done: tr(`'${schedule_id}' 예약을 멈췄습니다.`, `The schedule "${schedule_id}" is stopped.`),
           } : {
+            // The reason goes with every later request, where the action asks for 10 characters.
+            length: [10, 200],
             confirm: tr("예약 다시 시작", "Start the schedule again"),
             lines: [tr("다음 예정 시각부터 다시 실행을 요청합니다. 멈춘 동안 지난 시각은 건너뜁니다. 실행할 때마다 사람이 승인해야 합니다.", "It asks for a run again from the next set time. Times that passed while it was stopped are skipped. A person must approve every run.")],
             done: tr(`'${schedule_id}' 예약을 다시 시작했습니다.`, `The schedule "${schedule_id}" is started again.`),

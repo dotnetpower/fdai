@@ -119,6 +119,7 @@ fn fixed(kind: &str) -> Option<(&'static str, &'static str, &'static str)> {
         "governance.changes_stopped" => ("agents", "모든 자동 변경 멈춤", "Stopped all automatic changes"),
         "governance.changes_allowed" => ("agents", "자동 변경 다시 허용", "Allowed automatic changes again"),
         "governance.action_mode_enforce" => ("agents", "조치를 실제 적용으로 전환", "Let an action change resources"),
+        "governance.action_mode_override" => ("agents", "조치를 조건이 차기 전에 실제 적용으로 전환", "Let an action change resources before its conditions were met"),
         "governance.action_mode_shadow" => ("agents", "조치를 관찰 전용으로 전환", "Set an action to observe only"),
         "governance.draft_used" => ("agents", "규칙 초안 사용", "Used a drafted rule"),
         "governance.draft_discarded" => ("agents", "규칙 초안 버리기", "Discarded a drafted rule"),

@@ -136,10 +136,20 @@ linked to them. A control without a linked rule or without data isn't shown as s
 
 ### 13.16 Global kill-switch request
 
-`POST /api/v1/agents/controls/kill-switch` needs an Owner. The body has `stopped`, true or false, and a `reason` of at most
-1,000 characters. The Console adds the signed-in person and calls Core at `POST /internal/agents/kill-switch`. Core stores the
+`POST /api/v1/agents/controls/kill-switch` needs an Owner. The body has `stopped`, true or false, and an optional
+`reason` of at most 1,000 characters. The Console adds the signed-in person and calls Core at `POST /internal/agents/kill-switch`. Core stores the
 state and publishes an event for the audit log. The answer returns the stored state, and
 `GET /api/v1/agents/controls` reads it back.
+
+`POST /api/v1/agents/controls/action-mode` also needs an Owner. The body has `action_type`, `mode` as `shadow` or `enforce`,
+and an optional `reason`. Without enough evidence, `enforce` is refused with `not_enough_shadow_evidence`. With
+`override: true` it is accepted and marked; see
+[Attributed operator override promotion](../decisioning/operator-governance-profiles.md#attributed-operator-override-promotion).
+In the answer of `GET /api/v1/agents/controls`, `returned` holds `cause`, `resource_ref`, and `run_id` of the change after
+which FDAI returned the action to shadow mode.
+
+The `reason` is also optional for a budget, an objective, a drafted rule, a learned rule, and a stored Python task. Only a
+Python schedule that is set or started needs 10 to 200 characters, because every run that it requests carries this reason.
 
 ### 13.17 Operating rules
 

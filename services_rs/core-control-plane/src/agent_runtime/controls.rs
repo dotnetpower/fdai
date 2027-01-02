@@ -61,12 +61,12 @@ pub(super) fn invalid(message: &str) -> Refusal {
     (StatusCode::BAD_REQUEST, "invalid_request", message.to_string())
 }
 
-/// Who asks, and why. Both go to the audit chain.
+/// Who asks, and why when that person wrote it. Both go to the audit chain.
 pub(super) fn requester(body: &Value) -> Result<(String, String), Refusal> {
     let field = |name: &str| body[name].as_str().map(str::trim).unwrap_or("").to_string();
     let (actor, reason) = (field("actor"), field("reason"));
-    if actor.is_empty() || reason.is_empty() || actor.len() > 200 || reason.chars().count() > 1000 {
-        return Err(invalid("Send the actor and the reason."));
+    if actor.is_empty() || actor.len() > 200 || reason.chars().count() > 1000 {
+        return Err(invalid("Send the actor, and a reason of at most 1000 characters."));
     }
     Ok((actor, reason))
 }
@@ -225,7 +225,9 @@ impl AgentRuntime {
                     "min_shadow_samples": evidence.min_samples,
                     "min_accuracy": evidence.min_accuracy, "ready": evidence.is_ready(),
                     "changed_by": evidence.changed_by, "reason": evidence.reason,
-                    "changed_at": evidence.changed_at,
+                    "changed_at": evidence.changed_at, "overridden": evidence.overridden,
+                    "at_change": evidence.at_change,
+                    "returned": evidence.returned,
                 })
             })
             .collect();
@@ -635,7 +637,9 @@ impl AgentRuntime {
 
     /// Lets an action type change resources, or returns it to shadow mode.
     ///
-    /// Shadow mode is always possible. Enforce mode needs the evidence that the catalog asks for.
+    /// Shadow mode is always possible. Enforce mode needs the evidence that the catalog asks for, or
+    /// `override`, with which an owner goes ahead before it is complete. An override skips nothing
+    /// else: approval, the tested undo and every check before a change stay as they are.
     pub(super) async fn set_action_mode(&self, body: &Value) -> Result<Value, Refusal> {
         let (actor, reason) = requester(body)?;
         let action = body["action_type"].as_str().unwrap_or("").to_string();
@@ -648,7 +652,8 @@ impl AgentRuntime {
             let message = String::from("The isolated executor cannot perform this action type.");
             return Err((StatusCode::CONFLICT, "no_executor_for_action", message));
         }
-        if mode == "enforce" && !evidence.is_enough() {
+        let is_early = mode == "enforce" && !evidence.is_enough();
+        if is_early && body["override"] != true {
             let message = format!(
                 "People decided {} shadow cases in {} days and agreed with {:.0}%. \
                  This action type needs {} cases, {} days and {:.0}%.",
@@ -663,13 +668,17 @@ impl AgentRuntime {
         }
         let setting = json!({
             "action_type": action, "mode": mode, "actor": actor, "reason": reason,
+            "promotion_kind": if is_early { promotion::OVERRIDE } else { "gate_evidence" },
             "evidence": {
+                "gate_status": evidence.gate_status(),
                 "decided": evidence.decided, "accuracy": evidence.accuracy(),
                 "shadow_days": evidence.days, "min_shadow_samples": evidence.min_samples,
                 "min_accuracy": evidence.min_accuracy, "min_shadow_days": evidence.min_days,
             },
+            // What the owner knew about the change that took this action back.
+            "after_return": evidence.returned,
         });
-        let state = format!("action_mode_{mode}");
+        let state = format!("action_mode_{}", if is_early { "override" } else { mode });
         self.store_setting(&forseti::mode_key(&action), &setting, &state, Some(&action)).await?;
         Ok(setting)
     }
@@ -750,7 +759,7 @@ impl AgentRuntime {
                 store::publish(&mut client, AgentName::Mimir, rule, None, 0).await?;
             }
             if let Some(action) = control.judge_again {
-                forseti::judge_again(&mut client, action, None, &round).await?;
+                forseti::judge_again(&mut client, action, None, "", &round).await?;
             }
             client.simple_query("COMMIT").await.map(|_| true)
         }

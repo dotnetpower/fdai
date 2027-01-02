@@ -1,6 +1,6 @@
 ---
 translation_of: conversation-attachments.md
-translation_source_sha: 5a9ce58632f445e07b86c540a0358f2b267ede82
+translation_source_sha: 7233d38e67709eda58fd1120fb36aa0575f4b4f7
 translation_revised: 2026-12-29
 title: 대화 첨부파일
 ---
@@ -31,6 +31,7 @@ title: 대화 첨부파일
 | Console 채팅의 문서 읽기 | implemented | `console_rs/src/domains/chat/chat_attachment_document.rs` | `.pdf`, `.docx`, `.pptx`, `.txt`, `.md` 파일입니다. 파일은 저장하지 않으며 스캔 문서는 읽지 못합니다. |
 | Console 채팅의 로그, 설정, 코드 읽기 | implemented | `console_rs/src/domains/chat/chat_attachment_log.rs`; `console_rs/src/domains/chat/planned_evidence.rs` | `.log`, `.yaml`, `.tf`, `.conf`, `.sql`, `.py` 같은 파일입니다. 파일은 저장하지 않습니다. `.json`과 `.jsonl` 로그는 아직 표로 읽습니다. |
 | 표의 행을 모델에 보내기 | implemented | `console_rs/src/domains/chat/chat_attachment_table.rs` | 관리자가 `FDAI_CHAT_TABLE_ROWS_TO_MODEL`을 켜기 전에는 꺼져 있습니다. |
+| 프로그램을 써서 하는 계산 | implemented | `console_rs/src/domains/chat/calculation_space.rs`; `crates/adapters/fdai-calculation/src/lib.rs` | 표는 같은 설정을 켰을 때만 씁니다. 가짜 모델로 확인했으며, 실제 모델이 프로그램을 쓴 적은 아직 없습니다. |
 | Console 채팅의 이미지 | implemented | `console_rs/src/domains/chat/chat_attachment_image.rs`; `crates/adapters/fdai-http-runtime/src/axum_server/image_reading_route.rs` | 관리자가 `FDAI_CHAT_IMAGES_TO_MODEL`을 켜기 전에는 꺼져 있습니다. 8 MB까지의 PNG, JPEG, GIF, WebP입니다. |
 | Console 사이의 결과 공유 | implemented | `console_rs/src/repos/chat/shared_state.rs` | 암호화해 잠시만 둡니다. |
 | 문서의 글자 인식 | implemented | `crates/adapters/fdai-http-runtime/src/hybrid_ocr.rs`; `services_rs/document-processing-worker/` | 올린 문서에 쓰며 채팅 첨부 파일에는 쓰지 않습니다. |
@@ -64,7 +65,9 @@ Console 채팅에서 `POST /api/v1/chat/analyze-attachment`는 요청이 같은 
 - **표:** 이메일 주소, IP 주소, 원본 셀이 없는 요약으로 답합니다. 모델에는 보내지 않습니다.
   `FDAI_CHAT_TABLE_ROWS_TO_MODEL`을 켜면 로그의 줄처럼 행을 답변 모델에 보냅니다. 합계, 평균, 순위, 비교를 물으면
   모델은 어떤 계산을 할지만 고르고 프로그램이 모든 행으로 계산합니다. 그래서 모델이 본 행이 일부여도 숫자는 전체
-  기준입니다. 엑셀의 날짜 칸은 날짜로 읽습니다. 이메일과 IP 주소는 파일 전체에서
+  기준입니다. 예측이나 정리한 표 파일처럼 그 이상이 필요하면 모델이 짧은 프로그램을 씁니다. 네트워크, 파일, 환경 변수가 없는
+  별도 프로세스가 10초와 1 GB 안에서 모든 행으로 실행합니다. 질문에도 자료에도 없는 숫자가 든 프로그램은 실행하지 않습니다.
+  결과 표는 주소를 바꾼 그대로 대화와 함께 120,000자까지 저장해 나중에도 파일로 받을 수 있습니다. 엑셀의 날짜 칸은 날짜로 읽습니다. 이메일과 IP 주소는 파일 전체에서
   같은 번호로 바꾸고, 비밀 값 이름을 가진 열은 뺍니다. 사람 이름, 전화번호 같은 다른 내용은 가리지 않습니다. 로그인
   기록과 감사 로그는 켜도 요약만 씁니다.
 - **이미지:** `FDAI_CHAT_IMAGES_TO_MODEL`을 켜기 전에는 받지 않습니다. 켜면 모델이 이미지에 보이는 것을 글로 적고, 그 글을

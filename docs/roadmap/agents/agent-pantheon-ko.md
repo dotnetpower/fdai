@@ -1,7 +1,7 @@
 ---
 title: FDAI 에이전트
 translation_of: agent-pantheon.md
-translation_source_sha: 37d2922262557ac1bac6339761508b7fd8afef95
+translation_source_sha: e6932579ff5511fa28c14dd63d09b7f69e369523
 translation_revised: 2027-01-01
 ---
 # FDAI 에이전트
@@ -224,7 +224,8 @@ Norns는 닫힌 사례, 결과가 확인된 예측, 사람의 답에서만 배�
 
 - **이벤트를 받으면.** 제안의 근거를 확인하고, 이전 판정을 다시 판단해 보고, 사람에게 활성화를 요청합니다. 아무도 풀지 못한
   신호에는 규칙 초안을 만듭니다.
-- **철회.** 학습된 허용은 실행이 처음 실패하면 끕니다.
+- **철회.** 학습된 허용은 실행이 처음 실패하면 끕니다. 조치의 실제 변경이 잘못된 것을 처음 확인하면 그 조치를 관찰 전용으로
+  되돌립니다. 이 되돌림은 소유자의 결정보다 먼저이며, 소유자가 다시 켤 수 있습니다.
 
 #### Muninn
 
@@ -334,7 +335,7 @@ Forseti는 신호에만 이 순서로 시도합니다. 발견 사항은 항상 �
 |-------|-----------|-------------|
 | object.arbitration-decision | Odin | Forseti, Saga |
 | object.portfolio-review | Odin | Bragi, Saga |
-| object.action-run | Thor | Heimdall, Vidar, Var, Saga, Loki |
+| object.action-run | Thor | Heimdall, Vidar, Var, Saga, Mimir, Loki |
 | object.verdict | Forseti | Odin, Thor, Bragi, Saga |
 | object.security-event | Forseti | Heimdall, Saga |
 | object.arbitration-request | Forseti | Odin, Saga |
@@ -443,7 +444,7 @@ ActionType은 이 역할을 바꿀 수 없습니다. 카탈로그 항목에 역�
 | `planned` | Thor가 판정을 받았습니다 |
 | `awaiting_approval` | Var가 사람에게 묻고 있습니다 |
 | `recommended` | 에디션에 승인 대기열이 없거나 실행기가 이 리소스에서 이 변경을 할 수 없어(`by_hand`) 아무에게도 묻지 않습니다. 문제가 사라지거나 새 판정이 대신하거나 에디션과 실행기가 질문을 허용할 때까지 권장 조치로 남습니다. 에디션이나 실행기의 능력이 바뀌면 기다리는 질문을 다시 분류합니다 |
-| `queued`, `held` | 순서, 잠금, 실행기, 에이전트의 회복, 긴급 정지 해제, 새 리소스 그래프, 되돌리기의 근거를 기다립니다 |
+| `queued`, `held` | 순서, 잠금, 실행기, 에이전트의 회복, 긴급 정지 해제, 새 리소스 그래프, 되돌리기의 근거, 다른 변경이 잘못된 뒤 조치가 관찰 전용으로 돌아가는 것을 기다립니다 |
 | `executing`, `executed` | 실행기가 일하고 있거나, 끝나서 Heimdall이 효과를 확인하고 있습니다 |
 | `succeeded` | Heimdall이 새 값을 확인했고, 변경 뒤의 메트릭이 평소와 같습니다. 태그 변경에는 메트릭이 필요 없습니다 |
 | `effect_missing`, `stopped`, `drill_observed` | Vidar가 리소스를 복원해야 합니다 |

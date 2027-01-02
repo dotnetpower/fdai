@@ -25,6 +25,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/governance/repositories/{id}/read", post(read_again))
         .route("/api/v1/governance/repositories/{id}/code", post(allow_code))
         .route("/api/v1/governance/repositories/{id}/issues", post(allow_issues))
+        .route("/api/v1/governance/repositories/{id}/guide", post(guide))
         .route("/api/v1/governance/repositories/{id}", delete(disconnect))
 }
 
@@ -77,6 +78,19 @@ async fn allow_code(State(state): State<AppState>, headers: HeaderMap, Path(id):
 
 async fn allow_issues(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(form): Json<Value>) -> Response {
     allow(&state, &headers, &id, &form, Right::Issues).await
+}
+
+/// A first draft of an operating document about the repository. It is only answered and not stored: a person
+/// checks it in the editor and saves it there.
+async fn guide(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(form): Json<Value>) -> Response {
+    let made = async {
+        crate::domains::governance::validate_same_origin_mutation(&headers).map_err(|_| (403, "other_site"))?;
+        verify_mutation_actor(&headers, state.db.is_configured(), MutationAuthPolicy::operator_write())
+            .await
+            .map_err(|(status, code)| (status.as_u16(), if status == StatusCode::FORBIDDEN { "repository_guide_role" } else { code }))?;
+        repositories::code::guide::draft(&state.db, &id, form["lang"] == "en").await
+    };
+    answer(made.await)
 }
 
 async fn disconnect(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {

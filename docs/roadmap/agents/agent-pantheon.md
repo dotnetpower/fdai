@@ -235,7 +235,8 @@ The lists say what each agent does on an event and what it does by itself as tim
 
 - **On events.** Checks the evidence of a proposal, judges earlier verdicts again with it, and asks a person to
   activate it. Drafts a rule for signals that nobody could solve.
-- **Withdrawal.** Turns off a learned permission after the first failed run.
+- **Withdrawal.** Turns off a learned permission after the first failed run. Returns an action to observe only at the
+  first sign that one of its real changes went wrong. This goes before the decision of an owner, who can turn it on again.
 
 #### Muninn
 
@@ -349,7 +350,7 @@ from its first cause is refused too, so a loop between agents ends.
 |-------|-----------|-------------|
 | object.arbitration-decision | Odin | Forseti, Saga |
 | object.portfolio-review | Odin | Bragi, Saga |
-| object.action-run | Thor | Heimdall, Vidar, Var, Saga, Loki |
+| object.action-run | Thor | Heimdall, Vidar, Var, Saga, Mimir, Loki |
 | object.verdict | Forseti | Odin, Thor, Bragi, Saga |
 | object.security-event | Forseti | Heimdall, Saga |
 | object.arbitration-request | Forseti | Odin, Saga |
@@ -458,7 +459,7 @@ One `ActionRun` goes through these states:
 | `planned` | Thor accepted the verdict |
 | `awaiting_approval` | Var asks people |
 | `recommended` | Nobody is asked, because the edition has no approval queue or the Executor cannot make this change on this resource (`by_hand`). The change stays a recommendation until the problem is gone, a newer verdict replaces it, or the edition and the Executor allow the question. Waiting questions are sorted again when the edition or the abilities of the Executor change |
-| `queued`, `held` | The run waits for its turn, a lock, the executor, a healthy agent, the end of an emergency stop, a fresh resource graph, or the evidence that its undo works |
+| `queued`, `held` | The run waits for its turn, a lock, the executor, a healthy agent, the end of an emergency stop, a fresh resource graph, the evidence that its undo works, or the return of its action to observe only after another change went wrong |
 | `executing`, `executed` | The executor works, or it finished and Heimdall checks the effect |
 | `succeeded` | Heimdall saw the new value, and the metrics after the change look as usual. A change of a tag needs no metrics |
 | `effect_missing`, `stopped`, `drill_observed` | Vidar has to restore the resource |

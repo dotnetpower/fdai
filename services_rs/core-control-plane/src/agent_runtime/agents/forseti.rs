@@ -421,11 +421,13 @@ async fn judge_finding(tx: &mut AgentTx<'_>, finding: &Value) -> Result<(), Stri
 }
 
 /// Judges the open findings of an action type again, after its mode or a learned rule changed.
-/// `round` names that change, so repeating the request judges each finding only once.
+/// `round` names that change, so repeating the request judges each finding only once. Findings of the
+/// resource `except` stay as they are, because a change of it is still being finished.
 pub(crate) async fn judge_again(
     client: &mut fdai_http_runtime::pg_adapter::PgWireClient,
     action_type: &str,
     rule: Option<&str>,
+    except: &str,
     round: &str,
 ) -> Result<(), String> {
     let round = pg_quote_literal(&format!(":{round}"));
@@ -438,9 +440,12 @@ pub(crate) async fn judge_again(
              SELECT agent, 'judge:' || substr(key, 6) || ':opened' || {round}, \
                value || jsonb_build_object('round', {round}::text) \
              FROM agent_state WHERE agent = 'Forseti' AND starts_with(key, 'open:') \
-               AND value->>'action_type' = {}{only} ON CONFLICT DO NOTHING; \
+               AND value->>'action_type' = {}{only} \
+               AND COALESCE(value->>'resource_ref', '') <> {} ON CONFLICT DO NOTHING; \
              UPDATE agent_runtime SET next_tick_at = clock_timestamp() WHERE agent = 'Forseti'",
-            pg_quote_literal(action_type)
+            pg_quote_literal(action_type),
+            // A finding without a resource is judged too.
+            pg_quote_literal(if except.is_empty() { "-" } else { except })
         ))
         .await
         .map(|_| ())
@@ -879,7 +884,7 @@ async fn on_rule(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String>
         tx.delete_state(&key).await?;
     }
     let (action, rule) = (event.text("action_type"), event.text("rule_id"));
-    judge_again(tx.client, action, Some(rule), &format!("rule-{}", event.seq)).await
+    judge_again(tx.client, action, Some(rule), "", &format!("rule-{}", event.seq)).await
 }
 
 /// Compares the prediction with what happened, so later verdicts know how reliable it was.

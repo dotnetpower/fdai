@@ -9,6 +9,7 @@
 use super::*;
 use fdai_agents::judge::{judge, ActionPolicy, Grounds, LearnedEffect, Route};
 use fdai_agents::learn::{review_candidate, Experience, Outcome, MIN_SETTLED_FORECASTS};
+use fdai_agents::promotion;
 use fdai_agents::spec::topic;
 use fdai_http_runtime::pg_adapter::PgWireClient;
 use fdai_http_runtime::serde_json::{self, json};
@@ -369,6 +370,7 @@ async fn learn_from_unsolved(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
 
 pub(super) async fn mimir(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
     match event.topic.as_str() {
+        topic::ACTION_RUN => return_to_trial(tx, event).await,
         topic::RULE_CANDIDATE if event.text("kind") == "new_rule" => {
             let key = format!("build:{}", event.text("candidate_id"));
             let request = event.payload.clone();
@@ -436,6 +438,44 @@ pub(super) async fn mimir(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
         }
         _ => unexpected(event),
     }
+}
+
+/// Returns an action to shadow mode at the first sign that one of its real changes went wrong, before
+/// the change is undone. An owner can turn it on again, and the same change never takes it back twice.
+async fn return_to_trial(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    let Some(cause) = promotion::went_wrong(&event.payload) else {
+        return Ok(());
+    };
+    let (run, action) = (event.text("run_id"), event.text("action_type"));
+    let seen = format!("returned:{run}");
+    if tx.state(&seen).await?.is_some() {
+        return Ok(());
+    }
+    tx.set_state(&seen, &json!({"at_s": tx.now_s, "action_type": action, "cause": cause})).await?;
+    let returned = json!({"cause": cause, "resource_ref": event.text("resource_ref"), "run_id": run});
+    let setting = json!({
+        "action_type": action, "mode": "shadow", "actor": "FDAI", "reason": "",
+        "promotion_kind": promotion::REGRESSION, "returned": returned,
+    });
+    let changed = tx
+        .sql(&format!(
+            "UPDATE state_kv SET value = {}::jsonb, updated_at = clock_timestamp() \
+             WHERE key = {} AND value->>'mode' = 'enforce' RETURNING key",
+            super::super::store::json_literal(&setting),
+            pg_quote_literal(&super::forseti::mode_key(action)),
+        ))
+        .await?;
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let state = "action_mode_returned";
+    let payload = json!({
+        "state": state, "action_kind": format!("governance.{state}"), "action_type": action,
+        "mode": "shadow", "promotion_kind": promotion::REGRESSION, "cause": cause,
+        "resource_ref": event.text("resource_ref"), "run_id": run,
+    });
+    tx.publish(follow_up(event, topic::POLICY, format!("returned:{run}"), payload)).await?;
+    super::forseti::judge_again(tx.client, action, None, event.text("resource_ref"), &format!("returned-{run}")).await
 }
 
 async fn review(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {

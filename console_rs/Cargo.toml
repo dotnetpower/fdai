@@ -16,6 +16,7 @@ axum = { workspace = true }
 fdai-adapter-cloud = { path = "../crates/adapters/fdai-adapter-cloud" }
 fdai-adapter-postgres = { path = "../crates/adapters/fdai-adapter-postgres" }
 fdai-agents = { path = "../crates/core/fdai-agents" }
+fdai-calculation = { path = "../crates/adapters/fdai-calculation" }
 fdai-contracts = { path = "../crates/contracts/fdai-contracts" }
 fdai-domain-core = { path = "../crates/core/fdai-domain-core" }
 fdai-http-runtime = { path = "../crates/adapters/fdai-http-runtime" }

@@ -707,6 +707,8 @@
       bodyWrap.appendChild(barsWrap);
     } else if (surface.kind === "metric_line_chart") {
       appendMetricLines(bodyWrap, payload, title, t);
+    } else if (surface.kind === "calculation") {
+      appendCalculation(bodyWrap, payload, t);
     } else if (surface.kind === "connection_path") {
       appendConnectionPath(bodyWrap, payload, t);
     } else if (surface.kind === "call_map") {
@@ -816,6 +818,40 @@
       ])));
     });
     return box;
+  }
+
+  /** The tables that a calculation gave back, each with a file of all its rows, and the program behind them. */
+  function appendCalculation(bodyWrap, payload, t) {
+    const cells = (tag, texts) => el("tr", {}, texts.map((text) => el(tag, {}, text)));
+    (payload.tables || []).forEach((table, n) => {
+      const rows = table.rows || [];
+      const body = el("tbody", {});
+      const more = el("button", { type: "button", className: "ed-sheet-btn" });
+      const show = () => {
+        const shown = body.children.length;
+        rows.slice(shown, shown + (shown ? 100 : 10)).forEach((row) => body.append(cells("td", row)));
+        const left = rows.length - body.children.length;
+        more.hidden = left < 1;
+        more.textContent = t(`더 보기 (${left.toLocaleString("en-US")}줄 남음)`, `Show more (${left.toLocaleString("en-US")} rows left)`);
+      };
+      more.addEventListener("click", show);
+      show();
+      const file = el("button", { type: "button", className: "ed-sheet-btn" }, t("CSV 내려받기", "Download CSV"));
+      file.addEventListener("click", () => window.fdaiExportTableCsv?.([table.columns, ...rows], `fdai-calculation-${n + 1}.csv`));
+      const total = Number(table.total_rows) || rows.length;
+      const count = total > rows.length
+        ? t(`전체 ${total.toLocaleString("en-US")}줄 가운데 앞의 ${rows.length.toLocaleString("en-US")}줄`, `the first ${rows.length.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} rows`)
+        : t(`${total.toLocaleString("en-US")}줄`, `${total.toLocaleString("en-US")} ${total === 1 ? "row" : "rows"}`);
+      bodyWrap.append(el("section", { className: "ed-sheet" }, [
+        el("div", { className: "ed-sheet-head" }, [el("strong", { "data-i18n-skip": "" }, table.title || t("표", "Table")), el("span", {}, count), file]),
+        el("div", { className: "chat-md-table-wrap", "data-i18n-skip": "" }, el("table", { className: "chat-md-table" }, [el("thead", {}, cells("th", table.columns || [])), body])),
+        more,
+      ]));
+    });
+    bodyWrap.append(el("details", { className: "ed-agui-values ed-sheet-program" }, [
+      el("summary", {}, t("계산식 보기", "Show the program")),
+      el("pre", { "data-i18n-skip": "", "data-raw": "" }, el("code", {}, String(payload.program || ""))),
+    ]));
   }
 
   /** One line from the source to the target. Each step says in words and with a sign whether it lets the traffic through. */
