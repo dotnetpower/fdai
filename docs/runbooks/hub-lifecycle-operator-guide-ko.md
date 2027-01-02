@@ -1,8 +1,8 @@
 ---
 title: Hub 수명 주기 운영자 가이드
 translation_of: hub-lifecycle-operator-guide.md
-translation_source_sha: 4b3d458c88b29060fb3fb3c32bb65055be2cd5a7
-translation_revised: 2026-11-30
+translation_source_sha: f74f65601a76f7790d5bfa0db643c1a070a130fe
+translation_revised: 2027-01-02
 ---
 # Hub 수명 주기 운영자 가이드
 
@@ -157,11 +157,14 @@ AI가 비밀값을 만들거나 알고 보관해야 운영할 수 있는 구조�
 3. 대기 요청을 엽니다. 화면에 **Requested by installation Agent**와 짧은 object ID가
    표시되거나, 직접 업로드한 파일이면 **Requested by operator**가 표시됩니다.
 4. 이 화면과 별도의 경로(예: 키 관리자)로 설치본 키 ID를 받아 요청의 키 ID와 비교합니다.
-5. **Approver**에 승인자를 입력하고 **Verified key id**에 독립적으로 확인한 ID를 직접
+5. **업데이트 방식**을 고릅니다. **자동(기본)**이면 승인 직후 허용된 가장 새로운 릴리스로
+   업데이트를 시작하며, 화면에 그 릴리스가 표시됩니다. **직접 승인**이면 설치본 화면에서 릴리스를
+   승인할 때까지 아무것도 시작하지 않습니다. 방식은 나중에 그 화면에서 바꿀 수 있습니다.
+6. **Approver**에 승인자를 입력하고 **Verified key id**에 독립적으로 확인한 ID를 직접
    입력합니다. **Rejection reason**은 비워 둡니다. 신원이 같을 때만 **Accept enrollment**를
    누릅니다. Agent는 자기 요청을 승인하거나 반려할 수 없습니다.
-6. **Installations**에 설치본이 나타나는지 확인합니다. 소유권, 설정, 계획이 준비되기
-   전에는 관리 대상 Entity, 현재 release, Plan이 없는 것이 정상입니다.
+7. **Installations**에 설치본이 나타나는지 확인합니다. 자동 업데이트이고 화면에 릴리스가
+   표시됐다면 Plan이 바로 생깁니다.
 
 Agent 제출은 배포가 설치본을 Agent ID에 연결한 경우에만 가능합니다. 제출 기한은 서명된 요청의
 5분 신선도 제한이며 설치본의 사용 기간이 아닙니다.

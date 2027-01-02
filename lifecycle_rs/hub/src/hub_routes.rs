@@ -678,7 +678,68 @@ async fn handle_get_pending(State(st): State<Arc<LifecycleHubState>>, AxPath(ins
     let Some(item) = guard.pending_enrollments.get(&inst_id) else {
         return err_resp(&HubError::not_found("not_pending"));
     };
-    json_resp(StatusCode::OK, &json!(item))
+    let mut shown = json!(item);
+    shown["starts_release_id"] = json!(starts_release(&st, &guard, &inst_id, item));
+    json_resp(StatusCode::OK, &shown)
+}
+
+/// The release that starts at once when this request is accepted with automatic updates. Nothing is stored.
+fn starts_release(st: &LifecycleHubState, data: &crate::hub_state_model::PersistedLifecycleHubData, inst_id: &str, pending: &PendingEnrollmentRecord) -> Option<String> {
+    let mut draft = data.clone();
+    draft.installations.insert(inst_id.to_string(), enrolled(inst_id, pending.clone(), "auto"));
+    let evaluation = st.evaluate_and_plan_locked(&mut draft, inst_id).ok()?;
+    evaluation.target_release_id.filter(|_| evaluation.outcome == "issued")
+}
+
+fn enrolled(inst_id: &str, pending: PendingEnrollmentRecord, policy: &str) -> InstallationRecord {
+    let set_dig = compute_settings_digest(None, &[], 60);
+    InstallationRecord {
+        installation_id: inst_id.to_string(),
+        enrollment: String::from("enrolled"),
+        installation_key_id: pending.installation_key_id,
+        installation_public_key_b64: pending.installation_public_key_b64,
+        channel: pending.channel,
+        version_range: pending.version_range,
+        region: pending.region,
+        allowed_regions: pending.allowed_regions,
+        windows: Vec::new(),
+        plan_duration_minutes: 60,
+        upgrade_policy: policy.to_string(),
+        approved_target_release: None,
+        product: None,
+        settings_digest: set_dig,
+        configuration_digest: pending.configuration_digest,
+        reported_at: pending.reported_at,
+        schema_revision: pending.schema_revision,
+        current_release: pending.entities.first().and_then(|e| e.release_id.clone()),
+        health: pending.entities.first().and_then(|e| e.health.clone()).or_else(|| Some(String::from("healthy"))),
+        entities: pending.entities,
+        suppressions: Vec::new(),
+        last_evaluation: None,
+        plan_sequence: 0,
+        console_url: pending.console_url,
+        entitlement_status: pending.current_edition.as_deref().map(|ed| {
+            if crate::hub_state::edition_requires_entitlement(ed) {
+                String::from("not-activated")
+            } else {
+                String::from("lite-free")
+            }
+        }),
+        current_edition: pending.current_edition,
+        desired_edition: None,
+        approved_target_edition: None,
+        allow_trial_watermark_upgrade: false,
+        override_maintenance_window: false,
+        desired_stencil_panels: Vec::new(),
+        database_mode: pending.database_mode,
+        observed_workloads: vec![
+            String::from("core-control-plane"),
+            String::from("operator-service"),
+            String::from("console-v1"),
+        ],
+        applied_command_ids: Vec::new(),
+        command_block_reason: None,
+    }
 }
 
 async fn handle_list_bindable(State(st): State<Arc<LifecycleHubState>>) -> Response {
@@ -693,6 +754,10 @@ async fn handle_list_bindable(State(st): State<Arc<LifecycleHubState>>) -> Respo
     json_resp(StatusCode::OK, &json!({"installations": items}))
 }
 
+fn is_upgrade_policy(policy: &str) -> bool {
+    matches!(policy, "auto" | "manual" | "patch-only-auto")
+}
+
 async fn handle_approve_enrollment(
     State(st): State<Arc<LifecycleHubState>>,
     AxPath(inst_id): AxPath<String>,
@@ -701,6 +766,8 @@ async fn handle_approve_enrollment(
     let (_, body) = match read_json_limited(req, MAX_APPROVAL_BYTES, &st.remote_policy).await { Ok(v) => v, Err(e) => return err_resp(&e) };
     let key_id = body.get("installation_key_id").and_then(Value::as_str).unwrap_or("").trim();
     if key_id.is_empty() { return err_resp(&HubError::unprocessable("approval_invalid")); }
+    let policy = body.get("upgrade_policy").and_then(Value::as_str).map_or("auto", str::trim);
+    if !is_upgrade_policy(policy) { return err_resp(&HubError::unprocessable("upgrade_policy_invalid")); }
     let res = st.mutate_and_persist(|draft| {
         let Some(pending) = draft.pending_enrollments.get(&inst_id).cloned() else {
             return Err(HubError::not_found("not_pending"));
@@ -709,54 +776,7 @@ async fn handle_approve_enrollment(
             return Err(HubError::conflict("installation_key_mismatch"));
         }
         draft.pending_enrollments.remove(&inst_id);
-        let set_dig = compute_settings_digest(None, &[], 60);
-        draft.installations.insert(inst_id.clone(), InstallationRecord {
-            installation_id: inst_id.clone(),
-            enrollment: String::from("enrolled"),
-            installation_key_id: pending.installation_key_id,
-            installation_public_key_b64: pending.installation_public_key_b64,
-            channel: pending.channel,
-            version_range: pending.version_range,
-            region: pending.region,
-            allowed_regions: pending.allowed_regions,
-            windows: Vec::new(),
-            plan_duration_minutes: 60,
-            upgrade_policy: String::from("auto"),
-            approved_target_release: None,
-            product: None,
-            settings_digest: set_dig,
-            configuration_digest: pending.configuration_digest,
-            reported_at: pending.reported_at,
-            schema_revision: pending.schema_revision,
-            current_release: pending.entities.first().and_then(|e| e.release_id.clone()),
-            health: pending.entities.first().and_then(|e| e.health.clone()).or_else(|| Some(String::from("healthy"))),
-            entities: pending.entities,
-            suppressions: Vec::new(),
-            last_evaluation: None,
-            plan_sequence: 0,
-            console_url: pending.console_url,
-            entitlement_status: pending.current_edition.as_deref().map(|ed| {
-                if crate::hub_state::edition_requires_entitlement(ed) {
-                    String::from("not-activated")
-                } else {
-                    String::from("lite-free")
-                }
-            }),
-            current_edition: pending.current_edition,
-            desired_edition: None,
-            approved_target_edition: None,
-            allow_trial_watermark_upgrade: false,
-            override_maintenance_window: false,
-            desired_stencil_panels: Vec::new(),
-            database_mode: pending.database_mode,
-            observed_workloads: vec![
-                String::from("core-control-plane"),
-                String::from("operator-service"),
-                String::from("console-v1"),
-            ],
-            applied_command_ids: Vec::new(),
-            command_block_reason: None,
-        });
+        draft.installations.insert(inst_id.clone(), enrolled(&inst_id, pending, policy));
         LifecycleHubState::append_audit(draft, "enrollment_approved", &inst_id, key_id);
         let _ = st.evaluate_and_plan_locked(draft, &inst_id);
         Ok(())
@@ -1239,11 +1259,13 @@ async fn handle_post_execution_settings(
     let (_, body) = match read_json_limited(req, MAX_APPROVAL_BYTES, &st.remote_policy).await { Ok(v) => v, Err(e) => return err_resp(&e) };
     let expected = body.get("expected_settings_digest").and_then(Value::as_str).unwrap_or("").trim();
     let conf = body.get("confirmation").and_then(Value::as_str).unwrap_or("");
-    if conf != inst_id || expected.is_empty() {
+    // The screen asks for the longer sentence.
+    let is_confirmed = conf == inst_id || conf == format!("update execution settings {inst_id} {expected}");
+    if !is_confirmed || expected.is_empty() {
         return err_resp(&HubError::unprocessable("execution_settings_invalid"));
     }
     if let Some(pol) = body.get("upgrade_policy").and_then(Value::as_str) {
-        if !matches!(pol.trim(), "auto" | "manual" | "patch-only-auto") {
+        if !is_upgrade_policy(pol.trim()) {
             return err_resp(&HubError::unprocessable("upgrade_policy_invalid"));
         }
     }

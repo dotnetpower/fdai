@@ -90,6 +90,8 @@ export interface ExecutionSettings {
   plan_duration_minutes: number;
 }
 
+export type UpgradePolicy = "auto" | "manual" | "patch-only-auto";
+
 export interface ExecutionSettingsRequest {
   request_id: string;
   expected_settings_digest: string;
@@ -232,6 +234,7 @@ export interface InstallationDetail {
     region: string;
     allowed_regions: readonly string[];
     windows: readonly MaintenanceWindow[];
+    upgrade_policy?: UpgradePolicy;
   };
   configuration_digest: string;
   reported_at: string;
@@ -295,6 +298,8 @@ export interface PendingEnrollment {
   entities: readonly EntityView[];
   reported_at: string;
   schema_revision: number;
+  // The release that starts at once when this request is accepted with automatic updates.
+  starts_release_id?: string | null;
 }
 
 export interface ReleaseInventoryItem {
@@ -1262,6 +1267,26 @@ export const hubApi = {
         method: "POST", body: JSON.stringify(body), signal: AbortSignal.timeout(10_000),
       },
     ),
+  setUpgradePolicy: (installationId: string, settingsDigest: string, policy: UpgradePolicy) =>
+    request<{ changed: boolean; settings_digest: string }>(
+      `/v1/installations/${encodeURIComponent(installationId)}/execution-settings`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          expected_settings_digest: settingsDigest, confirmation: installationId, upgrade_policy: policy,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      },
+    ),
+  approveUpgrade: (installationId: string, releaseId: string) =>
+    request<{ outcome: string; plan_id: string | null }>(
+      `/v1/installations/${encodeURIComponent(installationId)}/approve-upgrade`,
+      {
+        method: "POST",
+        body: JSON.stringify({ target_release_id: releaseId, confirmation: releaseId }),
+        signal: AbortSignal.timeout(10_000),
+      },
+    ),
   bindApplication: (installationId: string, body: ApplicationBindingRequest) =>
     request<{ changed: boolean; settings_digest: string }>(
       `/v1/installations/${encodeURIComponent(installationId)}/application-binding`,
@@ -1285,12 +1310,14 @@ export const hubApi = {
     request<{ enrollments: readonly PendingEnrollment[] }>("/v1/enrollments/pending"),
   getPendingEnrollment: (installationId: string) =>
     request<PendingEnrollment>(`/v1/enrollments/pending/${encodeURIComponent(installationId)}`),
-  approveEnrollment: (installationId: string, approver: string, installationKeyId: string) =>
+  approveEnrollment: (
+    installationId: string, approver: string, installationKeyId: string, upgradePolicy: "auto" | "manual",
+  ) =>
     request<{ enrolled: string }>(
       `/v1/installations/${encodeURIComponent(installationId)}/enrollment/approve`,
       {
         method: "POST",
-        body: JSON.stringify({ approver, installation_key_id: installationKeyId }),
+        body: JSON.stringify({ approver, installation_key_id: installationKeyId, upgrade_policy: upgradePolicy }),
       },
     ),
   rejectEnrollment: (installationId: string, approver: string, reason: string) =>

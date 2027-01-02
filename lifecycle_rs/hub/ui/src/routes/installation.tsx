@@ -13,6 +13,7 @@ import { ConstraintResults } from "../components/constraint-results";
 import { ExecutionSettingsPanel } from "../components/execution-settings";
 import { ApplicationBindingPanel } from "../components/application-binding";
 import { EditionUpgradePanel } from "../components/edition-upgrade-panel";
+import { UpdatePolicyPanel } from "../components/update-policy-panel";
 import { InstallationAdminPanel } from "../components/installation-admin-panel";
 import { formatDurationMinutes, formatOptionalCount, formatOptionalTimestamp, formatRelative, formatTimestamp } from "../format";
 import { useAsync } from "../hooks/use-async";
@@ -176,6 +177,16 @@ export function InstallationPage({ installationId }: { installationId: string })
               installation={installation}
               releases={releases.status === "ready" ? releases.data.releases : null}
             />
+
+            {installation.enrollment === "enrolled" && (
+              <UpdatePolicyPanel
+                installation={installation}
+                onChanged={(msg) => {
+                  setNotice(msg);
+                  detail.reload();
+                }}
+              />
+            )}
 
             <details class="installation-technical">
               <summary>{tr(locale, "Technical details", "기술 세부 정보")}</summary>

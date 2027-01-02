@@ -829,3 +829,69 @@ async fn edition_upgrade_enforces_maintenance_window_override_and_revokes_approv
 
     srv.abort();
 }
+
+#[tokio::test]
+async fn an_approval_says_what_starts_and_manual_starts_nothing() {
+    let st = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let release = crate::hub_state::AcceptedCatalogRelease {
+        release_id: String::from("0.5.2"),
+        digest: sha256_hex(b"0.5.2"),
+        source_commit: "a".repeat(40),
+        platform_tag: String::from("v0.5.2"),
+        channels: vec![String::from("RELEASE")],
+        schema_target: Some(1),
+        schema_range: None,
+        images: vec![json!({"component": "console-v1", "image_digest": format!("sha256:{}", "1".repeat(64))})],
+        source_registry: Some(String::from("crvendor.azurecr.io")),
+        recall_notices: Vec::new(),
+        recalled: false,
+    };
+    st.data.write().expect("write").accepted_catalog = Some(crate::hub_state::AcceptedCatalogState {
+        revision: 2,
+        sha256: sha256_hex(b"cat"),
+        expires_at: String::from("2099-01-01T00:00:00Z"),
+        releases: vec![release],
+        channels: BTreeMap::from([(String::from("RELEASE"), vec![String::from("0.5.2")])]),
+    });
+    let app = build_lifecycle_hub_router_with_state(st.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+    for (id, runs, policy, starts, plan) in [
+        ("inst-default", "0.5.1", None, Some("0.5.2"), StatusCode::OK),
+        ("inst-manual", "0.5.1", Some("manual"), Some("0.5.2"), StatusCode::NO_CONTENT),
+        ("inst-newest", "0.5.2", None, None, StatusCode::NO_CONTENT),
+    ] {
+        let path = format!("/v1/installations/{id}");
+        let entity = json!({"entity_id": "core", "kind": "application", "managed": true, "release_id": runs, "health": "healthy"});
+        let request = json!({"installation_key_id": "key-01", "channel": "RELEASE", "entities": [entity]});
+        assert_eq!(send_req(port, "POST", &format!("{path}/enrollment"), Some(request.to_string())).await.0, StatusCode::ACCEPTED);
+        let (_, shown) = send_req(port, "GET", &format!("/v1/enrollments/pending/{id}"), None).await;
+        let shown: Value = serde_json::from_slice(&shown).expect("pending");
+        assert_eq!(shown["starts_release_id"].as_str(), starts, "{id}");
+        assert!(st.data.read().expect("read").plans.values().all(|one| one.installation_id != id), "a look stores nothing");
+
+        let mut approval = json!({"installation_key_id": "key-01", "upgrade_policy": "never"});
+        assert_eq!(send_req(port, "POST", &format!("{path}/enrollment/approve"), Some(approval.to_string())).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+        approval.as_object_mut().expect("object").remove("upgrade_policy");
+        if let Some(policy) = policy {
+            approval["upgrade_policy"] = json!(policy);
+        }
+        assert_eq!(send_req(port, "POST", &format!("{path}/enrollment/approve"), Some(approval.to_string())).await.0, StatusCode::OK);
+        assert_eq!(send_req(port, "GET", &format!("{path}/plan"), None).await.0, plan, "{id}");
+    }
+
+    // The sentence that the screen asks for is accepted, and only for the settings it was written about.
+    let path = "/v1/installations/inst-manual/execution-settings";
+    let (_, settings) = send_req(port, "GET", path, None).await;
+    let settings: Value = serde_json::from_slice(&settings).expect("settings");
+    let digest = settings["settings_digest"].as_str().expect("digest");
+    for (said, code) in [("other", StatusCode::UNPROCESSABLE_ENTITY), (digest, StatusCode::OK)] {
+        let body = json!({"expected_settings_digest": digest, "upgrade_policy": "manual",
+            "confirmation": format!("update execution settings inst-manual {said}")});
+        assert_eq!(send_req(port, "POST", path, Some(body.to_string())).await.0, code);
+    }
+    srv.abort();
+}
