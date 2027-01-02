@@ -237,6 +237,7 @@ mod tests {
             sound_points: Vec::new(),
             causes: Vec::new(),
             lesson: Value::Null,
+            added: Vec::new(),
             screens: String::new(),
             scope: chat_scope::AppliedScope::default(),
             asked_plan: None,

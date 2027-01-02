@@ -1121,6 +1121,7 @@ pub(super) fn parse_stream_request(val: &Value) -> ParsedStreamRequest {
         selected_node,
         busy_mode,
         attachments,
+        run_id: super::steering::run_of(val),
         attachment_analysis_token: extract_attachment_token_from_json(val),
         kept_attachment: kept_attachment_from_json(val),
         mutation_blocked,
@@ -1132,6 +1133,7 @@ pub(super) fn parse_stream_request(val: &Value) -> ParsedStreamRequest {
         screen_text: super::screen_text::parse_screen_text(val),
         viewer: PrivateDataViewer::default(),
         plan_again: None,
+        trial_procedures: None,
         agreed_inside: super::inside_machines::agreed(val),
         agreed_calls: val["agreed_calls"].as_array().into_iter().flatten().take(4).cloned().collect(),
     }

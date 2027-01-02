@@ -231,6 +231,8 @@
       [buildAgentHead(badgeEl, askedSlot), refsRail.el, firstWordsEl, proseWrap, draftNote, rightsSlot, surfaceSlot, evidenceEl, recordEl, footEl]
     );
     transcriptEl.appendChild(agentTurn);
+    const added = createAddedWords(newRunId(), agentTurn);
+    runningAnswer = added;
     if (scrollerEl) scrollerEl.scrollTop = scrollerEl.scrollHeight;
     const follower = createScrollFollower(scrollerEl);
 
@@ -276,6 +278,7 @@
     const askedAgents = window.fdaiAgentMentions ? window.fdaiAgentMentions.inText(text) : [];
     const askedResources = window.fdaiAgentMentions ? window.fdaiAgentMentions.resourcesIn(text) : [];
     const reqBody = {
+      run_id: added.runId,
       message: text,
       ...(askedAgents.length ? { asked_agents: askedAgents } : {}),
       ...(askedResources.length ? { asked_resources: askedResources } : {}),
@@ -300,8 +303,9 @@
     let lastMeasurement = "not-measured";
     let lastRequestId = "";
     let lastPolicyGuard = "read_only_enforced";
+    const attachmentFiles = Array.isArray(p.attachmentFiles) ? p.attachmentFiles : [];
     // A question that continues about the file of an earlier one. The server decides whether it does.
-    if (!p.attachmentFile && keptFiles.has(reqBody.session_id)) reqBody.kept_attachment = keptFiles.get(reqBody.session_id);
+    if (!attachmentFiles.length && keptFiles.has(reqBody.session_id)) reqBody.kept_attachment = keptFiles.get(reqBody.session_id);
     let resolvedSessionId = reqBody.session_id;
     let firstDeltaSeen = false;
     let pendingDonePayload = null;
@@ -315,6 +319,7 @@
       skeletonEl.remove();
       firstWordsEl.remove();
       recordEl.prepend(refsRail.el);
+      added.closed();
     };
 
     if (p.signal && typeof p.signal.addEventListener === "function") {
@@ -429,6 +434,8 @@
         if (payload.session_id) resolvedSessionId = String(payload.session_id);
         window.fdaiAnswerReady?.started(resolvedSessionId, lastRequestId, text);
         if (typeof p.onEvent === "function") p.onEvent("meta", payload);
+      } else if (evName === "steered") {
+        if (Array.isArray(payload.ids)) added.taken(payload.ids);
       } else if (evName === "trajectory") {
         trajWidget.upsertStep(payload);
         refsRail.ingestStep(payload);
@@ -538,26 +545,19 @@
       turnCtrl.abort();
     }, 300000);
     // Reading an image takes the model up to a minute, and the page hears nothing until then.
-    resetIdleWatchdog(p.attachmentFile ? 85000 : 25000);
+    resetIdleWatchdog(attachmentFiles.length ? 85000 : 25000);
 
     let attachedXlsxExport = null;
     try {
-      if (p.attachmentFile && typeof p.attachmentFile === "object" && typeof p.attachmentFile.size === "number") {
-        const up = await uploadAttachmentForAnalysis(p.attachmentFile, turnCtrl.signal);
-        if (up && up.analysis_token) {
-          reqBody.attachment_analysis_token = String(up.analysis_token);
-          if (up.more_questions) keptFiles.set(reqBody.session_id, { token: reqBody.attachment_analysis_token, name: String(up.filename || "") });
-          else keptFiles.delete(reqBody.session_id);
-        }
-        if (up && up.xlsx_export_supported && up.xlsx_export_url) {
-          const safeUrl = safeInternalHref(up.xlsx_export_url, "");
-          if (safeUrl) {
-            attachedXlsxExport = {
-              url: safeUrl,
-              filename: String(up.filename || "fdai-log-summary.json"),
-            };
-          }
-        }
+      if (attachmentFiles.length) {
+        const read = await Promise.all(attachmentFiles.map((file) => uploadAttachmentForAnalysis(file, turnCtrl.signal, attachmentFiles.length > 1)));
+        const up = read.length > 1 ? await joinAttachments(read, turnCtrl.signal) : read[0];
+        reqBody.attachment_analysis_token = String(up.analysis_token);
+        if (up.more_questions) keptFiles.set(reqBody.session_id, { token: reqBody.attachment_analysis_token, name: String(up.filename || "") });
+        else keptFiles.delete(reqBody.session_id);
+        const report = read.find((one) => one.xlsx_export_supported && one.xlsx_export_url);
+        const safeUrl = report ? safeInternalHref(report.xlsx_export_url, "") : "";
+        if (safeUrl) attachedXlsxExport = { url: safeUrl, filename: String(report.filename || "fdai-log-summary.json") };
       }
       const lent = takeLentSignIn(text);
       const agreed = takeAgreedCalls(text);
@@ -740,6 +740,7 @@
         answer: streamBuf.getText(),
         trajectory: trajWidget.getSteps(),
         meta: lastMeta,
+        unread: added.left(),
       };
     } catch (err) {
       skeletonEl.remove();
@@ -790,10 +791,12 @@
           agentTurn.replaceWith(...holder.childNodes);
         });
       }
-      return { ok: false, error: isTimeoutAbort ? timedOutReason : String(err), sessionId: resolvedSessionId };
+      return { ok: false, error: isTimeoutAbort ? timedOutReason : String(err), sessionId: resolvedSessionId, unread: added.left() };
     } finally {
       if (idleTimer) window.clearTimeout(idleTimer);
       if (hardTimer) window.clearTimeout(hardTimer);
+      added.closed();
+      if (runningAnswer === added) runningAnswer = null;
       window.clearTimeout(offerTimer);
       offerNote?.remove();
       window.fdaiAnswerReady?.left(resolvedSessionId);
@@ -997,15 +1000,17 @@
     return found ? tUi(known[found], message) : "";
   }
 
-  async function uploadAttachmentForAnalysis(file, signal) {
+  async function uploadAttachmentForAnalysis(file, signal, named) {
+    /* With several files the message says which one it was. */
+    const which = named && file ? `${file.name}: ` : "";
     if (!file || typeof file.size !== "number" || file.size <= 0) {
       const e = new Error("empty_attachment");
-      e.publicMessage = tUi("첨부 파일이 비어 있습니다.", "Uploaded attachment is empty.");
+      e.publicMessage = which + tUi("첨부 파일이 비어 있습니다.", "Uploaded attachment is empty.");
       throw e;
     }
     if (file.size > MAX_CLIENT_ATTACHMENT_BYTES) {
       const e = new Error("attachment_too_large");
-      e.publicMessage = tUi("첨부 파일이 최대 인메모리 분석 한도(160 MiB)를 초과했습니다.", "Attachment exceeds maximum in-memory analysis limit (160 MiB).");
+      e.publicMessage = which + tUi("첨부 파일이 최대 인메모리 분석 한도(160 MiB)를 초과했습니다.", "Attachment exceeds maximum in-memory analysis limit (160 MiB).");
       throw e;
     }
     const resp = await fetch("/api/v1/chat/analyze-attachment", {
@@ -1020,10 +1025,27 @@
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok || !data || !data.ok || !data.analysis_token) {
       const e = new Error(`attachment_http_${resp.status}`);
-      e.publicMessage =
+      e.publicMessage = which + (
         imageRefusal(data && data.error && data.error.message) ||
         (data && data.error && data.error.message) ||
-        tUi("첨부 파일을 읽지 못했습니다 (문서 .pdf .docx .pptx .txt .md, 표 .csv .xlsx .json .jsonl, 로그 .log, 설정 파일과 코드 지원).", "The attached file could not be read (documents .pdf .docx .pptx .txt .md, tables .csv .xlsx .json .jsonl, logs .log, settings and code are supported).");
+        tUi("첨부 파일을 읽지 못했습니다 (문서 .pdf .docx .pptx .txt .md, 표 .csv .xlsx .json .jsonl, 로그 .log, 설정 파일과 코드 지원).", "The attached file could not be read (documents .pdf .docx .pptx .txt .md, tables .csv .xlsx .json .jsonl, logs .log, settings and code are supported)."));
+      throw e;
+    }
+    return data;
+  }
+
+  /* One result of several, so that a further question and another console use the files as one. */
+  async function joinAttachments(read, signal) {
+    const resp = await fetch("/api/v1/chat/join-attachments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tokens: read.map((one) => one.analysis_token) }),
+      signal,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.ok || !data.analysis_token) {
+      const e = new Error(`attachment_join_http_${resp.status}`);
+      e.publicMessage = tUi("첨부한 파일들을 함께 읽지 못했습니다. 파일을 다시 첨부해 주세요.", "The attached files could not be read together. Attach them again.");
       throw e;
     }
     return data;
@@ -1034,6 +1056,8 @@
     inspectAttachmentPreflight,
     buildCliOffloadGuidanceCard,
     uploadAttachmentForAnalysis,
+    addToRunningAnswer,
+    saveAnswerFile,
     makeBadge,
     setBadge,
     safeInternalHref,

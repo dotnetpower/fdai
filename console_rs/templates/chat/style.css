@@ -1875,45 +1875,6 @@
       border-color: var(--cs-edge);
     }
 
-    .cd-attachment-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 3px 9px;
-      border-radius: var(--cs-radius-badge);
-      border: 1px solid var(--cs-edge);
-      background: var(--cs-shade);
-      font-size: 12px;
-      color: var(--cs-text);
-      max-width: 100%;
-      width: fit-content;
-      margin-bottom: 4px;
-    }
-
-    .cd-attachment-chip > span {
-      min-width: 0;
-      flex: 1 1 auto;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .cd-attachment-chip > button {
-      flex: 0 0 auto;
-      min-width: 28px;
-      min-height: 28px;
-      padding: 0;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      line-height: 1;
-      border-radius: var(--cs-radius-sm);
-    }
-
-    .cd-attachment-chip[hidden] {
-      display: none;
-    }
-
     .cd-composer-foot {
       font-size: 12px;
       color: var(--cs-text-soft);

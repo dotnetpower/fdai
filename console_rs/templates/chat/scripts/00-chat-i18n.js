@@ -357,8 +357,9 @@
       "응답 중 새 질문 처리": "New prompt while streaming",
       "현재 답변이 나오는 동안 새 질문을 어떻게 처리할지 고릅니다.":
         "Choose how new prompts are handled while a response is streaming.",
-      "완료 후 이어 묻기는 현재 답변을 끝까지 본 뒤 다음 질문을 실행하고, 중단 후 바로 묻기는 즉시 새 질문으로 전환합니다.":
-        "Queue after current waits until the current answer finishes; interrupt & ask switches immediately.",
+      "지금 조사에 덧붙이기는 조사하는 중에 쓴 말을 다음 조회에 반영합니다. 완료 후 이어 묻기는 답변이 끝난 뒤에 묻고, 중단 후 바로 묻기는 지금 답변을 멈춥니다.":
+        "Add to this look takes your words into the next read. Queue after current asks them after the answer, and interrupt & ask stops the answer now.",
+      "지금 조사에 덧붙이기": "Add to this look",
       "완료 후 이어 묻기": "Queue after current",
       "중단 후 바로 묻기": "Interrupt & ask now",
       "답변 생성 중지": "Stop generating response",

@@ -2385,7 +2385,7 @@ if [[ -n "$ACCOUNT_PHOTO_STATUS" ]]; then
     fdai_photo_grant_command "$ACCOUNT_PHOTO_PRINCIPAL" | sed 's/^/      /'
   fi
 fi
-[[ "$ICON_PATHS_PENDING" -eq 0 ]] || echo "  Open Pages       : the FDAI icon files and the Teams start page (${FDAI_CONSOLE_OPEN_PATHS[*]}) will open without a sign-in"
+[[ "$ICON_PATHS_PENDING" -eq 0 ]] || echo "  Open Pages       : the FDAI icon files, the Teams start page and the address for signed calls of other systems (${FDAI_CONSOLE_OPEN_PATHS[*]}) will open without a sign-in"
 echo "  M365 Mail App    : ${MAIL_APP_STATUS}"
 if [[ "$MAIL_APP_PENDING" -eq 1 ]]; then
   for _mp in "${MAIL_APP_PLAN[@]}"; do echo "    - ${_mp}"; done

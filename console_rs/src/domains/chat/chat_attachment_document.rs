@@ -41,6 +41,33 @@ pub(super) struct AttachedDocument {
     /// The masked name of each address in the table, by the hash of the address.
     #[serde(default)]
     pub(super) masked: BTreeMap<String, String>,
+    /// The files of a question with several ones. The fields above are empty then.
+    #[serde(default)]
+    pub(super) files: Vec<(String, AttachedDocument)>,
+}
+
+/// A file up to this length is a message, such as the one of an alert, and its names are what the question is about.
+const SHORT_CHARS: usize = 4000;
+
+impl AttachedDocument {
+    /// The whole text of a short file. A question that says "this alert" finds the named resources with it.
+    pub(super) fn short_text(&self) -> Option<String> {
+        let parts = each_file("", self).into_iter().flat_map(|(_, file)| file.parts.iter().map(|(_, text)| text.as_str()));
+        let text = parts.collect::<Vec<_>>().join("\n");
+        (!text.is_empty() && text.chars().count() <= SHORT_CHARS).then_some(text)
+    }
+}
+
+/// The file itself, or each of several files with its name.
+pub(super) fn each_file<'a>(filename: &'a str, document: &'a AttachedDocument) -> Vec<(&'a str, &'a AttachedDocument)> {
+    if document.files.is_empty() {
+        return vec![(filename, document)];
+    }
+    document.files.iter().map(|(name, file)| (name.as_str(), file)).collect()
+}
+
+pub(super) fn columns_of(document: &AttachedDocument) -> Vec<String> {
+    each_file("", document).into_iter().flat_map(|(_, file)| file.table.columns.iter().cloned()).collect()
 }
 
 /// `None` when the file is no document of a kind that is read here.
@@ -169,7 +196,7 @@ fn terms(text: &str) -> BTreeSet<String> {
 
 /// The parts that fit, in the order of the document: its beginning, and then the parts that share the
 /// rarest terms with the question.
-fn parts_to_read(document: &AttachedDocument, question: &str) -> BTreeSet<usize> {
+fn parts_to_read(document: &AttachedDocument, question: &str, room: usize) -> BTreeSet<usize> {
     let by_line = document.unit == LINES;
     let sizes: Vec<usize> = document.parts.iter().map(|part| read_size(by_line, part)).collect();
     let asked = terms(question);
@@ -197,7 +224,7 @@ fn parts_to_read(document: &AttachedDocument, question: &str) -> BTreeSet<usize>
     let mut chosen = BTreeSet::new();
     for (part, _) in order {
         // Something is read in any case, also when one part alone is too long.
-        if chosen.is_empty() || used + sizes[part] <= DOCUMENT_CHARS {
+        if chosen.is_empty() || used + sizes[part] <= room {
             used += sizes[part];
             chosen.insert(part);
         }
@@ -218,7 +245,7 @@ fn labelled(by_line: bool, unit: &str, (number, text): &(usize, String)) -> Vec<
 }
 
 /// The document as the record that answers the question.
-fn document_record(filename: &str, document: &AttachedDocument, question: &str) -> LookupResult {
+fn document_record(filename: &str, document: &AttachedDocument, question: &str, room: usize) -> LookupResult {
     let unit = document.unit.as_str();
     let mut record = LookupResult {
         source: String::from("attachment"),
@@ -230,7 +257,7 @@ fn document_record(filename: &str, document: &AttachedDocument, question: &str) 
         ..LookupResult::default()
     };
     let by_line = unit == LINES;
-    let chosen = parts_to_read(document, question);
+    let chosen = parts_to_read(document, question, room);
     if by_line {
         record.lines[0] = String::from("This is what the file says. It is no measurement of Azure, so name the file as the source of every statement from it. The counts were made over the whole file. Lines have their number in front: name it for what you quote.");
         record.lines.extend(document.overview.iter().cloned());
@@ -253,7 +280,7 @@ fn document_record(filename: &str, document: &AttachedDocument, question: &str) 
         record.listed += 1;
         for (label, piece) in labelled(by_line, unit, part) {
             used += piece.chars().count() + LABEL_CHARS;
-            if used > DOCUMENT_CHARS {
+            if used > room {
                 record.lines.push(format!("The rest of {label} is NOT shown here. Say that only its beginning was read."));
                 record.listed -= 1;
                 break;
@@ -289,7 +316,9 @@ fn pieces(text: &str) -> Vec<String> {
 
 /// The attached document first, and then what was read for the names in the question.
 pub(super) fn with_document(mut planned: PlannedEvidence, filename: &str, document: &AttachedDocument, question: &str) -> PlannedEvidence {
-    planned.results.insert(0, document_record(filename, document, question));
+    let files = each_file(filename, document);
+    let room = DOCUMENT_CHARS / files.len();
+    drop(planned.results.splice(0..0, files.into_iter().map(|(name, file)| document_record(name, file, question, room))));
     planned
 }
 
@@ -344,7 +373,7 @@ mod tests {
         let document = read_document("a.pdf", "pdf", &pdf).expect("a document").expect("text");
         assert_eq!(document.unit, "page");
         assert_eq!(document.parts[0].0, 1);
-        let record = document_record("runbook.pdf", &document, "");
+        let record = document_record("runbook.pdf", &document, "", DOCUMENT_CHARS);
         assert_eq!(record.total, Some(i64::try_from(document.total_parts).expect("small")));
         assert!(record.lines.iter().any(|line| line.starts_with("[page 1] ")));
     }
@@ -357,7 +386,7 @@ mod tests {
             total_parts: 14,
             ..AttachedDocument::default()
         };
-        let record = document_record("long.pdf", &document, "구역 31은 한도가 얼마야?");
+        let record = document_record("long.pdf", &document, "구역 31은 한도가 얼마야?", DOCUMENT_CHARS);
         assert!(record.lines[1].contains("Only 2 of 12 pages with text were read") && record.lines[1].contains(": 1, 11."));
         assert_eq!(record.listed, 2);
         assert!(record.lines[2].starts_with("2 of 14 pages hold no readable text"));

@@ -1158,10 +1158,11 @@ const SCENARIOS = {
   async "a picked tool can wait for the person who asks"(browser, origin) {
     const tool = (ask) => ({ name: "search_issues", title: "Search issues", description: "Finds issues", hash: "h1", blocked: null, picked: "ready", ask });
     const connection = (ask) => ({ id: 1, name: "Code", address: "https://tools.example.com/mcp", on: true, has_token: true, ready_tools: 1, history: ask ? [{ what: "tool_ask", tool: "search_issues", by: "Kim", at_ms: 1798800000000 }] : [],
-      tools: [tool(ask), { ...tool(false), name: "list_branches", picked: null }], test: { at_ms: 1798800000000, problem: null, server_name: "x", server_version: "1", protocol: "1", skipped: 0 } });
+      tools: [tool(ask), { ...tool(false), name: "list_branches", picked: null }, { ...tool(false), name: "issue_write", picked: null, write: true, unsaid: true }, { ...tool(false), name: "delete_file", picked: null, write: true, blocked: "destructive" }], test: { at_ms: 1798800000000, problem: null, server_name: "x", server_version: "1", protocol: "1", skipped: 0 } });
     for (const look of [{ lang: "ko", width: 1440 }, { lang: "en", width: 390 }]) {
       const page = await open(browser, origin, `/settings/integrations?lang=${look.lang}`, {
         "/api/v1/settings/mcp-connections": { connections: [connection(false)], may_change: true, most: 5 },
+        "POST /api/v1/settings/mcp-connections/tool": { ok: true, connection: { ...connection(true), tools: [tool(true), { ...tool(false), name: "issue_write", write: true }] } },
         "POST /api/v1/settings/mcp-connections/ask": { ok: true, connection: connection(true) },
       }, { viewport: { width: look.width, height: 1000 }, locale: look.lang === "ko" ? "ko-KR" : "en-US" });
       await page.locator('[role="tab"][data-int-tab="tools"]').click();
@@ -1172,6 +1173,16 @@ const SCENARIOS = {
       await page.getByText(look.lang === "ko" ? "search_issues: 물어보고 사용" : "search_issues: ask first").waitFor();
       assert.deepEqual(page.changes.map((c) => c.sent), [{ id: 1, tool: "search_issues", ask: true }]);
       assert.equal(await row("search_issues").locator("select").inputValue(), "true");
+      // A tool that writes stands apart, and it has no way of use: a person always confirms it.
+      assert.equal(await row("issue_write").isVisible(), false);
+      const writing = page.locator("summary", { hasText: look.lang === "ko" ? "쓰기 도구" : "Tools that write" });
+      await writing.click();
+      if (process.env.PICTURES) await page.screenshot({ path: path.join(process.env.PICTURES, `tool-write-${look.lang}.png`) });
+      assert.match(await row("issue_write").innerText(), look.lang === "ko" ? /알려 주지 않습니다/ : /does not say whether it can delete/);
+      await row("issue_write").locator("input").check();
+      await page.waitForFunction(() => document.querySelector('[data-tool="issue_write"] input')?.checked);
+      assert.equal(await row("issue_write").locator("select").count(), 0);
+      assert.deepEqual(page.changes.at(-1).sent, { id: 1, tool: "issue_write", hash: "h1", on: true });
       if (process.env.PICTURES) await page.locator("#slMcp-1").screenshot({ path: path.join(process.env.PICTURES, `tool-ask-${look.lang}.png`) });
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
       assert.deepEqual(page.errors, []);

@@ -190,7 +190,7 @@ fn ephemeral_store() -> &'static Mutex<BTreeMap<String, StoredEphemeralAnalysis>
 
 /// The token alone opens an uploaded file's reports, so it must not be guessable from another one.
 /// `None` when the system has no randomness to give.
-fn allocate_ephemeral_token() -> Option<(u64, String)> {
+pub(super) fn allocate_ephemeral_token() -> Option<(u64, String)> {
     use fdai_http_runtime::ring::rand::{SecureRandom as _, SystemRandom};
 
     let mut random = [0_u8; 16];
@@ -340,11 +340,18 @@ pub(super) async fn take_attachment_analysis(db: &crate::db::DbHandle, viewer: &
     take_ephemeral_analysis(token).or(shared)
 }
 
+/// One copy only: a second one here could be used again after another console used the first.
+pub(super) async fn keep_analysis(state: &AppState, now_s: u64, sealed: &str, analysis: ChatAttachmentAnalysis) {
+    if !crate::repos::chat::share_sealed(&state.db, SHARED_ANALYSIS, sealed, &analysis, analysis.ttl_secs()).await {
+        store_ephemeral_analysis_with_token(now_s, sealed, analysis);
+    }
+}
+
 /// The columns of an attached table that can still be read. It uses nothing up.
 pub(super) async fn columns_of_table(db: &crate::db::DbHandle, viewer: &crate::access_gate::PrivateDataViewer, token: &str) -> Vec<String> {
     let token = &sealed_for(viewer, token);
     let kept: Option<ChatAttachmentAnalysis> = crate::repos::chat::read_sealed(db, SHARED_ANALYSIS, token).await;
-    kept.and_then(|analysis| analysis.document).map(|document| document.table.columns).unwrap_or_default()
+    kept.and_then(|analysis| analysis.document).map(|document| super::chat_attachment_document::columns_of(&document)).unwrap_or_default()
 }
 
 fn read_le_u16(buf: &[u8], off: usize) -> Option<u16> {
@@ -1251,7 +1258,7 @@ pub(super) fn analyze_ephemeral_attachment(name: &str, bytes: &[u8], now_ms: i64
     analyze_attachment(name, bytes, now_ms, false)
 }
 
-fn document_analysis(filename: String, format: String, document: AttachedDocument, started: Instant) -> ChatAttachmentAnalysis {
+pub(super) fn document_analysis(filename: String, format: String, document: AttachedDocument, started: Instant) -> ChatAttachmentAnalysis {
     ChatAttachmentAnalysis {
         filename,
         format,
@@ -1842,10 +1849,7 @@ pub(super) async fn api_chat_analyze_attachment(
                 "xlsx_export_url": xlsx_export_url,
                 "easm_export_urls": easm_export_urls,
             });
-            // One copy only: a second one here could be used again after another console used the first.
-            if !crate::repos::chat::share_sealed(&state.db, SHARED_ANALYSIS, &sealed, &analysis, analysis.ttl_secs()).await {
-                store_ephemeral_analysis_with_token(now_s, &sealed, analysis);
-            }
+            keep_analysis(&state, now_s, &sealed, analysis).await;
             let mut resp_obj = meta;
             if let Some(map) = resp_obj.as_object_mut() {
                 map.insert(String::from("analysis_token"), Value::String(token));

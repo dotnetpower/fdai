@@ -183,6 +183,10 @@
       [data-parts] :is(.cd-icon-toggle.is-icon-only, .chat-pill-icon-btn) { width: 40px; height: 44px; }
       [data-parts] :is(.cd-filter-pill, .cd-insp-tab, .cd-preset-tab, .cd-preset-chip, .chat-ghost-select, .cs-action-menu-item) { min-height: 44px; }
       [data-parts] .cd-composer-shell .chat-pill-bar { flex-wrap: nowrap; align-items: flex-end; }
+      /* While an answer is looked up there are two more controls, so they get a row of their own. */
+      [data-parts] .cd-composer-shell .chat-pill-bar:has(#cdBusyMode:not([hidden])) { flex-wrap: wrap; }
+      [data-parts] .cd-composer-shell .chat-pill-bar:has(#cdBusyMode:not([hidden])) > * { flex: 1 1 100%; min-width: 0; }
+      [data-parts] .cd-composer-shell #cdBusyMode { flex: 1 1 auto; min-width: 0; }
       /* The word gives its place to the title; the button keeps its name for screen readers. */
       [data-parts] .cd-save-menu > #cdSaveMenuBtn { width: 40px; min-height: 44px; padding: 0; border-color: transparent; background: none; box-shadow: none; font-size: 0 !important; }
       [data-parts] .cd-save-menu > #cdSaveMenuBtn::before { content: "\22EF"; font-size: var(--fp-text-title); }

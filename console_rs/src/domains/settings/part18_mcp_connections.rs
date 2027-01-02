@@ -68,6 +68,9 @@ struct Picked {
     /// The person who asks the question has to agree to each call.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     ask: bool,
+    /// It can write. Then only a person sends each call, from a form, and no model ever does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    write: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -156,14 +159,19 @@ fn hindrance(tool: &Tool) -> Option<Code> {
     if tool.suspicious {
         return Some("suspicious");
     }
-    (!tool.read_only).then_some("not_read_only")
+    tool.destructive.then_some("destructive")
 }
 
 /// Whether a picked tool still is what the Owner saw: `ready`, `changed`, `gone` or a [`hindrance`].
 fn picked_state(picked: &Picked, listing: &Listing) -> Code {
     match listing.tools.iter().find(|t| t.name == picked.name) {
         None => "gone",
-        Some(tool) => hindrance(tool).unwrap_or(if tool.hash == picked.hash { "ready" } else { "changed" }),
+        Some(tool) => hindrance(tool).unwrap_or(match (picked.write, tool.read_only) {
+            // The Owner allowed it to read, so it does not write now.
+            (false, false) => "not_read_only",
+            _ if tool.hash == picked.hash => "ready",
+            _ => "changed",
+        }),
     }
 }
 
@@ -203,13 +211,13 @@ fn pick(connection: &mut Connection, listing: &Listing, name: &str, hash: &str) 
     // Picking a changed tool again keeps how careful the Owner was.
     let ask = connection.tools.iter().any(|p| p.name == name && p.ask);
     connection.tools.retain(|p| p.name != name);
-    connection.tools.push(Picked { name: tool.name.clone(), title: tool.title.clone(), hash: tool.hash.clone(), ask });
+    connection.tools.push(Picked { name: tool.name.clone(), title: tool.title.clone(), hash: tool.hash.clone(), ask, write: !tool.read_only });
     Ok(())
 }
 
 /// Whether a picked tool is used at once or only after the person agreed.
 fn set_ask(connection: &mut Connection, name: &str, ask: bool) -> Result<(), Code> {
-    connection.tools.iter_mut().find(|p| p.name == name).ok_or("tool_unknown")?.ask = ask;
+    connection.tools.iter_mut().find(|p| p.name == name && !p.write).ok_or("tool_unknown")?.ask = ask;
     Ok(())
 }
 
@@ -238,7 +246,7 @@ fn view(slot: u8, connection: &Connection, seen: Option<&Seen>, has_token: bool)
                 let picked = connection.tools.iter().find(|p| p.name == t.name);
                 json!({
                     "name": t.name, "title": t.title, "description": t.description, "hash": t.hash,
-                    "blocked": hindrance(t), "picked": picked.map(|p| picked_state(p, l)), "ask": picked.is_some_and(|p| p.ask),
+                    "blocked": hindrance(t), "picked": picked.map(|p| picked_state(p, l)), "ask": picked.is_some_and(|p| p.ask), "write": !t.read_only, "unsaid": t.unsaid,
                 })
             })
             .collect()
@@ -248,7 +256,7 @@ fn view(slot: u8, connection: &Connection, seen: Option<&Seen>, has_token: bool)
     tools.extend(connection.tools.iter().filter(|p| !offered(p)).map(|gone| {
         json!({
             "name": gone.name, "title": gone.title, "description": "", "hash": gone.hash,
-            "blocked": Value::Null, "picked": if listing.is_some() { "gone" } else { "untested" }, "ask": gone.ask,
+            "blocked": Value::Null, "picked": if listing.is_some() { "gone" } else { "untested" }, "ask": gone.ask, "write": gone.write,
         })
     }));
     json!({
@@ -561,13 +569,16 @@ async fn api_remove(State(state): State<AppState>, headers: HeaderMap, Json(req)
 /* ---------- For the chat ---------- */
 
 /// A connection that an Owner switched on, with the tools that the Owner picked.
+#[derive(Clone)]
 pub(crate) struct ConnectedServer {
     pub(crate) slot: u8,
     pub(crate) name: String,
     pub(crate) endpoint: Endpoint,
     pub(crate) token: Option<String>,
-    /// Name and fingerprint of each picked tool.
+    /// Name and fingerprint of each picked tool that reads.
     pub(crate) picked: Vec<(String, String)>,
+    /// The same of each picked tool that writes. The chat offers these only as a form.
+    pub(crate) writes: Vec<(String, String)>,
     /// The picked tools that are only used after the person agreed.
     pub(crate) ask: Vec<String>,
 }
@@ -612,8 +623,9 @@ fn server_for_chat(key: &str, value: &str, allow_local: bool) -> Option<Connecte
     let endpoint = Endpoint::parse(&connection.address, allow_local).ok()?;
     let token = token_for(slot, &connection, &endpoint.origin());
     let ask = connection.tools.iter().filter(|p| p.ask).map(|p| p.name.clone()).collect();
-    let picked = connection.tools.into_iter().map(|p| (p.name, p.hash)).collect();
-    Some(ConnectedServer { slot, name: connection.name, endpoint, token, picked, ask })
+    let (writes, picked): (Vec<Picked>, Vec<Picked>) = connection.tools.into_iter().partition(|p| p.write);
+    let named = |tools: Vec<Picked>| tools.into_iter().map(|p| (p.name, p.hash)).collect();
+    Some(ConnectedServer { slot, name: connection.name, endpoint, token, picked: named(picked), writes: named(writes), ask })
 }
 
 /// Keeps a list that the chat read, when it is not the known one, so that the settings show a changed tool.
@@ -635,7 +647,7 @@ mod tests {
     use super::*;
 
     fn tool(name: &str, hash: &str, read_only: bool, suspicious: bool) -> Tool {
-        Tool { name: name.into(), title: String::new(), description: String::new(), read_only, suspicious, hash: hash.into(), input: Value::Null }
+        Tool { name: name.into(), title: String::new(), description: String::new(), read_only, destructive: false, unsaid: false, suspicious, hash: hash.into(), input: Value::Null }
     }
 
     fn seen_with(address: &str, tools: Vec<Tool>) -> Seen {
@@ -657,7 +669,6 @@ mod tests {
         let listing = seen.listing.clone().unwrap();
         assert!(!c.on && c.tools.is_empty(), "nothing is picked by itself");
         assert_eq!(switch(&mut c, Some(&seen), true), Err("no_tool_picked"));
-        assert_eq!(pick(&mut c, &listing, "write", "h2"), Err("not_read_only"));
         assert_eq!(pick(&mut c, &listing, "odd", "h3"), Err("suspicious"));
         assert_eq!(pick(&mut c, &listing, "search", "older"), Err("tool_changed"));
         assert_eq!(pick(&mut c, &listing, "other", "h1"), Err("tool_unknown"));
@@ -672,6 +683,24 @@ mod tests {
         assert_eq!(view(1, &c, Some(&seen), true)["tools"][0]["ask"], true);
         unpick(&mut c, "search");
         assert!(!c.on, "without a tool it is off again");
+    }
+
+    #[test]
+    fn a_tool_that_writes_is_kept_apart_from_the_ones_that_read() {
+        let (mut c, seen) = github();
+        let mut listing = seen.listing.clone().unwrap();
+        assert_eq!(pick(&mut c, &listing, "write", "h2"), Ok(()));
+        assert_eq!(pick(&mut c, &listing, "search", "h1"), Ok(()));
+        assert_eq!(set_ask(&mut c, "write", false), Err("tool_unknown"), "a person always confirms it");
+        switch(&mut c, Some(&seen), true).unwrap();
+        let server = server_for_chat(&format!("{KEY_PREFIX}1"), &serde_json::to_string(&c).unwrap(), false).unwrap();
+        assert_eq!(server.picked, [("search".to_string(), "h1".to_string())]);
+        assert_eq!(server.writes, [("write".to_string(), "h2".to_string())]);
+        assert_eq!(view(1, &c, Some(&seen), true)["tools"][1]["write"], true);
+
+        listing.tools[1].destructive = true;
+        assert_eq!(pick(&mut c, &listing, "write", "h2"), Err("destructive"));
+        assert_eq!(picked_state(&c.tools[0], &listing), "destructive");
     }
 
     #[test]

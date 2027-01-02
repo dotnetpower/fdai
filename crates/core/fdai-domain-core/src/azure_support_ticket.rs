@@ -28,7 +28,7 @@ pub struct ProblemClassificationEntry {
     pub display_name: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AzureSupportDraftInput {
     pub session_id: String,
     pub turn_index: usize,
@@ -648,7 +648,8 @@ pub fn build_azure_support_ticket_draft(input: &AzureSupportDraftInput) -> Azure
         "service_id": service_id,
         "resource_id": clean_res,
     }));
-    let short_hash: String = digest.chars().take(12).collect();
+    // The digest begins with its method and a colon, which Azure refuses in a name.
+    let short_hash: String = digest.rsplit(':').next().unwrap_or_default().chars().take(12).collect();
     let ticket_name = format!("fdai-sup-{short_hash}");
     let idempotency_key = format!("idem-support-{short_hash}");
 
@@ -755,6 +756,14 @@ pub fn build_azure_support_ticket_draft(input: &AzureSupportDraftInput) -> Azure
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn azure_takes_the_name_of_a_request() {
+        let draft = |title: &str| build_azure_support_ticket_draft(&AzureSupportDraftInput { custom_title: Some(title.into()), ..AzureSupportDraftInput::default() }).ticket_name;
+        let name = draft("a");
+        assert!(name.len() == 21 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'), "{name}");
+        assert_ne!(name, draft("b"));
+    }
 
     #[test]
     fn azure_support_ticket_draft_redaction_matching_and_readonly_invariants() {

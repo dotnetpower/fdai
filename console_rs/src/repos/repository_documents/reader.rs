@@ -3,7 +3,7 @@
 
 //! Reads the Markdown documents of one repository of GitHub, GitLab or Azure DevOps.
 //!
-//! Every request is a GET to the fixed address of the service. Redirects are not followed, so a token
+//! Every request goes to the fixed address of the service, and all but the making of an issue are a GET. Redirects are not followed, so a token
 //! never leaves that address. Answers are bounded in size and time.
 
 use std::{collections::HashMap, time::Duration};
@@ -11,7 +11,7 @@ use std::{collections::HashMap, time::Duration};
 use fdai_http_runtime::{
     base64::{engine::general_purpose::STANDARD, Engine as _},
     http_body_util::{BodyExt as _, Full, Limited},
-    hyper::{body::Bytes, Request, StatusCode},
+    hyper::{self, body::Bytes, Request, StatusCode},
     hyper_rustls::HttpsConnectorBuilder,
     hyper_util::{client::legacy::Client, rt::TokioExecutor},
 };
@@ -60,6 +60,14 @@ impl Service {
     pub fn token(self) -> Option<String> {
         let saved = fdai_contracts::runtime_settings::var(self.token_setting()).ok()?;
         Some(saved.trim().to_string()).filter(|token| !token.is_empty())
+    }
+
+    fn signed(self, request: hyper::http::request::Builder, token: &str) -> hyper::http::request::Builder {
+        match self {
+            Self::GitHub => request.header("authorization", format!("Bearer {token}")),
+            Self::GitLab => request.header("private-token", token),
+            Self::AzureDevOps => request.header("authorization", format!("Basic {}", STANDARD.encode(format!(":{token}")))),
+        }
     }
 
     /// The address of the service. A company server is set in the settings and must use HTTPS.
@@ -189,13 +197,7 @@ impl Reader<'_> {
             .header("accept", accept)
             .header("user-agent", "fdai-console-documents/1.0");
         if let Some(token) = token {
-            request = match self.place.service {
-                Service::GitHub => request.header("authorization", format!("Bearer {token}")),
-                Service::GitLab => request.header("private-token", token),
-                Service::AzureDevOps => {
-                    request.header("authorization", format!("Basic {}", STANDARD.encode(format!(":{token}"))))
-                }
-            };
+            request = self.place.service.signed(request, token);
         }
         let request = request.body(Full::new(Bytes::new())).map_err(|_| "repository_token_invalid")?;
         let https = HttpsConnectorBuilder::new().with_webpki_roots().https_or_http().enable_http1().build();
@@ -228,6 +230,26 @@ impl Reader<'_> {
             .map_err(|_| "repository_unreachable")?
             .map_err(|_| Stop::TooLarge)?;
         Ok(body.to_bytes().to_vec())
+    }
+
+    /// Sends once and never again. Answers the status and the body, or `None` when it may have arrived without an answer.
+    pub(super) async fn send(&self, path: &str, kind: &str, body: String) -> Result<Option<(StatusCode, Value)>, &'static str> {
+        let request = Request::builder().method("POST").uri(format!("{}{path}", self.base))
+            .header("accept", "application/json").header("content-type", kind).header("user-agent", "fdai-console-documents/1.0");
+        let request = self.place.service.signed(request, self.token.ok_or("repository_token_missing")?);
+        let request = request.body(Full::new(Bytes::from(body))).map_err(|_| "repository_token_invalid")?;
+        let https = HttpsConnectorBuilder::new().with_webpki_roots().https_or_http().enable_http1().build();
+        let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build(https);
+        let answer = match tokio::time::timeout(REQUEST_TIME, client.request(request)).await {
+            Ok(Ok(answer)) => answer,
+            // Without a connection nothing left this computer.
+            Ok(Err(problem)) if problem.is_connect() => return Err("repository_unreachable"),
+            _ => return Ok(None),
+        };
+        let status = answer.status();
+        let body = tokio::time::timeout(REQUEST_TIME, Limited::new(answer.into_body(), MAX_LIST_BYTES).collect()).await;
+        let body = body.ok().and_then(Result::ok).map(|body| serde_json::from_slice(&body.to_bytes()).unwrap_or(Value::Null));
+        Ok(Some((status, body.unwrap_or(Value::Null))))
     }
 
     pub(super) async fn json(&self, path: &str) -> Result<Value, &'static str> {

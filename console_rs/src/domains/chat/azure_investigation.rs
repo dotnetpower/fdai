@@ -287,7 +287,7 @@ async fn investigate(
     planned: &mut PlannedEvidence,
     progress: Option<&tokio::sync::mpsc::Sender<Event>>,
 ) -> bool {
-    let (question, english) = (req.raw_prompt.as_str(), asked_in_english(req));
+    let english = asked_in_english(req);
     let started = Instant::now();
     let place = chat_scope::live_place(&planned.scope.live);
     let of_place = |reads: Vec<Value>| json!({"reads": reads, "subscriptions": place["subscriptions"], "groups": place["groups"], "inside": inside_machines::ids(&req.agreed_inside)});
@@ -297,7 +297,7 @@ async fn investigate(
         return false;
     };
     // What the database already said saves reads.
-    let (saved, _) = saved_queries::of_question(state, question).await;
+    let (saved, _) = saved_queries::of_question(state, &req.raw_prompt).await;
     // The steps of the team stand first, where no long list cuts them off.
     let (steps, stored): (Vec<&LookupResult>, Vec<&LookupResult>) = planned.results.iter().partition(|r| r.source == procedures::SOURCE);
     let ordered = [steps, stored].concat();
@@ -319,6 +319,8 @@ async fn investigate(
             planned.gaps.push(String::from("the look into Azure ended because of its time limit"));
             break;
         }
+        steering::take_up(state, req, planned, progress).await;
+        let question = steering::question_with(&req.raw_prompt, &planned.added);
         let ask = json!({
             "question": question, "history": history, "records": records, "results": within_limit(&[&results[..], &refusals[..]].concat()), "scope": scope,
             "now": now_utc_iso(), "steps_left": MAX_STEPS - step, "repositories": repositories.iter().map(CodeRepository::to_json).collect::<Vec<_>>(),
@@ -356,6 +358,10 @@ async fn investigate(
             // Only refused reads: the model sees the reasons and proposes again.
             never_corrected = !refusals.is_empty();
             if never_corrected {
+                continue;
+            }
+            // The model is done with the question as it was. Words that came in since then turn it once more.
+            if step < MAX_STEPS && steering::take_up(state, req, planned, progress).await {
                 continue;
             }
             planned.points = points_of(&next, planned);
@@ -439,7 +445,7 @@ async fn investigate(
             let _ = tx.send(make_sse_event("status", &json!({ "label": label }))).await;
         }
         let ask = json!({
-            "question": question, "history": history, "records": records, "results": within_limit(&results), "scope": scope,
+            "question": steering::question_with(&req.raw_prompt, &planned.added), "history": history, "records": records, "results": within_limit(&results), "scope": scope,
             "now": now_utc_iso(), "judge": true,
         });
         if let Some(last) = post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, JUDGE_DEADLINE).await {

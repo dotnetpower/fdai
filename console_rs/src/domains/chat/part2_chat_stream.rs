@@ -335,6 +335,8 @@ pub(super) async fn api_chat_stream(
         };
         if let Some(ref p) = planned {
             conv_kind = apply_plan_intent(&mut req, p, conv_kind);
+            let english = planned_evidence::asked_in_english(&req);
+            steering::join(&mut req, &p.added, english);
         }
         tool_bundle.open_alerts =
             alerts_ledger_pair.as_ref().and_then(|(aq, _)| aq.get("ack_summary").cloned());
@@ -1173,6 +1175,7 @@ pub(super) async fn api_chat_messages(
         principal: crate::access_gate::signed_in_principal(&state, &headers).await,
         from_scratch: false,
         plan_again: None,
+        trial_procedures: None,
     };
     answer_in_one_piece(&state, &store, asker, &parsed_json).await
 }
@@ -1186,16 +1189,19 @@ pub(super) struct Asker {
     pub(super) from_scratch: bool,
     /// The plan of the last time, so that the same records are read.
     pub(super) plan_again: Option<Value>,
+    /// The team procedures to follow instead of the saved ones, when somebody tries one.
+    pub(super) trial_procedures: Option<Vec<crate::repos::chat::procedures::Procedure>>,
 }
 
 /// The answer to one question as one document. The caller has checked who asks and holds a place.
 pub(super) async fn answer_in_one_piece(state: &AppState, store: &SharedChatStore, asker: Asker, parsed_json: &Value) -> Response {
-    let Asker { viewer, auth, principal, from_scratch, plan_again } = asker;
+    let Asker { viewer, auth, principal, from_scratch, plan_again, trial_procedures } = asker;
     let turn_started = Instant::now();
     let t_intent = Instant::now();
     let mut req = parse_stream_request(parsed_json);
     req.viewer = viewer;
     req.plan_again = plan_again;
+    req.trial_procedures = trial_procedures;
     let hist_ctx = if from_scratch {
         SessionHistoryContext { turn_count: 0, messages: Vec::new(), prior_identifiers: Vec::new() }
     } else {
@@ -1252,6 +1258,7 @@ pub(super) async fn answer_in_one_piece(state: &AppState, store: &SharedChatStor
     );
     let wants_plan = state.db.is_configured() && needs_plan(&req, conv_kind);
     let is_pure_self_knowledge = !wants_plan
+        && req.attachment_analysis_token.is_none()
         && !has_live_focus_target
         && !is_console_item_ask
         && !is_general_tech_or_live_priority
@@ -1286,7 +1293,16 @@ pub(super) async fn answer_in_one_piece(state: &AppState, store: &SharedChatStor
         && (has_live_focus_target || !conv_kind.skips_db_lookup());
     let intent_ms = u64::try_from(t_intent.elapsed().as_millis()).unwrap_or(0);
 
-    let (db_evidence, mut tool_bundle, focus_ledger_ev, alerts_ledger_pair, planned, db_query_ms) = if should_query_db || wants_plan {
+    let attached = match req.attachment_analysis_token.as_deref() {
+        Some(token) => take_attachment_analysis(&state.db, &req.viewer, token).await,
+        None => None,
+    };
+    let document = attached.as_ref().and_then(|a| Some((a, a.document.as_ref()?)));
+    let (db_evidence, mut tool_bundle, focus_ledger_ev, alerts_ledger_pair, planned, db_query_ms) = if let Some((attached, document)) = document {
+        let planned = read_with_document(state, &auth, &req, &hist_ctx.messages, None, attached, document).await;
+        let ms = planned.read_ms;
+        (None, AutonomousToolBundle::default(), None, None, Some(planned), Some(ms))
+    } else if should_query_db || wants_plan {
         let t_db = Instant::now();
         let alert_prompt = subject_text(&req);
         let planned = if wants_plan {
@@ -1642,6 +1658,12 @@ pub(super) async fn answer_in_one_piece(state: &AppState, store: &SharedChatStor
         sk_snap_opt.as_ref().map(|s| s.revision),
         sk_snap_opt.as_ref().map_or(0, |s| s.source_file_count),
     );
+    if document.is_some() {
+        // As with a streamed answer: the conversation is stored without the document.
+        for step in bundle.trajectory.iter_mut().filter_map(Value::as_object_mut) {
+            step.remove("prompt");
+        }
+    }
     // OPT-01: Symmetric fail-closed default for non-streaming /messages path.
     let default_v_status = "unverified";
     let default_epistemic = if db_evidence.is_some() {

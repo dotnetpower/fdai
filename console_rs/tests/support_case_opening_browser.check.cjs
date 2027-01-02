@@ -82,7 +82,7 @@ function harnessPage() {
   const q = new URLSearchParams(location.search);
   if (q.get("theme") === "dark") document.documentElement.setAttribute("data-theme", "dark");
   if (q.get("pref") === "reduced") document.documentElement.setAttribute("data-reduced-motion", "true");
-  window.fdaiChatEngine.renderStoredTurn(document.getElementById("thread"), ${JSON.stringify(TURN)}, {});
+  window.fdaiChatEngine.renderStoredTurn(document.getElementById("thread"), ${JSON.stringify(TURN)}, { sessionId: "session-example", turnIndex: 2 });
 </script></body></html>`;
 }
 
@@ -112,16 +112,7 @@ function startServer() {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
-function loadPlaywright() {
-  for (const name of ["playwright", "/node_modules/playwright", path.join(ROOT, "..", "console", "node_modules", "playwright")]) {
-    try {
-      return require(name);
-    } catch (_) {
-      // try the next known location
-    }
-  }
-  return null;
-}
+const { loadPlaywright } = require("./detail_panel_browser.check.cjs");
 
 // One snapshot of everything the assertions read, taken inside the page.
 function probe() {
@@ -316,6 +307,36 @@ async function run() {
       await h.shot("form-desktop-light");
       await h.page.keyboard.press("Escape");
       check("Escape still closes the dialog", !(await h.snap()).modal, "modal");
+    });
+
+    // The findings go with the request as a PDF, and a PDF that did not arrive is said.
+    await scenario("findings as a PDF", { plan: [{ gate: true, status: 200, body: DRAFT_OK }] }, async (h) => {
+      const files = [], sent = [];
+      await h.page.route(/\/turns\/\d+\/file\?/, (route) => { files.push(route.request().url()); return route.fulfill({ contentType: "application/pdf", body: "%PDF-1.7" }); });
+      await h.page.route(/support-tickets\/submit/, (route) => {
+        sent.push(route.request().postDataJSON());
+        return route.fulfill({ json: { ok: true, receipt: { submitted: true, ticket_name: "t-1", evidence_attached: sent.length === 1 } } });
+      });
+      await h.click();
+      h.release();
+      await h.page.waitForSelector(".ed-sup-studio-shell");
+      const [saved] = await Promise.all([h.page.waitForEvent("download"), h.page.click("[data-support-pdf]")]);
+      check("the PDF is saved", saved.suggestedFilename() === "fdai-evidence.pdf" && /\/sessions\/[^/]+\/turns\/\d+\/file\?format=pdf&lang=ko$/.test(files[0] || ""), files);
+      const create = async () => {
+        await h.page.click("[data-create-azure-sr]");
+        await h.page.locator(".ed-sup-cta-btn").filter({ hasText: "최종 확인" }).click();
+      };
+      await create();
+      await h.page.getByText("조사 내용 PDF도 첨부했습니다.").waitFor();
+      check("the request asks for the PDF", sent[0].attach_evidence === true && sent[0].evidence_lang === "ko", sent[0]);
+      await create();
+      await h.page.getByText("PDF는 첨부하지 못했습니다.").waitFor();
+      await h.page.getByLabel(/조사 내용을 PDF로 첨부/).uncheck();
+      await create();
+      await h.page.waitForFunction(() => !/PDF/.test(document.querySelector(".ed-sup-sticky-foot").innerText.split("조사 내용 (PDF)")[0]));
+      check("without the mark no PDF is asked for", sent[2].attach_evidence === false, sent[2]);
+      await h.page.getByLabel(/조사 내용을 PDF로 첨부/).scrollIntoViewIfNeeded();
+      await h.shot("form-with-pdf");
     });
 
     await scenario("desktop-dark opening", { theme: "dark", plan: [{ gate: true, status: 200, body: DRAFT_OK }] }, async (h) => {

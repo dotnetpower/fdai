@@ -194,13 +194,15 @@
   }
 
   /* An order from the operator: chat prepared the request, and only this form sends it. */
+  const OUTSIDE_WRITES = "/api/v1/chat/outside-writes";
   const ORDER_ENDPOINTS = {
     "/api/v1/operations/incidents/hil-request": (d) => (d.recorded && d.approval_id ? safeInternalHref(d.hil_url, "/operations/hil-queue") : ""),
     "/api/v1/operations/incidents": (d) => (d.recorded ? buildDeepLink("incidents", (d.data && (d.data.id || d.data.incident_id)) || "") : ""),
     "/api/v1/evidence/reports/schedules": () => "/evidence/reports",
-    "/api/v1/chat/reports": (d) => (d.saved ? "/evidence/reports" : ""),
+    "/api/v1/chat/reports": (d) => (d.saved ? "/chat?view=reports" : ""),
     "/api/v1/chat/checks": (d) => (d.item ? "/chat?view=checks" : ""),
     "/api/v1/chat/memory": (d) => (d.merged ? "#" : ""),
+    [OUTSIDE_WRITES]: (d) => (d.posted ? outsideHref(d.link) || "#" : ""),
   };
 
   function orderErrorText(status, code) {
@@ -228,10 +230,12 @@
     const support = form.endpoint === "support-draft";
     const resultHref = Object.prototype.hasOwnProperty.call(ORDER_ENDPOINTS, form.endpoint) ? ORDER_ENDPOINTS[form.endpoint] : null;
     if (!support && !resultHref) return null;
+    const outside = form.endpoint === OUTSIDE_WRITES;
     const storeKey = `fdai-chat-order:${String(form.id || "")}`;
     const status = el("p", { className: "ed-order-status", role: "status", hidden: true });
     const send = el("button", { type: "submit", className: "ed-link-btn is-primary" }, pick(form.submit_ko, form.submit_en));
     const inputs = {};
+    const folded = [];
     const rows = (Array.isArray(form.fields) ? form.fields : []).map((f, i) => {
       const id = `${storeKey.replace(/[^\w-]/g, "-")}-${i}`;
       let input;
@@ -241,7 +245,7 @@
         if (!f.value) options.unshift(el("option", { value: "" }, tUi("선택해 주세요", "Choose one")));
         input = el("select", { id }, options);
       } else if (f.type === "textarea") {
-        input = el("textarea", { id, rows: "3" });
+        input = el("textarea", { id, rows: outside ? "8" : "3" });
       } else {
         input = el("input", { id, type: f.type === "time" ? "time" : "text" });
         if (f.type === "emails") input.placeholder = "name@example.com, …";
@@ -250,32 +254,35 @@
       input.value = String(f.value || "");
       input.required = f.required === true;
       inputs[f.key] = { input, type: f.type, list: f.list === true, options: f.type === "select" && Array.isArray(f.options) ? f.options : [] };
-      const wide = f.type === "textarea" || f.type === "emails" || f.key === "target_resource_ref" || f.key === "parameters.revision" || f.key === "_target" || f.key === "topic";
-      return el("div", { className: wide ? "ed-order-row is-wide" : "ed-order-row" }, [
+      const wide = f.wide === true || f.type === "textarea" || f.type === "emails" || f.key === "target_resource_ref" || f.key === "parameters.revision" || f.key === "_target" || f.key === "topic";
+      const row = el("div", { className: wide ? "ed-order-row is-wide" : "ed-order-row" }, [
         el("label", { for: id }, pick(f.label_ko, f.label_en)),
         input,
       ]);
-    });
+      if (f.more === true) folded.push(row);
+      return f.more === true ? null : row;
+    }).filter(Boolean);
     const card = el("form", { className: "ed-proposal ed-order", "aria-label": pick(form.title_ko, form.title_en) }, [
       el("div", { className: "ed-proposal-head" }, [el("span", { className: "ed-proposal-title" }, pick(form.title_ko, form.title_en))]),
       el("p", { className: "ed-proposal-note" }, pick(form.note_ko, form.note_en)),
       rows.length ? el("div", { className: "ed-order-fields" }, rows) : null,
+      folded.length ? el("details", { className: "ed-order-more" }, [el("summary", null, tUi("다른 값", "More values")), el("div", { className: "ed-order-fields" }, folded)]) : null,
       el("div", { className: "ed-proposal-foot" }, [status, el("div", { className: "ed-proposal-actions" }, [send])]),
     ]);
     const say = (tone, text, href) => {
       status.hidden = false;
       status.dataset.tone = tone;
       status.replaceChildren(document.createTextNode(text));
-      if (href && href !== "#") status.append(" ", el("a", { href }, tUi("열기 →", "Open →")));
+      if (href && href !== "#") status.append(" ", el("a", outside ? { href, target: "_blank", rel: "noopener noreferrer" } : { href }, tUi("열기 →", "Open →")));
     };
     const settle = (href) => {
       Object.values(inputs).forEach((entry) => { entry.input.disabled = true; });
       send.hidden = true;
-      say("done", tUi("등록했습니다.", "Registered."), href);
+      say("done", outside ? tUi("올렸습니다.", "Posted.") : tUi("등록했습니다.", "Registered."), href);
     };
     let sentHref = null;
     try { sentHref = window.localStorage.getItem(storeKey); } catch (_e) { sentHref = null; }
-    if (sentHref) settle(sentHref === "#" ? "#" : safeInternalHref(sentHref, "#"));
+    if (sentHref) settle(sentHref === "#" ? "#" : outside ? outsideHref(sentHref) || "#" : safeInternalHref(sentHref, "#"));
 
     card.addEventListener("submit", async (ev) => {
       ev.preventDefault();
@@ -323,6 +330,7 @@
         });
         if (choices.length) body[key] = `${choices.join(" · ")}. ${body[key] || ""}`.trim();
       });
+      if (outside) Object.assign(body, { session_id: sanitizeEngineSessionId(opts.sessionId), lang: window.fdaiV1I18n?.isEn?.() ? "en" : "ko" });
       send.disabled = true;
       say("busy", tUi("보내는 중…", "Sending…"));
       try {
@@ -338,8 +346,21 @@
           settle(href);
           return;
         }
+        if (outside) {
+          // Once it left, the same form never goes out again: the entry could then stand there twice.
+          const again = mayPostAgain(data.error);
+          say("error", outsideTrouble(resp.status, data, form));
+          send.hidden = !again;
+          send.disabled = false;
+          return;
+        }
         say("error", orderErrorText(resp.status, [data.error, data.reason].find((code) => typeof code === "string") || ""));
       } catch (_e) {
+        if (outside) {
+          send.hidden = true;
+          say("error", outsideTrouble(0, { error: "outcome_unknown" }, form));
+          return;
+        }
         say("error", tUi("응답을 받지 못했습니다. 등록되었는지 해당 화면에서 확인해 주세요.", "No response arrived. Check on the screen of this feature whether it was registered."));
       }
       send.disabled = false;
@@ -570,8 +591,15 @@
       if (!open) return;
       pop.classList.remove("is-up");
       const scroller = btn.closest(".cd-transcript, .chat-transcript, .chat-sidebar");
-      const floor = scroller ? scroller.getBoundingClientRect().bottom : window.innerHeight;
-      pop.classList.toggle("is-up", Boolean(btn.closest(".chat-more")) && pop.getBoundingClientRect().bottom > floor);
+      const box = scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+      pop.style.maxHeight = "";
+      if (btn.closest(".chat-more")) {
+        // The menu goes where there is room, and scrolls when neither side holds all of it.
+        const at = btn.getBoundingClientRect(), above = at.top - box.top, below = box.bottom - at.bottom;
+        const up = pop.getBoundingClientRect().bottom > box.bottom && above > below;
+        pop.classList.toggle("is-up", up);
+        pop.style.maxHeight = `${Math.max(132, Math.floor(up ? above : below) - 12)}px`;
+      }
       const first = menuItemsOf(pop)[0];
       if (first) first.focus({ preventScroll: true });
       return;
@@ -690,12 +718,13 @@
               session_id: sanitizeEngineSessionId(o.sessionId) || "active",
               turn_index: Number.isFinite(Number(o.turnIndex)) ? Number(o.turnIndex) : 0,
               verification_status: o.verificationStatus || o.measurement || "verified",
+              lang: window.fdaiV1I18n?.isEn?.() ? "en" : "ko",
             }),
           });
           const data = await resp.json().catch(() => null);
           if (resp.ok && data && data.saved) {
             reportBtn.textContent = tUi("보고서 저장됨", "Report saved");
-            const linkEl = asMenuItem(el("a", { className: "chat-ghost-action", href: "/evidence/reports" }, tUi("저장한 보고서 보기", "Open the report")));
+            const linkEl = asMenuItem(el("a", { className: "chat-ghost-action", href: "/chat?view=reports" }, tUi("저장한 보고서 보기", "Open the report")));
             reportBtn.replaceWith(linkEl);
           } else {
             reportBtn.disabled = false;
@@ -759,9 +788,10 @@
       techBtn.setAttribute("aria-expanded", String(!techPanel.hidden));
     });
 
-    const moreMenu = buildMoreMenu([linkBtn, reportBtn, supportBtn, techBtn]);
+    const delivery = buildAnswerDelivery(o);
+    const moreMenu = buildMoreMenu([linkBtn, reportBtn, ...delivery.items, supportBtn, techBtn]);
     const buttons = [copyBtn, o.userText && typeof o.onQuickAsk === "function" ? reaskBtn : null, upBtn, downBtn, moreMenu];
-    return { bar: el("div", { className: "chat-action-bar" }, buttons), techPanel };
+    return { bar: el("div", { className: "chat-action-bar" }, buttons), techPanel: el("div", { className: "chat-action-more" }, [delivery.place, techPanel]) };
   }
 
   /* 6c. Phase 1 Read-Only 4-Step Azure Support Request Draft Modal (LLM-assisted) & Document PIP Helper */
@@ -820,7 +850,14 @@
     } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
   }
 
-  async function openSupportPipHelperWindow(draftState) {
+  /** The findings of the answer as a PDF for the support engineer. `null` when the answer is not stored. */
+  function supportEvidence(ctx, isEn) {
+    if (!ctx.sessionId || ctx.sessionId === "active") return null;
+    const url = `/api/v1/chat/sessions/${encodeURIComponent(ctx.sessionId)}/turns/${ctx.turnIndex}/file?format=pdf&lang=${isEn ? "en" : "ko"}`;
+    return () => saveAnswerFile(url, "fdai-evidence.pdf");
+  }
+
+  async function openSupportPipHelperWindow(draftState, savePdf) {
     const isEn = !!(window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn());
     const t = (ko, en) => (isEn ? en : ko);
     const buildHelperDom = (doc) => {
@@ -922,6 +959,12 @@
       dlBtn.type = "button";
       dlBtn.addEventListener("click", () => downloadSupportBundleFile(draftState));
       foot.appendChild(dlBtn);
+      if (savePdf) {
+        const pdfBtn = mk("button", dlBtn.getAttribute("style"), t("Step 3 첨부용 조사 내용 (PDF) 내려받기", "Download Step 3 Findings (PDF)"));
+        pdfBtn.type = "button";
+        pdfBtn.addEventListener("click", savePdf);
+        foot.prepend(pdfBtn);
+      }
       doc.body.appendChild(foot);
     };
 
@@ -1546,7 +1589,7 @@
             `left=${left},top=0,width=${pw},height=${sh},resizable=yes,scrollbars=yes`
           );
         }
-        const mode = await openSupportPipHelperWindow(draft);
+        const mode = await openSupportPipHelperWindow(draft, savePdf);
         pipStatus.textContent =
           mode === "document_pip"
             ? t("우측 Azure Portal 창과 항상 위 Document PIP 도우미가 열렸습니다.", "Side-by-side Portal + Always-on-Top PIP opened.")
@@ -1557,6 +1600,16 @@
 
       const dlBtn = el("button", { type: "button", className: "ed-agui-tool-btn" }, t("증적 (.md)", "Evidence (.md)"));
       dlBtn.addEventListener("click", () => { syncAll(); downloadSupportBundleFile(draft); });
+
+      const savePdf = supportEvidence(ctx, isEn);
+      const pdfBtn = savePdf ? el("button", { type: "button", className: "ed-agui-tool-btn", "data-support-pdf": "" }, t("조사 내용 (PDF)", "Findings (PDF)")) : null;
+      pdfBtn?.addEventListener("click", async () => {
+        pdfBtn.disabled = true;
+        await savePdf();
+        pdfBtn.disabled = false;
+      });
+      const attachCheck = savePdf ? el("input", { type: "checkbox" }) : null;
+      if (attachCheck) attachCheck.checked = true;
 
       // Primary SR Creation CTA with 2-step HIL confirmation (Constitution Principle 7)
       const createSrBtn = el(
@@ -1610,6 +1663,8 @@
                 contact_phone: draft.contact.phone,
                 contact_country: draft.contact.country,
                 additional_emails: draft.contact.additional_emails,
+                attach_evidence: Boolean(attachCheck?.checked),
+                evidence_lang: isEn ? "en" : "ko",
               }),
             });
             const resJson = await resp.json().catch(() => ({}));
@@ -1622,6 +1677,10 @@
                   `✓ Azure Support Request 생성 완료 · 티켓 번호: ${rc.support_ticket_id || rc.ticket_name} (상태: ${rc.status || "Open"})`,
                   `✓ Azure Support Request created · Ticket ID: ${rc.support_ticket_id || rc.ticket_name}`
                 );
+                if (attachCheck?.checked) {
+                  srResultEl.textContent += rc.evidence_attached ? t(" 조사 내용 PDF도 첨부했습니다.", " The findings are attached as a PDF.")
+                    : t(" PDF는 첨부하지 못했습니다. 아래에서 내려받아 Azure Portal의 지원 요청에 올려 주세요.", " The PDF could not be attached. Download it below and add it to the request in the Azure portal.");
+                }
               } else {
                 const availTxt = rc.name_check?.checked
                   ? (rc.name_check.name_available ? t("티켓명 사용 가능 ✓", "Ticket name available ✓") : t("티켓명 중복", "Name unavailable"))
@@ -1692,7 +1751,8 @@
           el("label", { className: "ed-support-field" }, [el("span", {}, t("대상 리소스 ARM ID (선택)", "Target ARM Resource ID (optional)")), resInput]),
           el("label", { className: "ed-support-field" }, [el("span", {}, t("설명 * (시크릿 자동 마스킹 완료)", "Description * (Secret-Redacted)")), descArea]),
           aiRefineBox,
-        ]),
+          attachCheck && el("label", { className: "ed-support-check" }, [attachCheck, el("span", {}, t("조사 내용을 PDF로 첨부 (질문, 답변, 표, 그래프, 확인한 자료. 비밀 값은 가립니다)", "Attach the findings as a PDF (question, answer, tables, charts, sources; secrets are hidden)"))]),
+        ].filter(Boolean)),
         stepBox(t("4단계 · 연락처 정보 확인", "Step 4 · Contact Information"), [
           el("div", { className: "ed-support-row2" }, [
             el("label", { className: "ed-support-field" }, [el("span", {}, t("이름 *", "First Name *")), fnInput]),
@@ -1741,7 +1801,7 @@
         srConfirmWrap,
         srResultEl,
         el("div", { className: "ed-sup-foot-bar" }, [
-          el("div", { className: "ed-agui-tools" }, [dlBtn, portalPipBtn, pipStatus]),
+          el("div", { className: "ed-agui-tools" }, [pdfBtn, dlBtn, portalPipBtn, pipStatus].filter(Boolean)),
           el("div", { className: "ed-agui-tools" }, [
             cancelFooterBtn,
             createSrBtn,

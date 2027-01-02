@@ -5,7 +5,7 @@ use super::*;
 use fdai_http_runtime::mcp_client::Endpoint;
 
 fn server(slot: u8, name: &str, address: &str) -> ConnectedServer {
-    ConnectedServer { slot, name: name.into(), endpoint: Endpoint::parse(address, false).unwrap(), token: None, picked: vec![("search".into(), "h1".into())], ask: Vec::new() }
+    ConnectedServer { slot, name: name.into(), endpoint: Endpoint::parse(address, false).unwrap(), token: None, picked: vec![("search".into(), "h1".into())], writes: Vec::new(), ask: Vec::new() }
 }
 
 fn both() -> Vec<ConnectedServer> {
@@ -49,7 +49,7 @@ async fn the_documentation_of_microsoft_becomes_lines_with_their_pages() {
     }
     let hash = listing.tools.iter().find(|t| t.name == "microsoft_docs_search").unwrap().hash.clone();
     let arguments = json!({ "query": "AKS cluster autoscaler does not scale down" }).as_object().unwrap().clone();
-    let (_, replies) = call_tools(&endpoint, None, &[Call { tool: "microsoft_docs_search".into(), hash, arguments }]).await.unwrap();
+    let (_, replies) = call_tools(&endpoint, None, &[Call { tool: "microsoft_docs_search".into(), hash, arguments, write: false }]).await.unwrap();
     let text = record_of("Microsoft Learn: search".into(), replies[0].as_ref().unwrap()).evidence(RESULT_CHARS);
     assert!(text.contains("https://learn.microsoft.com/") && text.to_lowercase().contains("autoscaler"), "{text}");
     eprintln!("{} characters\n{}", text.chars().count(), text.chars().take(3000).collect::<String>());

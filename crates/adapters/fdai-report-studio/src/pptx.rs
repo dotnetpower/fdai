@@ -26,6 +26,8 @@ use crate::pdf::{basis, card_note, due_date, left, thousands};
 use crate::xlsx::marks;
 use crate::StudioError;
 
+mod answer_slides;
+pub use answer_slides::render_answer;
 
 /// English Metric Units in one point.
 const PT: f64 = 12_700.0;
@@ -35,7 +37,7 @@ const H: f64 = 540.0;
 const MARGIN: f64 = 44.0;
 const BODY: f64 = W - 2.0 * MARGIN;
 
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -148,9 +150,9 @@ struct Look {
 
 const PLAIN: Look = Look { fill: None, line: None, round: false, anchor: "t", align: "l", inset: 0.0, after: 0.0 };
 
-struct Chart {
-    xml: String,
-    workbook: Vec<u8>,
+pub(crate) struct Chart {
+    pub(crate) xml: String,
+    pub(crate) workbook: Vec<u8>,
 }
 
 struct Slide {
@@ -671,12 +673,12 @@ fn reach_look(r: Reach) -> Look {
 }
 
 const NS: &str = "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"";
-const XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
+pub(crate) const XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
 const GROUP: &str = "<p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>";
 const MAP: &str = "bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"";
-const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+pub(crate) const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
-fn theme(l: Locale) -> String {
+pub(crate) fn theme(l: Locale) -> String {
     let c = |n: &str, v: &str| format!("<a:{n}><a:srgbClr val=\"{v}\"/></a:{n}>");
     let font = l.t("Segoe UI", "맑은 고딕");
     let fonts = |t: &str| format!("<a:{t}><a:latin typeface=\"{font}\"/><a:ea typeface=\"맑은 고딕\"/><a:cs typeface=\"\"/></a:{t}>");
@@ -714,21 +716,46 @@ fn hairline(id: u32, a: Area) -> String {
     )
 }
 
-fn relationships(items: &[(&str, String)]) -> String {
+pub(crate) fn relationships(items: &[(&str, String)]) -> String {
     let body: String = items.iter().enumerate()
         .map(|(i, (kind, target))| format!("<Relationship Id=\"rId{}\" Type=\"{REL}/{kind}\" Target=\"{target}\"/>", i + 1)).collect();
     format!("{XML}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{body}</Relationships>")
+}
+
+/// What is the same for every presentation: the cover, the lines at the foot and the slides between.
+struct Deck {
+    locale: Locale,
+    /// The first one is the cover. Only its title and its notes count.
+    slides: Vec<Slide>,
+    /// Lines under the title of the cover, each with its color.
+    cover: Vec<(String, &'static str)>,
+    footer: String,
+    title: String,
+    subject: String,
 }
 
 /// Makes the presentation in memory.
 ///
 /// # Errors
 /// Returns the reason when a part cannot be written.
-#[allow(clippy::too_many_lines)]
 pub fn render(b: &ReportBundle, d: &Derived) -> Result<Vec<u8>, StudioError> {
-    let l = b.meta.locale;
+    let m = &b.meta;
+    let mark = marks(b).join(" · ");
+    let footer = [m.report_id.clone(), m.period(), mark.clone()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("  ·  ");
+    let mut cover = vec![
+        (format!("{}  ·  {}", m.organization, m.period()), MUTED),
+        (format!("{}  ·  {}  ·  {} {}", crate::xlsx::edition(b), m.report_id, m.local(m.generated_at).minute(), m.utc_offset_label), MUTED),
+    ];
+    if !mark.is_empty() {
+        cover.push((mark, ACCENT));
+    }
+    write(&Deck { locale: m.locale, slides: slides(b, d)?, cover, footer, title: m.title.clone(), subject: m.report_id.clone() })
+}
+
+#[allow(clippy::too_many_lines)]
+fn write(deck: &Deck) -> Result<Vec<u8>, StudioError> {
+    let (l, slides) = (deck.locale, &deck.slides);
     let lang = l.t("en-US", "ko-KR");
-    let slides = slides(b, d)?;
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let mut add = |name: &str, body: &[u8]| -> Result<(), StudioError> {
@@ -743,8 +770,6 @@ pub fn render(b: &ReportBundle, d: &Derived) -> Result<Vec<u8>, StudioError> {
     let footer_area = area(MARGIN, 510.0, BODY - 100.0, 16.0);
     // PowerPoint refuses the whole file when this id is all zeros.
     let field = format!("<a:p><a:fld id=\"{{11111111-1111-1111-1111-111111111111}}\" type=\"slidenum\"><a:rPr lang=\"{lang}\"/><a:t>‹#›</a:t></a:fld></a:p>");
-    let mark = marks(b).join(" · ");
-    let footer = [b.meta.report_id.clone(), b.meta.period(), mark.clone()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("  ·  ");
 
     let mut types = String::new();
     let mut slide_ids = String::new();
@@ -756,18 +781,13 @@ pub fn render(b: &ReportBundle, d: &Derived) -> Result<Vec<u8>, StudioError> {
         slide_ids.push_str(&format!("<p:sldId id=\"{}\" r:id=\"rId{}\"/>", 256 + i, i + 2));
         types.push_str(&format!("<Override PartName=\"/ppt/slides/slide{n}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slide+xml\"/><Override PartName=\"/ppt/notesSlides/notesSlide{n}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml\"/>"));
         let content = if i == 0 {
-            let m = &b.meta;
-            let line = |t: String, c: &str| format!("<a:p><a:r><a:rPr lang=\"{lang}\" dirty=\"0\"><a:solidFill><a:srgbClr val=\"{c}\"/></a:solidFill></a:rPr><a:t>{}</a:t></a:r></a:p>", esc(&t));
-            let mut sub = line(format!("{}  ·  {}", m.organization, m.period()), MUTED)
-                + &line(format!("{}  ·  {}  ·  {} {}", crate::xlsx::edition(b), m.report_id, m.local(m.generated_at).minute(), m.utc_offset_label), MUTED);
-            if !mark.is_empty() {
-                sub.push_str(&line(mark.clone(), ACCENT));
-            }
+            let line = |(t, c): &(String, &str)| format!("<a:p><a:r><a:rPr lang=\"{lang}\" dirty=\"0\"><a:solidFill><a:srgbClr val=\"{c}\"/></a:solidFill></a:rPr><a:t>{}</a:t></a:r></a:p>", esc(t));
+            let sub: String = deck.cover.iter().map(line).collect();
             placeholder(2, "type=\"ctrTitle\"", "Title", None, "<a:bodyPr/>", &one(&s.title)) + &placeholder(3, "type=\"subTitle\" idx=\"1\"", "Subtitle", None, "<a:bodyPr/>", &sub)
         } else {
             placeholder(2, "type=\"title\"", "Title", None, "<a:bodyPr/>", &one(&s.title))
                 + &s.shapes
-                + &placeholder(4, "type=\"ftr\" sz=\"quarter\" idx=\"11\"", "Footer", None, "<a:bodyPr/>", &one(&footer))
+                + &placeholder(4, "type=\"ftr\" sz=\"quarter\" idx=\"11\"", "Footer", None, "<a:bodyPr/>", &one(&deck.footer))
                 + &placeholder(5, "type=\"sldNum\" sz=\"quarter\" idx=\"12\"", "Number", None, "<a:bodyPr/>", &field)
         };
         add(&format!("ppt/slides/slide{n}.xml"), format!("{XML}<p:sld {NS}><p:cSld><p:spTree>{GROUP}{content}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>").as_bytes())?;
@@ -829,7 +849,7 @@ pub fn render(b: &ReportBundle, d: &Derived) -> Result<Vec<u8>, StudioError> {
     add("ppt/notesMasters/_rels/notesMaster1.xml.rels", relationships(&[("theme", "../theme/theme2.xml".into())]).as_bytes())?;
     add("ppt/theme/theme1.xml", theme(l).as_bytes())?;
     add("ppt/theme/theme2.xml", theme(l).as_bytes())?;
-    add("docProps/core.xml", format!("{XML}<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>{}</dc:title><dc:subject>{}</dc:subject><dc:creator>FDAI</dc:creator></cp:coreProperties>", esc(&b.meta.title), esc(&b.meta.report_id)).as_bytes())?;
+    add("docProps/core.xml", format!("{XML}<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>{}</dc:title><dc:subject>{}</dc:subject><dc:creator>FDAI</dc:creator></cp:coreProperties>", esc(&deck.title), esc(&deck.subject)).as_bytes())?;
     add("_rels/.rels", format!("{XML}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{REL}/officeDocument\" Target=\"ppt/presentation.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties\" Target=\"docProps/core.xml\"/></Relationships>").as_bytes())?;
     let part = |name: &str, kind: &str| format!("<Override PartName=\"/ppt/{name}\" ContentType=\"application/vnd.openxmlformats-officedocument.{kind}+xml\"/>");
     add("[Content_Types].xml", format!(

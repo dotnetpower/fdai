@@ -94,6 +94,7 @@ fn is_always_public_path(path: &str) -> bool {
             | "/access-required"
             | "/setup/mail-approval"
             | "/teams"
+            | crate::domains::chat::OUTSIDE_CALL_PATH
             | "/api/v1/auth/self"
             | "/api/v1/auth/access-requests/self"
             | "/api/v4/auth/self"
@@ -1052,6 +1053,9 @@ mod tests {
             ("POST", "/api/v1/chat/benchmark/judge/v1/chat/completions", "{}"),
             ("POST", "/api/v1/chat/memory", "{}"),
             ("POST", "/api/v1/chat/reports", "{}"),
+            ("DELETE", "/api/v1/chat/reports/rep-1", ""),
+            ("POST", "/api/v1/chat/reports/rep-1/refresh", "{}"),
+            ("POST", "/api/v1/chat/sessions/s1/turns/0/send", "{}"),
             ("POST", "/api/v1/chat/distill-rule", "{}"),
             ("POST", "/api/v1/chat/support-tickets/submit", "{}"),
             ("POST", "/api/v1/evidence/site-login-captures/scan", "{}"),

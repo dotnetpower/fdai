@@ -191,6 +191,12 @@ pub struct Tool {
     pub description: String,
     /// The server says that the tool changes nothing. It is only a claim of the server.
     pub read_only: bool,
+    /// The server says that the tool can delete or overwrite something. Such a tool is never called.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub destructive: bool,
+    /// The tool writes, and the server does not say whether it can delete or overwrite. The protocol takes that as a yes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsaid: bool,
     /// The texts try to steer the model or hide something, so the tool cannot be chosen.
     pub suspicious: bool,
     /// Fingerprint of everything that a model reads about the tool.
@@ -207,6 +213,8 @@ pub struct Call {
     /// The fingerprint of the texts that the Owner saw.
     pub hash: String,
     pub arguments: Map<String, Value>,
+    /// A person confirmed exactly this call, so the tool may write.
+    pub write: bool,
 }
 
 /// What a tool brought back. It was written by a stranger.
@@ -336,7 +344,7 @@ impl Server<'_> {
 
     async fn call(&self, id: u64, listing: &Listing, call: &Call) -> Result<Reply, Problem> {
         let tool = listing.tools.iter().find(|t| t.name == call.tool).ok_or_else(|| Problem::new("tool_gone"))?;
-        if tool.hash != call.hash || !tool.read_only || tool.suspicious {
+        if tool.hash != call.hash || tool.suspicious || tool.destructive || !(tool.read_only || call.write) {
             return Err(Problem::new("tool_changed"));
         }
         let mut headers = vec![(String::from("mcp-name"), header_text(&call.tool))];
@@ -568,6 +576,8 @@ fn tools_of(raw: &[Value]) -> (Vec<Tool>, usize) {
                 title: clean(title, 120),
                 description: clean(text("description"), MAX_DESCRIPTION_CHARS),
                 read_only: tool["annotations"]["readOnlyHint"] == true && tool["annotations"]["destructiveHint"] != true,
+                destructive: tool["annotations"]["destructiveHint"] == true,
+                unsaid: tool["annotations"]["readOnlyHint"] != true && !tool["annotations"]["destructiveHint"].is_boolean(),
                 suspicious: is_suspicious(tool, title),
                 hash: fingerprint(tool),
                 input: tool["inputSchema"].clone(),

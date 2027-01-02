@@ -70,6 +70,8 @@ fn question_record(req: &ParsedStreamRequest, planned: Option<&PlannedEvidence>,
         "question": req.raw_prompt.chars().take(1000).collect::<String>(),
         "intent": planned.map(|p| p.plan.intent.clone()),
         "read": read,
+        // A saved answer is brought up to date with the same reads.
+        "plan": planned.map(|p| super::turn_basis::TurnBasis::of(p).plan),
         "answered": outcome.answered,
         "verification": outcome.status,
         "elapsed_ms": outcome.elapsed_ms,

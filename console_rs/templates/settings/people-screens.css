@@ -279,6 +279,7 @@ body[data-domain="settings_labs"] .sl-people .cs-btn.is-quiet:hover { background
 .sl-int .sl-mcp-steps .cs-btn { display: table; margin-top: 6px; }
 .sl-int .sl-mcp-kit { display: grid; gap: 14px; }
 .sl-int .sl-mcp-kit > label { max-width: 320px; }
+.sl-int .sl-mcp-kit > .sl-check { max-width: none; }
 .sl-int .sl-mcp-why ul { display: grid; gap: 6px; margin: 0; padding-left: 18px; }
 .sl-int .sl-mcp-why p { margin: 12px 0 0; }
 .sl-int .sl-mcp-problem { gap: 4px; }
@@ -307,3 +308,4 @@ body[data-domain="settings_labs"] .sl-people .cs-btn.is-quiet:hover { background
 @container (max-width: 680px) {
   .sl-iam-left-over > li { grid-template-columns: minmax(0, 1fr); justify-items: start; }
 }
+.sl-int .sl-mcp-unsaid { color: var(--sig-sre-text); }

@@ -20,7 +20,7 @@ const FOLLOWED: usize = 3;
 const SHOWN_PAST: usize = 20;
 const RULE: &str = "How this team works this kind of question, written by its people. Follow its steps in their order as far as they only read, and say what each one showed. Advise its changes and do not say that they were done: each needs its own request and approval. Where a step does not fit what was found, say why and go on. When a step asks for something that was not read, say so.";
 
-fn refusal(status: StatusCode, code: &str) -> Response {
+pub(super) fn refusal(status: StatusCode, code: &str) -> Response {
     secure_json_response(status, json!({ "error": code, "execution_authority": false }))
 }
 
@@ -39,7 +39,7 @@ fn entries(value: &Value) -> Option<Vec<String>> {
     (all.len() <= MAX_ENTRIES).then_some(all)
 }
 
-fn edited(mut one: Procedure, body: &Value) -> Result<Procedure, &'static str> {
+pub(super) fn edited(mut one: Procedure, body: &Value) -> Result<Procedure, &'static str> {
     let text = |field: &str, most: usize| {
         let text = body[field].as_str()?.trim();
         (text.chars().count() <= most && !text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))).then(|| redact_sensitive_text(text))
@@ -128,14 +128,14 @@ pub(super) async fn api_procedure_past(State(state): State<AppState>, body: Byte
 }
 
 /// The person behind a change, after every check that a change needs.
-async fn who_changes(state: &AppState, headers: &HeaderMap) -> Result<String, Response> {
+pub(super) async fn who_changes(state: &AppState, headers: &HeaderMap) -> Result<String, Response> {
     validate_same_origin_write_request(headers).map_err(|code| refusal(StatusCode::FORBIDDEN, code))?;
     let person = verify_mutation_actor(headers, state.db.is_configured(), MutationAuthPolicy::operator_write()).await;
     let person = person.map_err(|(status, code)| refusal(status, code))?;
     if state.db.mutations_allowed() { Ok(person.id) } else { Err(refusal(StatusCode::FORBIDDEN, "db_writes_disabled")) }
 }
 
-async fn known(state: &AppState, id: &str) -> Result<Procedure, Response> {
+pub(super) async fn known(state: &AppState, id: &str) -> Result<Procedure, Response> {
     match records::read(&state.db, id).await {
         Ok(Some(one)) => Ok(one),
         Ok(None) => Err(refusal(StatusCode::NOT_FOUND, "procedure_not_found")),
@@ -216,7 +216,7 @@ pub(super) async fn api_procedure_delete(State(state): State<AppState>, headers:
 }
 
 /// Names of resources in a question, as far as the plan did not find them.
-fn names_in(question: &str) -> Vec<String> {
+pub(super) fn names_in(question: &str) -> Vec<String> {
     question.split(|c: char| !(c.is_ascii_alphanumeric() || "-_.".contains(c))).map(|word| word.trim_matches(['.', '-'])).filter(|word| word.len() > 2).map(String::from).collect()
 }
 
@@ -241,8 +241,11 @@ fn record(one: &Procedure) -> LookupResult {
     }
 }
 
-/// Without a database, or when it does not answer, the question goes on without them.
-pub(super) async fn of_question(state: &AppState, question: &str, names: &[String]) -> Vec<LookupResult> {
+/// Without a database, or when it does not answer, the question goes on without them. A trial brings its own.
+pub(super) async fn of_question(state: &AppState, question: &str, names: &[String], trial: Option<&[Procedure]>) -> Vec<LookupResult> {
+    if let Some(trial) = trial {
+        return trial.iter().map(record).collect();
+    }
     if !state.db.is_configured() {
         return Vec::new();
     }

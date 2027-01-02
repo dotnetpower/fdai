@@ -872,6 +872,7 @@ pub(super) async fn api_chat_support_draft(
 /// 4) Safe default dry-run (`checkNameAvailability`) unless `FDAI_ALLOW_AZURE_SUPPORT_SUBMIT=1` is explicitly armed.
 pub(super) async fn api_chat_support_submit(
     State(state): State<AppState>,
+    Extension(store): Extension<SharedChatStore>,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
@@ -1022,7 +1023,16 @@ pub(super) async fn api_chat_support_submit(
         .cloned()
         .unwrap_or_else(|| json!({}));
 
-    match submit_azure_support_ticket_if_armed(&draft.ticket_name, &put_body).await {
+    let evidence = if parsed["attach_evidence"] == true {
+        let (session, turn) = (parsed["session_id"].as_str().unwrap_or_default(), parsed["turn_index"].as_u64().unwrap_or(0));
+        match super::answer_delivery::turn_of(&state, &store, &headers, session, turn).await {
+            Some(turn) => super::answer_delivery::support_evidence(&turn, super::answer_delivery::language(parsed["evidence_lang"].as_str())).await,
+            None => None,
+        }
+    } else {
+        None
+    };
+    match submit_azure_support_ticket_if_armed(&draft.ticket_name, &put_body, evidence.as_deref()).await {
         Ok(receipt) => secure_json_response(
             StatusCode::OK,
             json!({

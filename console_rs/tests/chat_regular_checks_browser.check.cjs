@@ -38,10 +38,11 @@ async function check(browser, origin, [lang, theme, width, height]) {
     const id = new URL(request.url()).pathname.split("/")[5];
     if (method !== "GET") sent.push([method, id || "", body]);
     if (method === "GET") return route.fulfill({ json: { items, most: 10, timezones: [], can_save: true } });
+    if (request.url().endsWith("/key")) return route.fulfill({ json: { key: body.renew ? "whsec_new" : "whsec_old", address: "" } });
     if (method === "POST" && id) { items = items.map((item) => (item.id === id ? { ...item, running: true } : item)); return route.fulfill({ status: 202, json: { started: true } }); }
     if (method === "DELETE") { items = items.filter((item) => item.id !== id); return route.fulfill({ json: { deleted: true } }); }
     if (body.question?.includes("삭제해")) return route.fulfill({ status: 422, json: { error: "check_only_reads" } });
-    const item = method === "POST" ? row("new", { ...body }) : { ...items.find((one) => one.id === id), ...body, ...(body.enabled ? { paused: "", next_run_ms: NOW + 600e3 } : {}) };
+    const item = method === "POST" ? row("new", { ...body, ...(body.cadence === "called" ? { next_run_ms: null, address: "/api/v1/outside-calls?check=new" } : {}) }) : { ...items.find((one) => one.id === id), ...body, ...(body.enabled ? { paused: "", next_run_ms: NOW + 600e3 } : {}) };
     items = method === "POST" ? [item, ...items] : items.map((one) => (one.id === id ? item : one));
     return route.fulfill({ status: method === "POST" ? 201 : 200, json: { item } });
   });
@@ -110,6 +111,28 @@ async function check(browser, origin, [lang, theme, width, height]) {
   await page.locator(".rc-history summary").first().click();
   await inside("the earlier results");
   await shot("history");
+
+  // A check that waits for a call: the address and the key come after saving.
+  await page.evaluate(() => { window.copied = []; Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied.push(text); } }, configurable: true }); });
+  await page.locator(".rc-starter", { hasText: ko ? "외부 경고 조사" : "Alert of another tool" }).click();
+  assert.match(await draft.locator(".rc-call").innerText(), ko ? /저장하면/ : /After saving/);
+  assert.equal(await draft.locator('input[type="time"]').isVisible(), false);
+  await draft.getByRole("button", { name: ko ? "점검 만들기" : "Create" }).click();
+  const called = cards.filter({ has: page.locator('input[readonly]') });
+  await called.waitFor();
+  assert.ok((await called.locator("input[readonly]").inputValue()).endsWith("/api/v1/outside-calls?check=new"));
+  await called.getByRole("button", { name: ko ? "서명 키 복사" : "Copy the signing key" }).click();
+  await page.waitForFunction(() => window.copied.includes("whsec_old"));
+  await called.locator(".rc-call summary").click();
+  await inside("the address of a check");
+  await shot("called");
+  await called.getByRole("button", { name: ko ? "새 키로 바꾸기" : "Change the key" }).click();
+  await called.getByRole("button", { name: ko ? "새 키 만들기" : "New key", exact: true }).click();
+  await called.locator(".rc-call .rc-sure").waitFor({ state: "hidden" });
+  assert.deepEqual(sent.filter((one) => one[2]?.renew !== undefined).map((one) => one[2].renew), [false, true]);
+  if (!ko) assert.doesNotMatch(await called.locator(".rc-call").innerText(), /[가-힣]/);
+  assert.match(await called.locator(".rc-next").innerText(), ko ? /기다리는 중/ : /waits for a call/);
+
   await page.locator("#cdChecksBack").click();
   assert.ok(await page.locator("#cdComposerForm").isVisible());
   await page.goto(`${origin}/chat?view=checks`);

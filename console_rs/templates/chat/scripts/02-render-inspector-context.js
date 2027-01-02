@@ -450,7 +450,7 @@
         if (tierSelectEl && (prefs.tier === "auto" || prefs.tier === "t1" || prefs.tier === "t2")) {
           tierSelectEl.value = prefs.tier;
         }
-        if (busyModeEl && (prefs.busyMode === "queue" || prefs.busyMode === "steer")) {
+        if (busyModeEl && ["add", "queue", "steer"].includes(prefs.busyMode)) {
           busyModeEl.value = prefs.busyMode;
         }
         if (Array.isArray(prefs.pinnedIds)) {
@@ -1435,7 +1435,7 @@
       renderQueueBar();
       if (nextQueued) {
         showMicroToast("다음 예약 질문을 전송합니다");
-        submitPrompt(nextQueued.text, { bypassQueue: true, attachments: nextQueued.attachments });
+        submitPrompt(nextQueued.text, { bypassQueue: true, attached: nextQueued.attached });
       }
     });
 
@@ -1474,23 +1474,14 @@
       state.lastSubmittedText = text;
       state.lastSubmittedAt = nowMs;
 
-      const attachments = Array.isArray(opts.attachments)
-        ? opts.attachments
-        : state.stagedFile
-        ? [state.stagedFile]
-        : [];
-      const stagedFileObj = !Array.isArray(opts.attachments) ? state.stagedFileObj || null : opts.attachmentFile || null;
-      if (!Array.isArray(opts.attachments)) {
-        state.stagedFile = null;
-        state.stagedFileObj = null;
-        if (attachmentChipEl) attachmentChipEl.hidden = true;
-      }
+      const attached = opts.attached || attachedFiles()?.take() || { names: [], files: [] };
 
       // True Queue / Steer handling while streaming is active
       if (state.streaming && !opts.bypassQueue) {
         const busyMode = busyModeEl ? busyModeEl.value : "queue";
+        if (busyMode === "add" && !attached.files.length && window.fdaiChatEngine?.addToRunningAnswer?.(text)) return;
         if (busyMode === "steer") {
-          state.steerNext = { text, attachments, attachmentFile: stagedFileObj };
+          state.steerNext = { text, attached };
           state.stopRequested = false;
           if (state.abortController) {
             try { state.abortController.abort(); } catch (_e) { window.__fdaiReportDiag?.("chat", _e); }
@@ -1503,7 +1494,7 @@
           }
           state.queueSeq += 1;
           state.queuePaused = false;
-          state.promptQueue.push({ qid: "q-" + state.queueSeq, text, attachments, attachmentFile: stagedFileObj });
+          state.promptQueue.push({ qid: "q-" + state.queueSeq, text, attached });
           renderQueueBar();
           showMicroToast("예약 대기열에 추가했습니다 (" + state.promptQueue.length + "건)");
         }
@@ -1518,7 +1509,7 @@
         return;
       }
       state.lastSubmittedPrompt = text;
-      state.lastSubmittedAttachments = attachments.slice();
+      state.lastSubmittedAttached = attached;
       // W5-084: Prompt history capped at 30 entries with consecutive duplicate suppression
       const normalizedHist = text.trim();
       if (normalizedHist && state.promptHistory[state.promptHistory.length - 1] !== normalizedHist) {
@@ -1700,8 +1691,8 @@
           selectedNode: state.selectedNode,
           focusContext: state.focusContext || undefined,
           busyMode: busyModeEl ? busyModeEl.value : "queue",
-          attachments: attachments,
-          attachmentFile: stagedFileObj,
+          attachments: attached.names,
+          attachmentFiles: attached.files,
           transcriptEl: turnsContainerEl,
           scrollerEl: smartScrollerProxy,
           signal: ctrl.signal,
@@ -1755,6 +1746,11 @@
         annotateTurnButtons();
         const res = await streamingTurn;
         if (myStreamSeq !== state.streamSeq) return;
+        if (res?.unread) {
+          state.queueSeq += 1;
+          state.promptQueue.unshift({ qid: "q-" + state.queueSeq, text: res.unread, attached: { names: [], files: [] } });
+          renderQueueBar();
+        }
         if (res && res.ok === false) {
           if (res.aborted) {
             const abortErr = new Error("Aborted");
@@ -1818,7 +1814,7 @@
               title: "응답 생성을 중지했습니다",
               detail: "필요하면 같은 질문을 다시 보내거나 새 질문을 입력할 수 있습니다.",
               retryLabel: "같은 질문 다시 보내기",
-              onRetry: () => submitPrompt(text, { bypassQueue: true, attachments }),
+              onRetry: () => submitPrompt(text, { bypassQueue: true, attached }),
             });
           }
         } else {
@@ -1849,7 +1845,7 @@
             title: "실시간 답변 스트림에 연결하지 못했습니다",
             detail: "백엔드 응답 지연 또는 네트워크 오류(" + String(err?.message || "연결 실패") + ")가 발생했습니다. 연결 상태를 확인한 뒤 다시 시도해 주세요.",
             retryLabel: "다시 시도",
-            onRetry: () => submitPrompt(text, { bypassQueue: true, attachments }),
+            onRetry: () => submitPrompt(text, { bypassQueue: true, attached }),
             secondaryLabel: "새 대화",
             onSecondary: () => handleNewChat(),
           });
@@ -1881,11 +1877,11 @@
           if (state.steerNext) {
             const nextSteer = state.steerNext;
             state.steerNext = null;
-            submitPrompt(nextSteer.text, { bypassQueue: true, attachments: nextSteer.attachments, attachmentFile: nextSteer.attachmentFile || null });
+            submitPrompt(nextSteer.text, { bypassQueue: true, attached: nextSteer.attached });
           } else if (!stoppedByUser && !streamFailed && state.promptQueue.length > 0) {
             const nextQueued = state.promptQueue.shift();
             renderQueueBar();
-            submitPrompt(nextQueued.text, { bypassQueue: true, attachments: nextQueued.attachments, attachmentFile: nextQueued.attachmentFile || null });
+            submitPrompt(nextQueued.text, { bypassQueue: true, attached: nextQueued.attached });
           } else {
             if ((stoppedByUser || streamFailed) && state.promptQueue.length > 0) {
               state.queuePaused = true;

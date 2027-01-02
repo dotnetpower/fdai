@@ -113,7 +113,7 @@ mod tests {
     use super::*;
 
     fn tool(hash: &str) -> Tool {
-        Tool { name: "search".into(), title: String::new(), description: String::new(), read_only: true, suspicious: false, hash: hash.into(), input: Value::Null }
+        Tool { name: "search".into(), title: String::new(), description: String::new(), read_only: true, destructive: false, unsaid: false, suspicious: false, hash: hash.into(), input: Value::Null }
     }
 
     fn listing(hash: &str) -> Listing {
@@ -121,7 +121,7 @@ mod tests {
     }
 
     fn connected() -> Connection {
-        let picked = Picked { name: "search".into(), title: String::new(), hash: "a".into(), ask: false };
+        let picked = Picked { name: "search".into(), title: String::new(), hash: "a".into(), ask: false, write: false };
         Connection { name: "Docs".into(), address: "https://tools.example.com/mcp".into(), on: true, tools: vec![picked], ..Connection::default() }
     }
 

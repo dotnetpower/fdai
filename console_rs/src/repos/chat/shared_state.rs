@@ -85,6 +85,19 @@ async fn put(db: &DbHandle, row: &str, content: &Value, ttl_secs: u64) -> Result
     .map(|_| ())
 }
 
+/// Whether this is the first time within `ttl_secs` that somebody brings `id`.
+pub async fn first_time(db: &DbHandle, kind: &str, id: &str, ttl_secs: u64) -> Result<bool, String> {
+    let now = now_unix_secs();
+    let value = json!({ "expires_at": now + ttl_secs, "content": null }).to_string();
+    let sql = format!(
+        "INSERT INTO state_kv AS kept (key, value, updated_at) VALUES ({}, {}::jsonb, now()) ON CONFLICT (key) DO UPDATE \
+         SET value = EXCLUDED.value, updated_at = now() WHERE (kept.value->>'expires_at')::bigint <= {now} RETURNING key",
+        pg_quote_literal(&row_key(kind, id)),
+        pg_quote_literal(&value)
+    );
+    Ok(!db.change_shared_chat_state(&sql).await?.rows.is_empty())
+}
+
 fn content_of(rows: Result<fdai_adapter_postgres::PgQueryResult, String>) -> Option<Value> {
     let table = rows.ok()?;
     serde_json::from_str(&cell_str(table.rows.first()?, 0)).ok()
@@ -242,6 +255,11 @@ mod tests {
 
         share_sealed(&one, "report", &token, &json!("text"), 0).await;
         assert!(read_sealed::<Value>(&two, "report", &token).await.is_none(), "read after its end");
+
+        assert_eq!(first_time(&one, "call", &run, 60).await, Ok(true));
+        assert_eq!(first_time(&two, "call", &run, 60).await, Ok(false), "both consoles took it");
+        assert_eq!(first_time(&one, "call", "old", 0).await, Ok(true));
+        assert_eq!(first_time(&two, "call", "old", 60).await, Ok(true), "its time was over");
 
         let mine = SharedFocus::of(&one, "person-a", &run).expect("shared");
         mine.set(&json!({"display_title": "vm-1"})).await.expect("stored");

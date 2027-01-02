@@ -536,8 +536,8 @@ fn report_order(req: &ParsedStreamRequest, plan: &EvidencePlan, history: &[Value
             "order": plan.intent,
             "title_ko": "보고서로 저장",
             "title_en": "Save as a report",
-            "note_ko": "바로 앞 답변을 보고서 목록에 저장합니다. 채팅에서 Teams나 메일로 바로 보내지는 않습니다. 메일은 보고서 화면의 예약 발송에서 보낼 수 있습니다.",
-            "note_en": "This saves the previous answer in the list of reports. Chat does not send it to Teams or by mail. Mail is sent from the schedule on the reports screen.",
+            "note_ko": "바로 앞 답변을 저장한 보고서에 넣습니다. 거기서 언제든 새로 고칠 수 있습니다. 메일이나 Teams로 보내려면 그 답변 아래 더 보기에서 '메일이나 Teams로 보내기'를 누르세요.",
+            "note_en": "This adds the previous answer to the saved reports, where it can be refreshed at any time. To send it by mail or to Teams, choose Send by mail or Teams under More below that answer.",
             "submit_ko": "보고서 저장",
             "submit_en": "Save the report",
             "endpoint": "/api/v1/chat/reports",
@@ -547,8 +547,8 @@ fn report_order(req: &ParsedStreamRequest, plan: &EvidencePlan, history: &[Value
                 field("content", ("내용", "Content"), "textarea", content),
             ],
         })),
-        statement_ko: String::from("아직 저장하지도 보내지도 않았습니다. 아래에서 바로 앞 답변을 보고서로 저장할 수 있습니다. Teams 전송은 채팅에서 할 수 없습니다."),
-        statement_en: String::from("Nothing was saved or sent yet. The form below saves the previous answer as a report. Chat cannot send to Teams."),
+        statement_ko: String::from("아직 저장하지도 보내지도 않았습니다. 아래에서 바로 앞 답변을 보고서로 저장할 수 있습니다. 메일이나 Teams로는 그 답변 아래 더 보기에서 보냅니다."),
+        statement_en: String::from("Nothing was saved or sent yet. The form below saves the previous answer as a report. Mail and Teams are under More below that answer."),
     }
 }
 

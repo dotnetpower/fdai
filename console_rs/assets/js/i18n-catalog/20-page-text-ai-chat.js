@@ -104,6 +104,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "이 화면에서 먼저 볼 위험": "Risks to look at first on this screen",
   "먼저 처리할 승인 대기": "Approvals to handle first",
   "응답 중 새 질문 처리": "New question during an answer",
+  "지금 조사에 덧붙이기": "Add to this look",
   "완료 후 이어 묻기": "Ask after it finishes",
   "중단 후 바로 묻기": "Stop and ask now",
   "답변 없음": "No answer",

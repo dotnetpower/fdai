@@ -108,10 +108,12 @@ pub async fn save_chat_live_report(
     }
     let key = format!("chat:live-report:{clean}");
     let idem = format!("chat-report-{clean}");
+    // The audit log names the person who saved it.
+    let person = payload["owner"].as_str().filter(|owner| !owner.is_empty()).unwrap_or("console-chat");
     db.execute_audited_kv_mutation(
         &key,
         &serialized,
-        "console-chat",
+        person,
         "chat_live_report_save",
         &idem,
     )

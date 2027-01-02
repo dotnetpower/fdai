@@ -94,6 +94,9 @@
 .ed-turn .chat-ghost-action { border-radius: 6px; color: var(--cs-text-soft); font-size: var(--fp-text-meta); font-weight: 500; }
 .ed-turn .chat-ghost-action .cs-act-ico { display: none; }
 .cs-action-menu-pop.is-up { top: auto; bottom: calc(100% + 4px); }
+.chat-more > .cs-action-menu-pop { overflow-y: auto; overscroll-behavior: contain; }
+/* A turn outside the view is not painted, which also cuts a menu that is taller than its turn. */
+.chat-turn-agent:has([data-chat-menu][aria-expanded="true"]) { content-visibility: visible; contain: none; }
 .chat-more > .cs-action-menu-pop { right: auto; left: 0; }
 .cs-action-menu-pop .cs-action-menu-item > :is(.cs-act-ico, .cs-act-write-dot) { display: none; }
 

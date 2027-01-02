@@ -107,7 +107,7 @@
     inspRefreshCtxBtnEl?.addEventListener("click", () => refreshHealthAndContext(true));
 
     const handleNewChat = () => {
-      const snapshot = () => JSON.stringify([state.activeSessionId, inputEl?.value, state.stagedFile, state.promptQueue.map((item) => item.qid)]);
+      const snapshot = () => JSON.stringify([state.activeSessionId, inputEl?.value, state.stagedFiles?.count(), state.promptQueue.map((item) => item.qid)]);
       const expected = snapshot();
       const reset = () => {
         if (snapshot() !== expected) {
@@ -117,15 +117,14 @@
         state.promptQueue = [];
         state.queuePaused = false;
         state.steerNext = null;
-        state.stagedFile = null;
-        if (attachmentChipEl) attachmentChipEl.hidden = true;
+        state.stagedFiles?.clear();
         if (inputEl) inputEl.value = "";
         autoGrowTextarea();
         syncSendButtonEmptyState();
         renderQueueBar();
         startNewConversation(false);
       };
-      if (state.streaming || state.promptQueue.length || state.stagedFile || inputEl?.value.trim() || turnsContainerEl?.children.length) {
+      if (state.streaming || state.promptQueue.length || state.stagedFiles?.count() || inputEl?.value.trim() || turnsContainerEl?.children.length) {
         openDetailDrawer({
           title: "새 대화 시작 확인",
           summary: "저장된 대화는 보관합니다. 현재 답변을 중지하고 작성 중인 질문, 참고 파일명, 예약 질문을 초기화합니다.",
@@ -823,7 +822,7 @@
       if (!lastPrompt) return;
       submitPrompt(lastPrompt, {
         bypassQueue: true,
-        attachments: Array.isArray(state.lastSubmittedAttachments) ? state.lastSubmittedAttachments.slice() : [],
+        attached: state.lastSubmittedAttached || undefined,
       });
     });
     document.getElementById("cdLastRetryDismiss")?.addEventListener("click", () => {
@@ -1399,47 +1398,11 @@
       }
     });
 
-    function sanitizeClientFilename(raw) {
-      const base = String(raw || "").split(/[\\/]/).pop() || "";
-      const cleaned = base.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 120);
-      return cleaned && cleaned !== "." && cleaned !== ".." ? cleaned : "attachment";
-    }
-
-    async function stageLocalFileForAnalysis(f) {
-      if (!f) return;
-      if (window.fdaiChatEngine && typeof window.fdaiChatEngine.inspectAttachmentPreflight === "function") {
-        const pre = await window.fdaiChatEngine.inspectAttachmentPreflight(f);
-        if (pre && pre.offloadToCli && typeof window.fdaiChatEngine.buildCliOffloadGuidanceCard === "function") {
-          state.stagedFile = null;
-          state.stagedFileObj = null;
-          if (attachmentChipEl) attachmentChipEl.hidden = true;
-          if (turnsContainerEl) {
-            const card = window.fdaiChatEngine.buildCliOffloadGuidanceCard(pre, (node) => node.remove());
-            turnsContainerEl.appendChild(card);
-            if (transcriptEl) transcriptEl.scrollTop = transcriptEl.scrollHeight;
-          }
-          showMicroToast(chatT(
-            "대용량/압축 로그 감지 (" + pre.sizeLabel + ") — 로컬 fdai-log CLI 안내를 표시했습니다",
-            "Large/compressed log detected (" + pre.sizeLabel + ") — showing local fdai-log CLI instructions"
-          ));
-          return;
-        }
-      }
-      const safeName = sanitizeClientFilename(f.name);
-      state.stagedFile = safeName;
-      state.stagedFileObj = f;
-      const sizeKb = Math.max(1, Math.round((Number(f.size) || 0) / 1024));
-      if (attachmentNameEl) attachmentNameEl.textContent = safeName + " (" + sizeKb.toLocaleString(chatNumberLocale()) + " KB)";
-      if (attachmentChipEl) attachmentChipEl.hidden = false;
-      showMicroToast(chatT("파일을 첨부했습니다 (저장하지 않고 분석): ", "Attached (in-memory analysis only): ") + safeName);
-      inputEl?.focus();
-    }
     attachBtnEl?.addEventListener("click", () => fileInputEl?.click());
     fileInputEl?.addEventListener("change", () => {
-      const f = fileInputEl.files && fileInputEl.files[0];
-      if (!f) return;
-      stageLocalFileForAnalysis(f);
+      const picked = Array.from(fileInputEl.files || []);
       fileInputEl.value = "";
+      void attachedFiles()?.add(picked);
     });
     const dropHostEl = document.getElementById("cdComposer") || inputEl?.parentElement;
     if (dropHostEl) {
@@ -1449,27 +1412,18 @@
         }
       });
       dropHostEl.addEventListener("drop", (ev) => {
-        const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
-        if (!f) return;
+        const picked = Array.from(ev.dataTransfer?.files || []);
+        if (!picked.length) return;
         ev.preventDefault();
-        stageLocalFileForAnalysis(f);
+        void attachedFiles()?.add(picked);
       });
       inputEl?.addEventListener("paste", (ev) => {
-        const f = ev.clipboardData && ev.clipboardData.files && ev.clipboardData.files[0];
-        if (!f) return;
+        const picked = Array.from(ev.clipboardData?.files || []);
+        if (!picked.length) return;
         ev.preventDefault();
-        stageLocalFileForAnalysis(f);
+        void attachedFiles()?.add(picked);
       });
     }
-    attachmentRemoveEl?.addEventListener("click", () => {
-      const removedName = state.stagedFile;
-      state.stagedFile = null;
-      state.stagedFileObj = null;
-      if (attachmentChipEl) attachmentChipEl.hidden = true;
-      if (removedName) showMicroToast("첨부 파일을 제거했습니다");
-      inputEl?.focus();
-    });
-
     window.addEventListener("fdai:live-pulse", (ev) => {
       if (document.visibilityState === "hidden") return;
       const pulse = ev.detail || (window.fdaiV1Live && window.fdaiV1Live.getLastPulse && window.fdaiV1Live.getLastPulse());

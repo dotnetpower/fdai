@@ -14,7 +14,7 @@ use super::outside_tools;
 use super::change_judgment;
 use super::asked_agents::{asked_agents_rules, asked_agents_voice, other_records_note, read_asked_agents};
 use super::chat_attachment_analyzer::{columns_of_table, ChatAttachmentAnalysis};
-use super::chat_attachment_document::{with_document, AttachedDocument};
+use super::chat_attachment_document::{each_file, with_document, AttachedDocument};
 use super::chat_attachment_table::calculated;
 use super::planned_orders::{planned_order, PlannedOrder};
 use fdai_domain_core::conversation_grounding::number_support::{dates_in, numbers_in};
@@ -73,6 +73,8 @@ pub(super) struct PlannedEvidence {
     pub(super) causes: Vec<Value>,
     /// One lasting fact about the environment that the team could keep as a note, or null.
     pub(super) lesson: Value,
+    /// What the person added while the look was running.
+    pub(super) added: Vec<super::steering::Added>,
     /// The screens that this console has, by the names and paths of its menu.
     pub(super) screens: String,
     /// The subscription or resource group that the records and the look into Azure hold.
@@ -179,6 +181,7 @@ async fn fetch_plan(
         sound_points: Vec::new(),
             causes: Vec::new(),
             lesson: Value::Null,
+            added: Vec::new(),
         screens: String::new(),
         scope: chat_scope::AppliedScope::default(),
         asked_plan: v.get("plan").cloned(),
@@ -383,6 +386,9 @@ async fn plan_and_read_all(
     principal: Option<&Value>,
     progress: Option<&tokio::sync::mpsc::Sender<Event>>,
 ) -> Option<PlannedEvidence> {
+    if let Some(asked) = outside_writes::asked(state, req, history).await {
+        return Some(asked);
+    }
     let catalog = evidence_plan_catalog(&state.db).await?;
     let picked = asked_resources::known(state, &req.asked_resources, &catalog).await;
     let (turns, screen) = (recent_turns(history), screen_of(req) + &asked_resources::for_plan(&picked));
@@ -506,7 +512,7 @@ async fn plan_and_read_all(
     let mut follows = false;
     if planned.plan.intent == "answer" {
         let names: Vec<String> = planned.plan.lookups.iter().flat_map(|lookup| lookup.names.iter().cloned()).collect();
-        let steps = procedures::of_question(state, &req.raw_prompt, &names).await;
+        let steps = procedures::of_question(state, &req.raw_prompt, &names, req.trial_procedures.as_deref()).await;
         follows = !steps.is_empty();
         planned.results.extend(steps);
     }
@@ -633,8 +639,8 @@ pub(super) async fn read_with_document(
     attached: &ChatAttachmentAnalysis,
     document: &AttachedDocument,
 ) -> PlannedEvidence {
-    let mut planned = plan_of_names(&req.raw_prompt).unwrap_or_else(PlannedEvidence::unread);
-    planned.plan.reading = String::from("첨부한 문서를 읽고 답합니다");
+    let mut planned = plan_of_names(&req.raw_prompt).or_else(|| plan_of_names(&document.short_text()?)).unwrap_or_else(PlannedEvidence::unread);
+    planned.plan.reading = String::from("첨부한 파일을 읽고 답합니다");
     read_asked_agents(&mut planned.plan, &req.asked_agents);
     if let Some(catalog) = evidence_plan_catalog(&state.db).await {
         planned.scope = chat_scope::apply(state, req, &mut planned.plan, &catalog).await;
@@ -646,7 +652,8 @@ pub(super) async fn read_with_document(
     planned.results.retain(|r| r.total != Some(0));
     let turns = recent_turns(history);
     let mut planned = with_document(planned, &attached.filename, document, &req.raw_prompt);
-    if let Some((record, usage)) = calculated(state, auth, &attached.filename, document, &req.raw_prompt, &turns).await {
+    let tables = each_file(&attached.filename, document).into_iter().map(|(name, file)| calculated(state, auth, name, file, &req.raw_prompt, &turns));
+    for (record, usage) in futures_util::future::join_all(tables).await.into_iter().flatten() {
         planned.results.insert(0, record);
         azure_investigation::add_usage(&mut planned.usage, &usage);
     }
@@ -871,6 +878,7 @@ impl PlannedEvidence {
             sound_points: Vec::new(),
             causes: Vec::new(),
             lesson: Value::Null,
+            added: Vec::new(),
             screens: String::new(),
             scope: chat_scope::AppliedScope::default(),
             asked_plan: None,
@@ -1590,6 +1598,7 @@ mod tests {
             sound_points: Vec::new(),
             causes: Vec::new(),
             lesson: Value::Null,
+            added: Vec::new(),
             screens: String::new(),
             scope: chat_scope::AppliedScope::default(),
             asked_plan: None,

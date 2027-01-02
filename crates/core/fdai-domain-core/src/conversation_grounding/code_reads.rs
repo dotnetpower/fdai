@@ -7,7 +7,7 @@
 use serde_json::{json, Value};
 
 pub const MAX_REPOSITORIES: usize = 12;
-const KINDS: [&str; 3] = ["code_search", "code_file", "code_changes"];
+const KINDS: [&str; 4] = ["code_search", "code_file", "code_changes", "code_runs"];
 const MAX_TEXT: usize = 300;
 
 /// A connected repository: its full name, such as `owner/shop`, and the branch that is read.
@@ -62,6 +62,15 @@ fn version_of(read: &Value, key: &str) -> Result<String, String> {
     if fine { Ok(version.to_string()) } else { Err(format!("{key} must be a commit, a tag, a branch or a container image")) }
 }
 
+/// The full time at which a span ends. Empty stands for now.
+fn before_of(read: &Value) -> Result<&str, String> {
+    let before = read["before"].as_str().unwrap_or("").trim();
+    if before.is_empty() || crate::anti_hallucination::parse_rfc3339_epoch_secs(before).is_some() {
+        return Ok(before);
+    }
+    Err(String::from("before must be a full time with its zone, such as 2026-12-28T10:00:00+09:00"))
+}
+
 /// # Errors
 /// The reason for the model when the read is not allowed or not complete.
 pub fn checked_code_read(read: &Value, known: &[CodeRepository]) -> Result<Value, String> {
@@ -87,13 +96,15 @@ pub fn checked_code_read(read: &Value, known: &[CodeRepository]) -> Result<Value
             }
             out["line"] = json!(read["line"].as_u64().unwrap_or(1).clamp(1, 1_000_000));
         }
+        "code_runs" => {
+            let hours = read["hours"].as_u64().unwrap_or(0).min(14 * 24);
+            out["hours"] = json!(if hours == 0 { 24 } else { hours });
+            out["before"] = json!(before_of(read)?);
+        }
         _ => {
             let (from, to) = (version_of(read, "from")?, version_of(read, "to")?);
             let hours = read["hours"].as_u64().unwrap_or(0).min(30 * 24);
-            let before = read["before"].as_str().unwrap_or("").trim();
-            if !before.is_empty() && crate::anti_hallucination::parse_rfc3339_epoch_secs(before).is_none() {
-                return Err(String::from("before must be a full time with its zone, such as 2026-12-28T10:00:00+09:00"));
-            }
+            let before = before_of(read)?;
             if to.is_empty() && !from.is_empty() {
                 return Err(String::from("from needs to: the version that runs now"));
             }
@@ -152,10 +163,11 @@ pub fn code_prompt(known: &[CodeRepository]) -> String {
     format!("connected code repositories, which can be read next to Azure:\n{}\n{HOW}", list.join("\n"))
 }
 
-const HOW: &str = r#"Three more kinds of reads exist for them. Each takes "repository" (one name of the list) and a "title":
+const HOW: &str = r#"Four more kinds of reads exist for them. Each takes "repository" (one name of the list) and a "title":
 - code_search: where a text stands in the code. "text": the fixed part of an error message, a name of a function, a setting, a table or an address, without the values that change, and optional "path" (only below this folder). Take it when an exception, an error message or an unknown setting was found, to name the file and line that causes it, and for every question about the code.
 - code_file: the lines around one place. "path" and "line". Take it after a search, to see why the code does that.
 - code_changes: the commits and changed files between two versions. "to": what runs now, and "from": what ran before. Each is a commit, a tag, or the complete image of the container as releases shows it. Without "from" it shows the last changes up to "to". When an image names no version, leave both out and give "before" (the time of the release as a full time with its zone) and "hours" (how far back), which shows the commits before it. Take it after releases showed that the errors began with a release, to name the change in the code that fits to the error.
+- code_runs: the pipeline runs of the repository (GitHub Actions, GitLab, Azure Pipelines) with their result, commit, person and the step that failed. "before": when the errors began, as a full time with its zone (empty: now), and "hours" (how far back, 24 without it, at most 336). Take it when it is asked what was deployed, which pipeline failed, or what ran shortly before a failure. Take the commit of a run to code_changes as "to".
 "#;
 
 #[cfg(test)]
@@ -188,6 +200,16 @@ mod tests {
             read["kind"] = json!("code_changes");
             assert!(ask(read).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn pipeline_runs_need_a_full_time() {
+        let ask = |more: Value| { let mut read = json!({"kind": "code_runs", "repository": "shop"}); read.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); checked_code_read(&read, &known()) };
+        let found = ask(json!({"before": "2027-01-02T11:00:00+09:00", "hours": 900})).unwrap();
+        assert_eq!((&found["hours"], &found["before"]), (&json!(336), &json!("2027-01-02T11:00:00+09:00")));
+        assert_eq!(ask(json!({})).unwrap()["hours"], 24);
+        assert!(ask(json!({"before": "10:00"})).is_err());
+        assert!(is_code_read(&json!({"kind": "code_runs"})));
     }
 
     #[test]

@@ -46,8 +46,8 @@
                 <button type="button" class="cmd-row" data-slash-pick="/trace 최신 실행 추적 요약"><span><strong>/trace</strong> <span class="cmd-row-note">최근 운영 이력과 적용된 규칙</span></span></button>
               </div>
               <div class="chat-pill-box">
-                <input type="file" id="chatFileInput" accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.docx,.pptx,.txt,.md,.log,.out,.err,.yaml,.yml,.tf,.bicep,.xml,.ini,.conf,.cfg,.config,.toml,.properties,.sh,.ps1,.kql,.sql,.py,.js,.ts,.go,.rs,.java,.cs,.diff,.csv,.tsv,.xlsx,.json,.jsonl,.gz,.gzip,.zip,.tar,.tgz,.zst,.bz2,.xz" hidden>
-                <span class="cs-badge tone-live chat-pill-attach-chip" id="chatAttachmentChip" hidden><span id="chatAttachmentName"></span><button type="button" id="chatAttachmentRemove" aria-label="첨부 제거" style="border:0;background:transparent;color:inherit;cursor:pointer;padding:0 2px;font-weight:700">×</button></span>
+                <input type="file" id="chatFileInput" multiple accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.docx,.pptx,.txt,.md,.log,.out,.err,.yaml,.yml,.tf,.bicep,.xml,.ini,.conf,.cfg,.config,.toml,.properties,.sh,.ps1,.kql,.sql,.py,.js,.ts,.go,.rs,.java,.cs,.diff,.csv,.tsv,.xlsx,.json,.jsonl,.gz,.gzip,.zip,.tar,.tgz,.zst,.bz2,.xz" hidden>
+                <div class="chat-attached-files" id="chatAttachedFiles" hidden></div>
                 <textarea class="chat-pill-textarea" id="chatInput" data-agent-mentions="chips" rows="1" aria-label="질문 입력" placeholder="리소스, 인시던트, 운영 이력에 대해 질문하세요"></textarea>
                 <div class="chat-pill-bar">
                   <div class="chat-pill-left">
@@ -68,6 +68,7 @@
                   <div class="chat-pill-right">
                     <span class="toolbar-inline" id="chatBusyControls" hidden>
                       <select class="chat-ghost-select" id="chatBusyMode" aria-label="응답 중 새 질문 처리">
+                        <option value="add">지금 조사에 덧붙이기</option>
                         <option value="queue">완료 후 이어 묻기</option>
                         <option value="steer">중단 후 바로 묻기</option>
                       </select>
@@ -113,46 +114,23 @@
         return;
       }
     });
-    const handleDrawerFilePick = async (f) => {
-      if (!f) return;
-      if (window.fdaiChatEngine && typeof window.fdaiChatEngine.inspectAttachmentPreflight === "function") {
-        const pre = await window.fdaiChatEngine.inspectAttachmentPreflight(f);
-        if (pre && pre.offloadToCli && typeof window.fdaiChatEngine.buildCliOffloadGuidanceCard === "function") {
-          stagedFile = null;
-          stagedFileObj = null;
-          const chip = document.getElementById("chatAttachmentChip");
-          if (chip) chip.hidden = true;
-          const transcriptInner = document.getElementById("chatTranscriptInner");
-          if (transcriptInner) {
-            const card = window.fdaiChatEngine.buildCliOffloadGuidanceCard(pre, (node) => node.remove());
-            transcriptInner.appendChild(card);
-            const scroller = document.getElementById("chatTranscript");
-            if (scroller) scroller.scrollTop = scroller.scrollHeight;
-          }
-          const isEn = String(document.documentElement.lang || "").toLowerCase().startsWith("en");
-          showToast(isEn
-            ? `Large/compressed log detected (${pre.sizeLabel}) — showing local fdai-log CLI instructions.`
-            : `대용량/압축 로그 감지 (${pre.sizeLabel}) — 로컬 fdai-log CLI 안내를 표시했습니다.`);
-          return;
-        }
-      }
-      stagedFileObj = f;
-      const safeName = String(f.name || "attachment").replace(/\\/g, "/").split("/").pop().slice(0, 120);
-      stagedFile = safeName;
-      const sizeKb = Math.max(1, Math.round((Number(f.size) || 0) / 1024));
-      const chip = document.getElementById("chatAttachmentChip");
-      const nm = document.getElementById("chatAttachmentName");
-      if (nm) nm.textContent = `${safeName} (${sizeKb.toLocaleString()} KB)`;
-      if (chip) chip.hidden = false;
-      const isEnAttach = String(document.documentElement.lang || "").toLowerCase().startsWith("en");
-      showToast(isEnAttach
-        ? `Attached (the file itself is not stored, its text stays encrypted for 30 minutes): ${safeName}`
-        : `파일 첨부됨 (원본은 저장하지 않고, 글만 암호화해 30분 보관): ${safeName}`);
-    };
+    stagedFiles = window.fdaiAttachedFiles(document.getElementById("chatAttachedFiles"), {
+      say: (text) => showToast(text),
+      big: (info) => {
+        const transcriptInner = document.getElementById("chatTranscriptInner");
+        const scroller = document.getElementById("chatTranscript");
+        transcriptInner?.appendChild(window.fdaiChatEngine.buildCliOffloadGuidanceCard(info, (node) => node.remove()));
+        if (scroller) scroller.scrollTop = scroller.scrollHeight;
+        const isEn = String(document.documentElement.lang || "").toLowerCase().startsWith("en");
+        showToast(isEn
+          ? `Large/compressed log detected (${info.sizeLabel}) — showing local fdai-log CLI instructions.`
+          : `대용량/압축 로그 감지 (${info.sizeLabel}) — 로컬 fdai-log CLI 안내를 표시했습니다.`);
+      },
+    });
     chatFileInput?.addEventListener("change", () => {
-      const f = chatFileInput.files && chatFileInput.files[0];
+      const picked = Array.from(chatFileInput.files || []);
       chatFileInput.value = "";
-      void handleDrawerFilePick(f);
+      void stagedFiles.add(picked);
     });
     const drawerComposer = document.getElementById("chatForm");
     if (drawerComposer) {
@@ -162,24 +140,18 @@
         }
       });
       drawerComposer.addEventListener("drop", (ev) => {
-        const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
-        if (!f) return;
+        const picked = Array.from(ev.dataTransfer?.files || []);
+        if (!picked.length) return;
         ev.preventDefault();
-        void handleDrawerFilePick(f);
+        void stagedFiles.add(picked);
       });
       drawerComposer.addEventListener("paste", (ev) => {
-        const f = ev.clipboardData && ev.clipboardData.files && ev.clipboardData.files[0];
-        if (!f) return;
+        const picked = Array.from(ev.clipboardData?.files || []);
+        if (!picked.length) return;
         ev.preventDefault();
-        void handleDrawerFilePick(f);
+        void stagedFiles.add(picked);
       });
     }
-    document.getElementById("chatAttachmentRemove")?.addEventListener("click", () => {
-      stagedFile = null;
-      stagedFileObj = null;
-      const chip = document.getElementById("chatAttachmentChip");
-      if (chip) chip.hidden = true;
-    });
     const slashPop = document.getElementById("chatSlashPopover");
     aside.querySelectorAll("[data-slash-pick]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -440,18 +412,12 @@
       syncShellChatUrl();
     }
     setChatFocusIndicator(focusContext);
-    const waited = extraOpts && extraOpts.attachment;
-    const attachedFiles = waited ? waited.names : (stagedFile ? [stagedFile] : []);
-    const attachedFileObj = waited ? waited.file : stagedFileObj;
-    stagedFile = null;
-    stagedFileObj = null;
-    const chip = document.getElementById("chatAttachmentChip");
-    if (chip) chip.hidden = true;
+    const attached = (extraOpts && extraOpts.attachment) || stagedFiles?.take() || { names: [], files: [] };
 
     if (!(window.fdaiChatEngine && typeof window.fdaiChatEngine.streamTurn === "function") && !(extraOpts && extraOpts._chatEngineRetry)) {
       ensureChatEngineLoaded().then((ok) => {
         if (ok) {
-          appendUserAndAgentTurn(text, Object.assign({}, extraOpts || {}, { _chatEngineRetry: true, screenText, attachment: { names: attachedFiles, file: attachedFileObj } }));
+          appendUserAndAgentTurn(text, Object.assign({}, extraOpts || {}, { _chatEngineRetry: true, screenText, attachment: attached }));
         }
       });
       return;
@@ -460,8 +426,9 @@
       const busySel = document.getElementById("chatBusyMode");
       const busyModeVal = busySel ? busySel.value : "queue";
       if (isBusy && shellStreamAbortController) {
-        if (busyModeVal === "queue") {
-          shellPromptQueue.push({ text, focusContext, screenText, attachment: { names: attachedFiles, file: attachedFileObj } });
+        if (busyModeVal === "add" && !attached.files.length && window.fdaiChatEngine.addToRunningAnswer(text)) return;
+        if (busyModeVal !== "steer") {
+          shellPromptQueue.push({ text, focusContext, screenText, attachment: attached });
           showToast(`질문을 예약했습니다 (${shellPromptQueue.length}건 대기 중).`);
           return;
         }
@@ -492,8 +459,8 @@
             ? focusContext.entity_id
             : "active-scope",
           busyMode: busyModeVal,
-          attachments: attachedFiles,
-          attachmentFile: attachedFileObj,
+          attachments: attached.names,
+          attachmentFiles: attached.files,
           focusContext,
           screenText,
           includeVisuals: window.fdaiChatVisuals
@@ -509,6 +476,7 @@
             liveChatActiveId = res.sessionId;
             syncShellChatUrl();
           }
+          if (res && res.unread && !ctrl.signal.aborted) shellPromptQueue.unshift({ text: res.unread });
           refreshLiveSidebarState().catch(() => {});
         })
         .finally(() => {
@@ -534,7 +502,7 @@
     inner.querySelectorAll("[data-chat-welcome], [data-chat-empty-state]").forEach((n) => n.remove());
 
     const now = new Date().toTimeString().slice(0, 5);
-    const att = attachedFiles.length ? `<div class="chat-turn-meta">첨부: ${escapeShellHtml(attachedFiles[0])}</div>` : "";
+    const att = attached.names.length ? `<div class="chat-turn-meta">${document.documentElement.lang === "en" ? "Attached" : "첨부"}: ${escapeShellHtml(attached.names.join(", "))}</div>` : "";
 
     const u = document.createElement("div");
     u.className = "chat-turn-user";

@@ -25,7 +25,9 @@ pub(crate) const LOST_AFTER_SECONDS: i64 = 20 * 60;
 const UNSEEN_AFTER_SECONDS: i64 = 60 * 86_400;
 /// How often it is written down that the person was here.
 const SEEN_EVERY_SECONDS: i64 = 86_400;
-pub(crate) const CADENCES: [&str; 5] = ["hourly", "daily", "weekdays", "weekly", "monthly"];
+/// No time of its own: another system calls.
+pub(crate) const CALLED: &str = "called";
+pub(crate) const CADENCES: [&str; 6] = ["hourly", "daily", "weekdays", "weekly", "monthly", CALLED];
 
 /// What the person chose.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,7 +55,15 @@ pub(crate) struct Check {
     /// How many runs on schedule. 0 means no end.
     pub(crate) max_runs: u32,
     pub(crate) enabled: bool,
+    /// Goes up when the person asks for another signing key.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub(crate) key_no: u32,
     pub(crate) created_at: i64,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(number: &u32) -> bool {
+    *number == 0
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,7 +73,7 @@ pub(crate) struct Run {
     pub(crate) ended_at: i64,
     /// A person started it and not the schedule.
     pub(crate) by_hand: bool,
-    /// `first`, `changed`, `same` or `failed`.
+    /// `first`, `changed`, `same`, `answered` after a call of another system, or `failed`.
     pub(crate) status: String,
     pub(crate) summary: String,
     /// Why it failed.
@@ -99,12 +109,13 @@ fn local_weekday(timezone: &str, moment: i64) -> u8 {
 }
 
 impl Check {
-    /// The next time after `after`.
+    /// The next time after `after`. 0 for a check that waits for a call.
     pub(crate) fn next_after(&self, after: i64) -> i64 {
         let of = |cadence: &str, after| {
             compute_next_run_epoch_s(cadence, self.weekday, self.day_of_month, self.hour, self.minute, &self.timezone, after)
         };
         match self.cadence.as_str() {
+            CALLED => 0,
             "hourly" => {
                 let minute = i64::from(self.minute) * 60;
                 let this_hour = after.div_euclid(3600) * 3600 + minute;

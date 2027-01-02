@@ -3,12 +3,13 @@
 
 //! Regular checks: a question that FDAI asks again at a set time. The answers come from the same chat as
 //! when the person asks, they stay in one conversation, and the inbox tells about them. A check only reads.
-//! A question that asks for a change is refused, and a run never submits a form.
+//! A question that asks for a change is refused, and a run never submits a form. A check can also wait for a
+//! call of another system instead of a time; see `outside_calls`.
 
 use super::turn_basis::{records_that_differ, TurnBasis};
 use super::*;
 use crate::mutation_auth::{verify_mutation_actor, MutationAuthPolicy};
-use crate::repos::chat::regular_checks::{self as records, Check, Outcome, Progress, CADENCES};
+use crate::repos::chat::regular_checks::{self as records, Check, Outcome, Progress, CADENCES, CALLED};
 use crate::repos::evidence::report_schedules::{timezone_offset_secs, ALLOWED_TIMEZONES};
 use crate::repos::operations::investigations::{first_line, new_id};
 use fdai_domain_core::anti_hallucination::parse_rfc3339_epoch_secs;
@@ -119,6 +120,10 @@ fn edited(mut check: Check, body: &Value, now: i64) -> Result<Check, &'static st
         let runs = number(&body["max_runs"]).filter(|runs| *runs <= MAX_RUNS).ok_or("invalid_runs")?;
         check.max_runs = u32::try_from(runs).unwrap_or(0);
     }
+    if check.cadence == CALLED {
+        // Each call is about something else, so there is nothing to compare.
+        check.only_changes = false;
+    }
     if named("enabled") {
         check.enabled = yes(&body["enabled"]).ok_or("invalid_enabled")?;
     }
@@ -154,6 +159,7 @@ fn row(check: &Check, progress: &Progress, now: i64) -> Value {
         "next_run_ms": if is_on { at(progress.next_run) } else { Value::Null },
         "running": progress.is_running(now), "running_ms": at(progress.running_since),
         "session_id": check.session_id(),
+        "address": (check.cadence == CALLED).then(|| super::outside_calls::address_of(check)),
         "runs": progress.runs.iter().map(|run| json!({
             "at_ms": at(run.at), "ended_ms": at(run.ended_at), "by_hand": run.by_hand, "status": run.status,
             "summary": run.summary, "reason": run.reason,
@@ -337,6 +343,7 @@ fn asker(check: &Check, plan_again: Option<Value>) -> Asker {
         principal: (!check.owner.is_empty()).then_some(principal),
         from_scratch: true,
         plan_again,
+        trial_procedures: None,
     }
 }
 
@@ -375,6 +382,57 @@ async fn asked(state: &AppState, store: &SharedChatStore, check: &Check, plan: &
     ask_when_free(state, store, asker, &chat_question(check)).await.map(|(text, _, basis)| (text, basis))
 }
 
+/// A run that another system started.
+pub(super) struct Asked {
+    pub(super) check: Check,
+    pub(super) before: Progress,
+    /// What the system sent. The answer uses it like an attached file.
+    pub(super) sent: Option<String>,
+}
+
+pub(super) async fn run_called(state: &AppState, store: &SharedChatStore, Asked { check, before, sent }: Asked) {
+    let Ok(_place) = PLACES.acquire().await else { return };
+    let work = async {
+        let mut question = chat_question(&check);
+        if let Some(sent) = sent {
+            let viewer = PrivateDataViewer::of_record(&check.owner);
+            let Some(token) = super::chat_attachment_together::keep_text(state, &viewer, "request.txt", &sent).await else { return Outcome::Failed("chat_did_not_answer") };
+            question["attachment_analysis_token"] = token.into();
+        }
+        match ask_when_free(state, store, || asker(&check, None), &question).await {
+            Ok((answer, _, _)) => Outcome::Answered { summary: first_line(&answer), answer, status: "answered", plan: Value::Null, records: Vec::new() },
+            Err(reason) => Outcome::Failed(reason),
+        }
+    };
+    let outcome = tokio::time::timeout(RUN_DEADLINE, work).await;
+    write_down(&state.db, &check, &before, false, outcome.unwrap_or(Outcome::Failed("time_limit"))).await;
+}
+
+/// The key that the other system signs with. `{"renew": true}` makes the old one useless.
+pub(super) async fn api_check_key(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>, body: Bytes) -> Response {
+    let person = match who_changes(&state, &headers).await {
+        Ok(person) => person,
+        Err(refused) => return refused,
+    };
+    let (mut check, _) = match own_check(&state, &headers, &id).await {
+        Ok(found) => found,
+        Err(refused) => return refused,
+    };
+    if check.cadence != CALLED {
+        return refusal(StatusCode::CONFLICT, "check_has_no_address");
+    }
+    if serde_json::from_slice::<Value>(&body).is_ok_and(|body| body["renew"] == true) {
+        check.key_no = check.key_no.wrapping_add(1);
+        if records::save(&state.db, &check, &person).await.is_err() {
+            return not_saved();
+        }
+    }
+    match super::outside_calls::key_of(&check) {
+        Some(key) => secure_json_response(StatusCode::OK, json!({ "key": key, "address": super::outside_calls::address_of(&check) })),
+        None => refusal(StatusCode::CONFLICT, "no_signing_secret"),
+    }
+}
+
 async fn outcome_of(state: &AppState, store: &SharedChatStore, check: &Check, before: &Progress) -> Outcome {
     let (answer, TurnBasis { plan, records }) = match asked(state, store, check, &before.last_plan).await {
         Ok(answered) => answered,
@@ -396,19 +454,19 @@ async fn outcome_of(state: &AppState, store: &SharedChatStore, check: &Check, be
     }
     let auth = asker(check, None).auth;
     let compared = post_to_operator(&state.upstream, &auth, "/chat/result-change", &ask, COMPARE_DEADLINE).await.unwrap_or(Value::Null);
-    count_comparison(&state.db, check, &compared).await;
+    count_reading(&state.db, &check.session_id(), "chat.result_change", &compared).await;
     let (status, summary) = difference(&compared, summary);
     Outcome::Answered { answer, summary, status, plan, records }
 }
 
-/// The comparison belongs to no question, so its usage goes to the conversation of the check.
-async fn count_comparison(db: &crate::db::DbHandle, check: &Check, compared: &Value) {
+/// A reading beside the answers belongs to no question, so its usage goes to the conversation of the check.
+pub(super) async fn count_reading(db: &crate::db::DbHandle, session: &str, what: &str, compared: &Value) {
     let tokens = |key: &str| compared["usage"][key].as_u64();
     let (Some(model), Some(input), Some(output)) = (compared["model"].as_str(), tokens("input_tokens"), tokens("output_tokens")) else { return };
-    let call = (String::from("chat.result_change"), model.to_string(), input, output);
-    if let Err(reason) = db.insert_chat_llm_usage(&check.session_id(), "auto", &[call]).await {
+    let call = (what.to_string(), model.to_string(), input, output);
+    if let Err(reason) = db.insert_chat_llm_usage(session, "auto", &[call]).await {
         // fdai-ignore: fdai-ql/rust-log-injection reason=the id is generated, and line breaks and control characters of the error are escaped
-        eprintln!("[fdai-console] model usage of regular check {} was not recorded: {}", check.id, reason.escape_debug());
+        eprintln!("[fdai-console] model usage of {} was not recorded: {}", session.escape_debug(), reason.escape_debug());
     }
 }
 
@@ -441,14 +499,18 @@ async fn write_down(db: &crate::db::DbHandle, check: &Check, before: &Progress, 
     }
 }
 
-/// One run on schedule.
-async fn run_due(state: &AppState, store: &SharedChatStore, check: Check, before: Progress) {
+/// Whether the person of this check may still ask.
+pub(super) fn may_ask(state: &AppState, check: &Check) -> bool {
     let names = [check.owner.as_str(), check.owner_email.as_str()].map(str::to_lowercase);
     let names: Vec<&str> = names.iter().map(String::as_str).filter(|name| !name.is_empty()).collect();
     // A check from before this Console had a sign-in belongs to nobody, so it must not read for anybody.
     let has_person = !check.owner.is_empty() || !crate::access_gate::is_console_access_gate_enforced(state);
-    let may_ask = has_person && fdai_http_runtime::access_limits::chat_allows(&names, fdai_http_runtime::OperatorRole::Reader);
-    if let Some(reason) = before.must_stop(may_ask, now()) {
+    has_person && fdai_http_runtime::access_limits::chat_allows(&names, fdai_http_runtime::OperatorRole::Reader)
+}
+
+/// One run on schedule.
+async fn run_due(state: &AppState, store: &SharedChatStore, check: Check, before: Progress) {
+    if let Some(reason) = before.must_stop(may_ask(state, &check), now()) {
         if let Err(error) = records::stop(&state.db, &check, before, reason, now()).await {
             // fdai-ignore: fdai-ql/rust-log-injection reason=line breaks and control characters of the error are escaped
             eprintln!("[fdai-console] a regular check was not stopped: {}", error.escape_debug());
@@ -530,6 +592,16 @@ mod tests {
         ] {
             assert_eq!(asked(more.clone()), Some(code), "{more}");
         }
+    }
+
+    #[test]
+    fn a_check_that_waits_for_a_call_has_an_address_and_no_time() {
+        let check = edited(blank(), &json!({ "question": "왜 느려졌어?", "cadence": "called", "only_changes": true }), NOW).expect("valid");
+        assert!(!check.only_changes && check.next_after(NOW) == 0);
+        let shown = row(&Check { enabled: true, ..check.clone() }, &Progress::fresh(&check, NOW, Progress::default()), NOW);
+        assert_eq!((shown["next_run_ms"].clone(), shown["enabled"].clone()), (Value::Null, json!(true)));
+        assert!(shown["address"].as_str().is_some_and(|address| address.starts_with("/api/v1/outside-calls?check=")));
+        assert_eq!(row(&blank(), &Progress::default(), NOW)["address"], Value::Null);
     }
 
     #[test]

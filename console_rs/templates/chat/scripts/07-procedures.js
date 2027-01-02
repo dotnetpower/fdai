@@ -64,6 +64,12 @@
       invalid_resources: ["리소스 이름은 10개까지 쓸 수 있습니다. 예: web-*, pg-orders", "Write up to 10 resource names, for example web-*, pg-orders."],
       invalid_severities: ["어느 심각도에서 시작할지 하나 이상 골라 주세요.", "Choose at least one severity."],
       fits_everything: ["인시던트에서 시작하려면 단어나 리소스 이름이 필요합니다.", "To begin with an incident, it needs a word or a resource name."],
+      invalid_question: ["시험할 질문을 1000자 안으로 적어 주세요.", "Write a question of up to 1000 characters for the trial."],
+      trial_running: ["다른 시험이 진행 중입니다. 끝난 뒤 다시 눌러 주세요.", "Another trial is running. Try again when it has ended."],
+      trial_not_found: ["시험 결과를 찾지 못했습니다. 다시 시험해 주세요.", "The result of the trial was not found. Please try again."],
+      no_model: ["AI 모델이 답하지 않았습니다.", "The AI model did not answer."],
+      asks_for_a_change: ["질문이 조회가 아니라 작업 요청으로 읽혔습니다. 질문을 고쳐 주세요.", "The question reads as a request to do something. Please reword it."],
+      time_limit: ["20분 안에 끝나지 않아 멈췄습니다.", "It was stopped after 20 minutes."],
       procedure_not_found: ["이미 지워진 절차입니다.", "This procedure was already deleted."],
       db_writes_disabled: ["이 콘솔은 저장이 꺼져 있습니다.", "Saving is switched off in this Console."],
     };
@@ -126,6 +132,7 @@
       severities.setAttribute("aria-label", t("심각도", "Severity"));
       const studies = el("p", "sq-hint", t("원인 분석 화면에서 자동 조사를 켜야 시작합니다.", "It begins only while automatic studies are on in the root cause screen."));
       const past = el("details", "rc-history pr-past", el("summary", ""), el("div", "pr-past-body"));
+      const trial = makeTrial(() => ({ ...values(), id: item.id }), () => isDraft() || steps.value.trim() === item.steps);
       const error = el("p", "rc-error");
       error.setAttribute("role", "alert");
       const hint = el("p", "sq-hint");
@@ -142,7 +149,7 @@
         el("div", "rc-fields pr-fields", labeled(t("질문이나 인시던트에 있는 단어 (하나라도)", "Words in the question or incident (any of them)"), words), labeled(t("리소스 이름 (*는 아무 글자)", "Resource names (* is any letters)"), resources)),
         labeled(t("절차", "Steps"), steps),
         el("div", "pr-begins", el("label", "pr-box", begins, el("span", "", t("맞는 인시던트가 생기면 FDAI가 먼저 조사", "FDAI looks first when a matching incident opens"))), severities), studies,
-        past, hint, error, changes);
+        past, trial.node, hint, error, changes);
 
       const chosen = () => boxes.filter(([box]) => box.checked).map(([box]) => box.value);
       const values = () => ({ name: name.value.trim(), words: apart(words.value), resources: apart(resources.value), steps: steps.value.trim(), incidents: begins.checked, severities: chosen() });
@@ -168,6 +175,7 @@
         studies.hidden = !begins.checked || studiesOn;
         save.disabled = remove.disabled = onoff.disabled = !canSave;
         past.hidden = isOpen;
+        trial.say();
         past.firstChild.textContent = t("지난 30일 인시던트로 확인", "Check with the incidents of the last 30 days");
       }
 
@@ -186,13 +194,11 @@
           title.setAttribute("data-i18n-skip", "");
           const about = el("small", "", [severityName(found.severity), found.resource, window.fdaiTime.short(found.opened_at)].filter(Boolean).join(" · "));
           const test = parts().button({ label: t("시험 질문 만들기", "Make a test question"), onClick: () => tryWith(found) });
-          test.disabled = isDirty();
           return el("li", "", el("span", "pr-past-what", title, about), test);
         });
         const said = !got.looked_at ? t("지난 30일에 인시던트 기록이 없습니다.", "No incident was recorded in the last 30 days.")
           : t(`인시던트 ${got.looked_at}건 중 ${got.count}건이 맞습니다.`, `${got.count} of ${got.looked_at} incidents match.`)
-            + (got.count > rows.length ? ` ${t(`최근 ${rows.length}건만 보입니다.`, `The newest ${rows.length} are shown.`)}` : "")
-            + (rows.length && isDirty() ? ` ${t("저장하면 시험할 수 있습니다.", "Save it to make a test.")}` : "");
+            + (got.count > rows.length ? ` ${t(`최근 ${rows.length}건만 보입니다.`, `The newest ${rows.length} are shown.`)}` : "");
         body.replaceChildren(el("p", "sq-hint", said), rows.length ? el("ul", "", ...rows) : "");
       }
       let waiting = 0;
@@ -246,15 +252,11 @@
           window.fdaiToast(t("절차를 지웠습니다.", "The procedure was deleted."));
         } catch (err) { error.textContent = err.message; }
       }
-      /** The person reads the question once more and sends it. */
+      /** The person reads the question once more and begins. It does not name the procedure, as people ask. */
       function tryWith(found) {
-        const input = document.getElementById("cdInput");
         const title = found.title.replace(/["\n\r]/g, " ").replace(/\s+/g, " ").trim(), when = window.fdaiTime.exact(found.opened_at);
-        closeView();
-        input.value = t(`팀 절차 "${item.name}"대로 이 인시던트의 원인을 조사해줘. 리소스 ${found.resource}, 제목 "${title}", 발생 시각 ${when}`,
-          `Follow the team procedure "${item.name}" and find the cause of this incident. Resource ${found.resource}, title "${title}", opened at ${when}`);
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        input.focus();
+        trial.fill(t(`이 인시던트의 원인을 조사해줘. 리소스 ${found.resource}, 제목 "${title}", 발생 시각 ${when}`,
+          `Find the cause of this incident. Resource ${found.resource}, title "${title}", opened at ${when}`));
       }
       card.addEventListener("input", () => { error.textContent = ""; show(); readSoon(); });
       begins.addEventListener("change", () => { if (begins.checked && !chosen().length) boxes.slice(0, 2).forEach(([box]) => { box.checked = true; }); show(); });
@@ -262,6 +264,82 @@
       fill();
       show();
       return { node: card, isDirty, isDraft, focus: () => name.focus(), update: (next) => { if (isDirty()) return; item = next; fill(); show(); }, show };
+    }
+
+    /** One question, answered without the change and with it, and a score of both for every step. */
+    const ALWAYS = [["원인을 하나로 짚었나 (없으면 없다고)", "Names one cause, or says there is none"], ["측정값이나 기록으로 뒷받침했나", "Backed by a value or a record"], ["바로 할 일을 말했나", "Says what to do next"], ["확인하지 못한 것을 말했나", "Says what was not checked"]];
+    const SHOWN = { fully: ["했음", "Done"], partly: ["일부만", "In part"], no: ["없음", "Missing"] };
+    const AT = { before: ["첫 번째 답을 만드는 중", "Writing the first answer"], after: ["두 번째 답을 만드는 중", "Writing the second answer"], score: ["두 답을 채점하는 중", "Scoring both answers"] };
+    const wait = (ms) => new Promise((done) => { window.setTimeout(done, ms); });
+
+    function makeTrial(fields, hasSavedSteps) {
+      const question = field("textarea", t("시험할 질문", "Question for the trial"), 1000);
+      question.classList.add("rc-question");
+      question.placeholder = t("예: web-shop 응답이 느린 원인을 찾아줘", "For example: why does web-shop answer slowly?");
+      const begin = parts().button({ label: t("시험하기", "Try it"), onClick: run });
+      const what = el("p", "sq-hint"), error = el("p", "rc-error"), result = el("div", "pr-trial-result");
+      error.setAttribute("role", "alert");
+      result.setAttribute("aria-live", "polite");
+      const node = el("details", "rc-history pr-trial", el("summary", "", t("질문으로 시험하고 점수 보기", "Try a question and see the score")),
+        el("div", "pr-past-body", what, question, el("div", "rc-actions", begin), error, result));
+      const say = () => {
+        what.textContent = `${hasSavedSteps() ? t("같은 질문을 이 절차 없이 한 번, 이 절차로 한 번 묻습니다.", "The same question is asked once without this procedure and once with it.")
+          : t("같은 질문을 저장된 절차로 한 번, 고친 절차로 한 번 묻습니다.", "The same question is asked once with the saved procedure and once with the changed one.")} ${t("몇 분 걸리고 AI 사용량이 듭니다. 절차는 저장되지 않습니다.", "It takes a few minutes and uses AI. The procedure is not saved by it.")}`;
+      };
+      node.addEventListener("toggle", say);
+      // The question is no part of the procedure.
+      question.addEventListener("input", (ev) => { ev.stopPropagation(); error.textContent = ""; });
+      begin.disabled = !canSave;
+
+      async function run() {
+        error.textContent = "";
+        say();
+        if (question.value.trim().length < 4) { error.textContent = one(ERRORS.invalid_question); question.focus(); return; }
+        begin.disabled = true;
+        try {
+          result.replaceChildren(el("p", "sq-hint", one(AT.before)), parts().loading(3));
+          const begun = await send("POST", "/trials", { ...fields(), question: question.value.trim(), lang: t("ko", "en") });
+          for (let failures = 0; ;) {
+            let state = null;
+            try { state = await send("GET", `/trials/${begun.trial}`); failures = 0; } catch (err) { failures += 1; if (failures > 4) throw err; }
+            if (state?.status === "failed") throw new Error(errorText(0, state.reason));
+            if (state?.status === "done") { draw(state); break; }
+            if (state) result.replaceChildren(el("p", "sq-hint", one(AT[state.at] || AT.before)), parts().loading(3));
+            await wait(3000);
+          }
+        } catch (err) { result.replaceChildren(); error.textContent = err.message; }
+        begin.disabled = !canSave;
+      }
+
+      function draw(state) {
+        const names = [state.against === "saved" ? t("저장된 절차", "Saved procedure") : t("절차 없이", "Without the procedure"), state.against === "saved" ? t("고친 절차", "Changed procedure") : t("이 절차로", "With this procedure")];
+        const score = state.score, kids = [];
+        if (score) {
+          const gain = score.after - score.before;
+          kids.push(el("p", "pr-verdict", el("b", "", gain > 0 ? t(`${gain}점 좋아졌습니다.`, `Better by ${gain} points.`) : gain < 0 ? t(`${-gain}점 나빠졌습니다.`, `Worse by ${-gain} points.`) : t("점수가 같습니다.", "The score is the same.")),
+            ` ${names[0]} ${score.before}, ${names[1].charAt(0).toLowerCase()}${names[1].slice(1)} ${score.after} ${t("(100점 만점)", "(of 100)")}`));
+          const cell = (key) => el("td", "", parts().badge(one(SHOWN[key] || SHOWN.no), key === "fully" ? "live" : key === "partly" ? "human" : "neutral"));
+          const rows = score.points.map(([before, after], at) => {
+            const label = el("th", "", score.steps[at] ?? one(ALWAYS[at - score.steps.length]));
+            label.scope = "row";
+            if (at < score.steps.length) label.setAttribute("data-i18n-skip", "");
+            return el("tr", "", label, cell(before), cell(after));
+          });
+          const heads = [t("항목", "Point"), ...names].map((name) => { const head = el("th", "", name); head.scope = "col"; return head; });
+          kids.push(el("table", "pr-scores", el("thead", "", el("tr", "", ...heads)), el("tbody", "", ...rows)));
+        } else kids.push(el("p", "sq-hint", t("점수를 매기지 못했습니다. 두 답을 직접 비교해 주세요.", "The answers could not be scored. Please compare them yourself.")));
+        if (!state.fits) kids.push(el("p", "sq-hint", t("이 질문에는 단어나 리소스 이름이 맞지 않아, 실제로는 절차 이름을 말해야 쓰입니다.", "The words and resource names do not match this question, so it is really used only when its name is said.")));
+        const answers = [state.before, state.after].map((text, at) => {
+          const body = el("div", "agent-prose chat-md ed-prose");
+          body.setAttribute("data-i18n-skip", "");
+          window.fdaiChatEngine.renderMarkdownToNode(body, text || "", { streaming: false });
+          const fold = el("details", "", el("summary", "", t(`답 보기: ${names[at]}`, `Answer: ${names[at]}`)), body);
+          fold.open = !score;
+          return fold;
+        });
+        result.replaceChildren(...kids, ...answers);
+      }
+      return { node, say, fill: (text) => { question.value = text; node.open = true; say(); question.focus(); node.scrollIntoView({ block: "nearest" }); } };
     }
 
     function addCard(item, key = item.id) {
@@ -355,6 +433,7 @@
     window.addEventListener("beforeunload", (ev) => {
       if ([...cards.values()].some((card) => card.isDirty())) ev.preventDefault();
     });
+    window.addEventListener("fdai:chat-carried", () => { if (!page.hidden) read(); });
     window.addEventListener("fdai:chat-view", (ev) => { if (ev.detail !== "procedures") hideView(); });
     document.addEventListener("DOMContentLoaded", () => {
       const say = (node, ko, en) => { node.textContent = t(ko, en); };

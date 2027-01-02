@@ -3,12 +3,13 @@
 
 //! Repositories that an owner connected, and the documents that FDAI reads from them.
 //!
-//! The connection is read only. Its Markdown documents become operational documents, so the AI chat
+//! The connection is read only, except for issues that a person posts when an owner allowed it. Its Markdown documents become operational documents, so the AI chat
 //! finds them like an uploaded file. An owner can also let the chat look into the code. A connection never
 //! allows a code scan, and it holds no token: a
 //! private repository uses the token that is saved in the settings.
 
 pub mod code;
+pub mod issues;
 mod reader;
 
 use std::collections::HashMap;
@@ -248,17 +249,36 @@ async fn read_again_at(db: &DbHandle, id: &str, actor: &str, at_ms: i64, base: O
     Ok(entry)
 }
 
-/// Lets the AI chat look into the code of a connected repository, or ends that.
-pub async fn allow_code(db: &DbHandle, id: &str, allowed: bool, actor: &str, at_ms: i64) -> Result<Value, Refusal> {
+/// What an owner allows for one connection beside the reading of documents.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Right {
+    /// The AI chat may look into the code.
+    Code,
+    /// People may post an answer there as a new issue or work item.
+    Issues,
+}
+
+/// Gives one right to a connection, or takes it back.
+pub async fn allow(db: &DbHandle, id: &str, right: Right, allowed: bool, actor: &str, at_ms: i64) -> Result<Value, Refusal> {
     if !db.mutations_allowed() {
         return Err((403, "console_may_not_write"));
     }
     let _one_at_a_time = write_lock().lock().await;
     let mut all = load(db).await?;
     let saved = all.get_mut(id).ok_or((404, "repository_connection_unknown"))?;
-    saved["with_code"] = json!(allowed);
+    let has_token = saved["service"].as_str().and_then(Service::parse).is_some_and(|service| service.token().is_some());
+    if right == Right::Issues && allowed && !has_token {
+        return Err((422, "repository_token_missing"));
+    }
+    let (key, action) = match (right, allowed) {
+        (Right::Code, true) => ("with_code", "governance.repositories.allow_code"),
+        (Right::Code, false) => ("with_code", "governance.repositories.end_code"),
+        (Right::Issues, true) => ("with_issues", "governance.repositories.allow_issues"),
+        (Right::Issues, false) => ("with_issues", "governance.repositories.end_issues"),
+    };
+    saved[key] = json!(allowed);
     let entry = saved.clone();
-    store(db, &all, actor, if allowed { "governance.repositories.allow_code" } else { "governance.repositories.end_code" }, id, at_ms).await?;
+    store(db, &all, actor, action, id, at_ms).await?;
     Ok(entry)
 }
 

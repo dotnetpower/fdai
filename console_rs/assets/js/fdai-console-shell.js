@@ -9,6 +9,7 @@
 /* @include: js/shell/02a-chat-side-panes.js */
 /* @include: js/shell/02b-agent-mentions.js */
 /* @include: js/shell/02c-screen-text.js */
+/* @include: js/shell/02d-attached-files.js */
 /* @include: js/shell/02-chat-drawer.js */
 /* @include: js/shell/03-ontology-graph.js */
 /* @include: js/shell/04a-icon-catalog.js */

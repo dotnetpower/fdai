@@ -248,6 +248,7 @@
     window.addEventListener("beforeunload", (ev) => {
       if ([...cards.values()].some((card) => card.isDirty())) ev.preventDefault();
     });
+    window.addEventListener("fdai:chat-carried", () => { if (!page.hidden) read(); });
     window.addEventListener("fdai:chat-view", (ev) => { if (ev.detail !== "queries") hideView(); });
     window.addEventListener("fdai:save-query", (ev) => {
       openView(true);

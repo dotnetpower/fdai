@@ -232,6 +232,37 @@ fn without_owner(mut session: Value) -> Value {
     session
 }
 
+/// One conversation as the viewer may see it, from the memory or from the database.
+pub(super) async fn session_for(state: &AppState, store: &SharedChatStore, viewer: &PrivateDataViewer, clean_id: &str) -> Option<Value> {
+    drop_stale_session(store, &state.db, clean_id).await;
+    {
+        let guard = store.read().await;
+        if let Some(sess) = guard.sessions.iter().find(|s| s.id == clean_id && viewer.may_access(&s.owner)) {
+            let mut session = without_owner(serialize_stored_session(sess));
+            drop(guard);
+            mark_turns_without_model_answer(&mut session);
+            add_votes(&state.db, viewer, &mut session).await;
+            return Some(session);
+        }
+    }
+    if !state.db.is_configured() {
+        return None;
+    }
+    if let Some(mut persisted) = load_persisted_chat_session(&state.db, clean_id)
+        .await
+        .filter(|v| viewer.may_access(persisted_session_owner(v)))
+        .map(without_owner)
+    {
+        redact_db_session_turns(&mut persisted);
+        mark_turns_without_model_answer(&mut persisted);
+        add_votes(&state.db, viewer, &mut persisted).await;
+        return Some(persisted);
+    }
+    let mut session = fetch_chat_session_turns_from_db(&state.db, viewer, clean_id).await?;
+    redact_db_session_turns(&mut session);
+    Some(session)
+}
+
 pub(super) async fn api_chat_session_turns(
     State(state): State<AppState>,
     Extension(store): Extension<SharedChatStore>,
@@ -250,36 +281,8 @@ pub(super) async fn api_chat_session_turns(
             }),
         );
     }
-    drop_stale_session(&store, &state.db, &clean_id).await;
-    {
-        let guard = store.read().await;
-        if let Some(sess) = guard
-            .sessions
-            .iter()
-            .find(|s| s.id == clean_id && viewer.may_access(&s.owner))
-        {
-            let mut session = without_owner(serialize_stored_session(sess));
-            drop(guard);
-            mark_turns_without_model_answer(&mut session);
-            add_votes(&state.db, &viewer, &mut session).await;
-            return secure_json_response(StatusCode::OK, session);
-        }
-    }
-    if state.db.is_configured() {
-        if let Some(mut persisted) = load_persisted_chat_session(&state.db, &clean_id)
-            .await
-            .filter(|v| viewer.may_access(persisted_session_owner(v)))
-            .map(without_owner)
-        {
-            redact_db_session_turns(&mut persisted);
-            mark_turns_without_model_answer(&mut persisted);
-            add_votes(&state.db, &viewer, &mut persisted).await;
-            return secure_json_response(StatusCode::OK, persisted);
-        }
-        if let Some(mut db_session) = fetch_chat_session_turns_from_db(&state.db, &viewer, &clean_id).await {
-            redact_db_session_turns(&mut db_session);
-            return secure_json_response(StatusCode::OK, db_session);
-        }
+    if let Some(session) = session_for(&state, &store, &viewer, &clean_id).await {
+        return secure_json_response(StatusCode::OK, session);
     }
     secure_json_response(
         StatusCode::OK,

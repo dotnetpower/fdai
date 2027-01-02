@@ -727,6 +727,36 @@ pub(super) async fn api_settings_a1_teams_send_test_post(
     }
 }
 
+fn teams_address(state: &AppState) -> Option<String> {
+    lookup_teams_env_var(Some(state.workspace_root.as_path()), "FDAI_TEAMS_OPS_ENDPOINT").filter(|url| is_safe_webhook_url(url))
+}
+
+pub(crate) fn has_teams_address(state: &AppState) -> bool {
+    teams_address(state).is_some()
+}
+
+/// Posts one card to the channel that the alerts go to. The address stays here, because it is a secret.
+pub(crate) async fn send_teams_card(state: &AppState, card: &Value) -> Result<(), &'static str> {
+    let address = teams_address(state).ok_or("teams_not_configured")?;
+    let request = HrRequest::builder()
+        .method(HrMethod::POST)
+        .uri(&address)
+        .header("content-type", "application/json; charset=utf-8")
+        .header("user-agent", "fdai-console/1.0")
+        .body(HrFull::new(HrBytes::from(card.to_string())))
+        .map_err(|_| "teams_not_configured")?;
+    if cfg!(test) {
+        return Ok(());
+    }
+    let https = HttpsConnectorBuilder::new().with_webpki_roots().https_only().enable_http1().build();
+    let client: HrClient<_, HrFull<HrBytes>> = HrClient::builder(HrTokioExecutor::new()).build(https);
+    match timeout(Duration::from_millis(TEAMS_HTTP_TIMEOUT_MS), client.request(request)).await {
+        Ok(Ok(answer)) if answer.status().is_success() => Ok(()),
+        Ok(Ok(_)) => Err("teams_refused"),
+        _ => Err("teams_not_reached"),
+    }
+}
+
 /// The message did not get to the address. One plain connection tells whether the network is the reason.
 async fn not_reached(
     state: &AppState,

@@ -213,7 +213,7 @@ async fn tool_server(find: Value, reply: impl Fn(&Value) -> String + Send + Sync
 }
 
 fn call(hash: &str, arguments: Value) -> Call {
-    Call { tool: "find".into(), hash: hash.into(), arguments: arguments.as_object().unwrap().clone() }
+    Call { tool: "find".into(), hash: hash.into(), arguments: arguments.as_object().unwrap().clone(), write: false }
 }
 
 fn said(body: &Value, text: &str) -> String {
@@ -262,6 +262,22 @@ async fn a_changed_or_missing_tool_gets_nothing() {
     let (endpoint, _, hash) = tool_server(tool("find", false), |body| said(body, "x")).await;
     let (_, replies) = call_tools(&endpoint, None, &[call(&hash, json!({}))]).await.unwrap();
     assert_eq!(replies[0].as_ref().unwrap_err().code, "tool_changed");
+}
+
+#[tokio::test]
+async fn a_tool_that_writes_runs_only_for_a_confirmed_call_and_never_when_it_destroys() {
+    let confirmed = |hash: &str| Call { write: true, ..call(hash, json!({})) };
+    let (endpoint, _, hash) = tool_server(tool("find", false), |body| said(body, "made")).await;
+    let (listing, replies) = call_tools(&endpoint, None, &[confirmed(&hash), confirmed("older")]).await.unwrap();
+    assert!(!listing.tools[0].read_only && !listing.tools[0].destructive && listing.tools[0].unsaid, "no word about deleting is no promise");
+    assert_eq!((replies[0].as_ref().unwrap().text.as_str(), replies[1].as_ref().unwrap_err().code.as_str()), ("made", "tool_changed"));
+
+    let mut deletes = tool("find", false);
+    deletes["annotations"]["destructiveHint"] = json!(true);
+    let (endpoint, seen, hash) = tool_server(deletes, |body| said(body, "gone")).await;
+    let (_, replies) = call_tools(&endpoint, None, &[confirmed(&hash)]).await.unwrap();
+    assert_eq!(replies[0].as_ref().unwrap_err().code, "tool_changed");
+    assert!(seen.lock().unwrap().iter().all(|(_, body)| body["method"] != "tools/call"));
 }
 
 #[tokio::test]

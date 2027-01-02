@@ -159,7 +159,7 @@ pub(super) fn table_document(file: &str, headers: &[String], rows: &[Vec<String>
     overview.extend(names.iter().zip(&columns).map(|(name, column)| column.line(name, lines.len())));
     let notable = notable_rows(&lines, &mut overview);
     let (parts, notable) = blocks_of(&lines, &notable, &mut overview, true);
-    AttachedDocument { unit: String::from(LINES), total_parts: parts.len(), parts, overview, notable, table, masked: mask.known.into_iter().map(|(address, name)| (hash_of(&address), name)).collect() }
+    AttachedDocument { unit: String::from(LINES), total_parts: parts.len(), parts, overview, notable, table, files: Vec::new(), masked: mask.known.into_iter().map(|(address, name)| (hash_of(&address), name)).collect() }
 }
 
 fn hash_of(address: &str) -> String {

@@ -36,6 +36,7 @@ pub mod evidence_plan;
 pub mod number_claims;
 pub mod outside_reads;
 pub mod number_support;
+pub mod procedure_score;
 pub mod result_change;
 pub mod table_math;
 
