@@ -1733,7 +1733,7 @@
     "services_rs/core-control-plane/src/agent_runtime/mod.rs": "204455a89052474febd81d03609501a22fc21355c450d46bb284308b6e7f8db5",
     "services_rs/core-control-plane/src/agent_runtime/store.rs": "5c4da7a60af5b0c4835d24991e6253ec0f8bb48ea27e68a31e00c952acd7305c",
     "services_rs/core-control-plane/src/agent_runtime/tasks.rs": "9559a909434f10e187fc950c806ed3ee2355fda362ce66c860cc906e4354f5d5",
-    "services_rs/core-control-plane/src/agent_runtime/tests.rs": "93bfdf6dd7e8e55c4b07fe75aa89f0f8582556fbf3ed92fe5bda7795cd2843dd",
+    "services_rs/core-control-plane/src/agent_runtime/tests.rs": "a6206a2d01d17f9d0734df04032b0ff40b9ffa0b8f001937613a9e840d9be909",
     "services_rs/core-control-plane/src/agent_runtime/tests/alerts.rs": "db2936d59ae78e3e3c7721d4e2ade3000234c777dc18f4dcd8afe944646196de",
     "services_rs/core-control-plane/src/agent_runtime/tests/closed_loops.rs": "f40d687becdac05ac1aec681e4beea19fd6963b2d25165db039b3a841bf49e8a",
     "services_rs/core-control-plane/src/agent_runtime/tests/deleted_resources.rs": "473c2cc0e45f8810fab721ce44566487a389a71b8d288b312b039a12658097e3",
@@ -2101,7 +2101,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "6ad11ca3f7b5e5b13b88f0156158bbf806f28b918803406a3e4c6051f6dbb38d",
     "tools_rs/fdai-xtask/tests/integration.rs": "726c85eb8a29b64af0040ab0cb08a133a213c3af963d895d566018762cf9714b"
   },
-  "generated_at": "2027-01-01T23:42:34Z",
+  "generated_at": "2027-01-02T00:23:22Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
